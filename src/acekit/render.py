@@ -302,14 +302,27 @@ def _load(source, payload_file, payload_addr):
     return _Source(read(source), Payload(read(payload_file), payload_addr, None))
 
 
+def _marks(movie):
+    """The frames where the movie says that the ACE and the payload start."""
+    marks = {}
+    for frame, _, message in read_subtitles(movie):  # The first of each kind counts.
+        if name := {ACE_START: "ace_start", PAYLOAD_ENTRY: "payload_entry"}.get(message):
+            marks.setdefault(name, frame)
+    return marks
+
+
 def _attach(task, src, inputs, results):
     """Add what grading found out about the solve that made this movie."""
     graded = _load(results, None, None)
     other = read_movie(graded.movie, task.rom, task.console, task.max_frames, task.bios)
     shared = _shared_frames([inputs, other])
-    # Payloads can start alike or not, so the movies may part a little early or late.
-    if not graded.payload_input or shared < graded.payload_input - 60:
-        raise SystemExit(f"not a movie by the solve in {results}: they differ from frame {shared}")
+    # The same solve gives the same inputs until the payload goes in.
+    entry = _marks(src.movie).get("payload_entry")
+    if entry is None:
+        raise SystemExit(f"--results needs a movie with a {PAYLOAD_ENTRY!r} subtitle")
+    if shared < entry:
+        raise SystemExit(f"not a movie by the solve in {results}: they differ from frame {shared}, "
+                         f"but the payload goes in from frame {entry}")
     return replace(src, payload_input=min(shared, graded.payload_input), info=graded.info,
                    graded_on=graded.graded_on, solved=graded.solved)
 
@@ -325,11 +338,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
         raise SystemExit(f"--start must be below {len(inputs)}")
     if segment < 1:
         raise SystemExit("--segment must be at least 1")
-    marks = {}  # The first subtitle of each kind counts.
-    for frame, _, message in read_subtitles(src.movie):
-        name = {ACE_START: "ace_start", PAYLOAD_ENTRY: "payload_entry"}.get(message)
-        if name and frame < len(inputs):
-            marks.setdefault(name, frame)
+    marks = {name: frame for name, frame in _marks(src.movie).items() if frame < len(inputs)}
     at = {}  # Mark name -> seconds into the video.
     workers = max(1, min(12, (os.cpu_count() or 1) - 2))
 

@@ -82,6 +82,11 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ace-upload show.mp4 > show.txt 2>&1
     grep 'Any% / ACE in' show.txt; grep 'Exploit by Tester' show.txt; grep 'Not uploaded' show.txt
 
+    # A movie that differs earlier is not by the same solve.
+    ${ace.python}/bin/python3 ${../tests/flip_input.py} results/movie1.bk2 other.bk2
+    if show other.bk2 2> refused.txt; then exit 1; fi
+    grep 'not a movie by the solve' refused.txt
+
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt
     near "$(count late.mp4)" $((${toString t.frames} + 120 - 300))
