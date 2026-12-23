@@ -108,21 +108,23 @@ class _Overlay:
         return out if len(out) <= lines else None
 
     def _fit(self, text, sizes, lines, name="DejaVuSans"):
-        for size in sizes:
-            if wrapped := self._wrap(text, self.font(size, name), lines):
-                return size, wrapped
+        """The largest size that fits, on as few lines as possible."""
+        for count in range(1, lines + 1):
+            for size in sizes:
+                if wrapped := self._wrap(text, self.font(size, name), count):
+                    return size, wrapped
         raise SystemExit(f"too long for the video: {text!r}")
 
     def _heading(self, by):
         """The part that never changes, as (y, text, font, color)."""
         task, out, y = self.task, [], 24
-        size, title = self._fit(task.title or task.id, range(30, 15, -2), 2, "DejaVuSans-Bold")
-        rows = [(line, self.font(size, "DejaVuSans-Bold"), FG, size + 6) for line in title]
+        size, title = self._fit(task.title or task.id, range(30, 21, -1), 2, "DejaVuSans-Bold")
+        rows = [(line, self.font(size, "DejaVuSans-Bold"), FG, size + 8) for line in title]
         about = " \u00b7 ".join(t for t in (PLATFORMS[task.system][1], task.region, task.revision) if t)
         size, about = self._fit(about, range(18, 11, -1), 1)
-        rows += [(line, self.font(size), DIM, 26) for line in about]
+        rows += [(line, self.font(size), DIM, 28) for line in about]
         if by:
-            size, lines = self._fit(f"Exploit by {by}", range(16, 11, -1), 2)
+            size, lines = self._fit(f"Exploit by {by}", range(16, 13, -1), 2)
             rows += [(line, self.font(size), DIM, 20) for line in lines]
         for text, font, color, height in rows:
             out.append((y, text, font, color))
@@ -211,6 +213,8 @@ class _Overlay:
         d.text((PAD, LOWER), "Recent inputs", font=self.font(16), fill=DIM)
         for row, (mask, count) in enumerate(reversed(self.history)):
             y, color = LOWER + 26 + row * 22, FG if row == 0 else DIM
+            if not mask:
+                d.text((PAD, y), "nothing", font=self.font(16), fill=color)
             for i, (bit, (*_, symbol)) in enumerate(self.buttons):
                 if mask & bit:
                     d.text((PAD + i * 26, y), symbol, font=self.font(16, "DejaVuSansMono"), fill=color)
