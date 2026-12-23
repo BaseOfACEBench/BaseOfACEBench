@@ -2,7 +2,7 @@ import io
 import json
 import zipfile
 
-from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, write_movie
+from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
 
 ROM, BIOS = b"rom", b"bios"
 
@@ -34,6 +34,16 @@ for console, c in CONSOLES.items():
     write_movie(buf, masks, ROM, console, bios)
     good = buf.getvalue()
     assert read_movie(good, ROM, console, 100, bios) == masks
+
+    subs = [(3, 40, "ACE start"), (9, 5, "Payload entry")]
+    buf = io.BytesIO()
+    write_movie(buf, masks, ROM, console, bios, subtitles=subs[::-1])
+    assert read_subtitles(buf.getvalue()) == subs and read_subtitles(good) == []
+    assert read_movie(buf.getvalue(), ROM, console, 100, bios) == masks
+    # Unusable subtitles are skipped, and never make a movie invalid.
+    odd = edit(good, "Subtitles.txt", lambda t: "subtitle x\nsubtitle -1 0 0 5 FF a\nsubtitle 7 0 0 5 FF ok\n")
+    assert read_subtitles(odd) == [(7, 5, "ok")] and read_movie(odd, ROM, console, 100, bios) == masks
+    assert read_subtitles(b"junk") == []
 
     def header(old, new):
         return edit(good, "Header.txt", lambda t: t.replace(old, new) if old else t + new)

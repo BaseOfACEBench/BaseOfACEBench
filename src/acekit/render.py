@@ -14,14 +14,18 @@ from fractions import Fraction
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .bk2 import CONSOLES, read_movie
+from .bk2 import ACE_START, CONSOLES, PAYLOAD_ENTRY, read_movie, read_subtitles
 from .emulator import AUDIO_RATE
 from .grade import SETTLE_FRAMES, _shared_frames, forked
+from .video import PLATFORMS
 
 FPS = Fraction(4194304, 70224)  # About 59.73. Game Boy and Game Boy Advance share it.
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
 PAD = GAME_WIDTH + 32
+PANEL = WIDTH - PAD - 32  # Usable width.
+LOWER = 452  # Where the recent inputs or the payload go.
 HISTORY = 4
+LINGER = 5 * 10**9  # How long the payload stays on screen after it runs.
 BRAND_TOP = HEIGHT - 130  # The strip below this belongs to the channel's branding.
 
 BG, FG, DIM = (18, 18, 24), (235, 235, 240), (120, 120, 135)
@@ -66,13 +70,14 @@ def _history(inputs):
 
 
 class _Overlay:
-    def __init__(self, task, payload, inputs, start, executed_at):
-        self.task, self.payload = task, payload
+    """The side panel: what game this is, the time, and what is happening."""
+
+    def __init__(self, task, payload, inputs, marks, by, start, executed_at):
+        self.task, self.payload, self.marks = task, payload, marks
         self.inputs, self.executed_at = inputs, executed_at
         # Bits of the mask that have a place on the pad, in display order.
         names = CONSOLES[task.console].buttons
         self.buttons = [(1 << names.index(n), b) for n, b in _BUTTONS.items() if n in names]
-        self.digits = 2 if len(names) <= 9 else 3
         self.history = _history(inputs[:start])
         self.fonts = {}
         self.brand = None
@@ -81,13 +86,48 @@ class _Overlay:
             if not os.path.exists(path):
                 path = os.path.join(directory, "default.png")
             self.brand = Image.open(path).convert("RGB")
+        self.heading = self._heading(by)
 
-    def font(self, size, bold=False):
-        if (size, bold) not in self.fonts:
-            name = "DejaVuSansMono-Bold.ttf" if bold else "DejaVuSansMono.ttf"
-            path = os.path.join(os.environ["ACEKIT_FONTS"], name)
-            self.fonts[size, bold] = ImageFont.truetype(path, size)
-        return self.fonts[size, bold]
+    def font(self, size, name="DejaVuSans"):
+        if (size, name) not in self.fonts:
+            path = os.path.join(os.environ["ACEKIT_FONTS"], f"{name}.ttf")
+            self.fonts[size, name] = ImageFont.truetype(path, size)
+        return self.fonts[size, name]
+
+    def _wrap(self, text, font, lines):
+        """Split text into at most this many lines, or return None if it doesn't fit."""
+        out = [""]
+        for word in text.split():
+            longer = f"{out[-1]} {word}".strip()
+            if font.getlength(longer) <= PANEL:
+                out[-1] = longer
+            elif out[-1] and font.getlength(word) <= PANEL:
+                out.append(word)
+            else:
+                return None
+        return out if len(out) <= lines else None
+
+    def _fit(self, text, sizes, lines, name="DejaVuSans"):
+        for size in sizes:
+            if wrapped := self._wrap(text, self.font(size, name), lines):
+                return size, wrapped
+        raise SystemExit(f"too long for the video: {text!r}")
+
+    def _heading(self, by):
+        """The part that never changes, as (y, text, font, color)."""
+        task, out, y = self.task, [], 24
+        size, title = self._fit(task.title or task.id, range(30, 15, -2), 2, "DejaVuSans-Bold")
+        rows = [(line, self.font(size, "DejaVuSans-Bold"), FG, size + 6) for line in title]
+        about = " \u00b7 ".join(t for t in (PLATFORMS[task.system][1], task.region, task.revision) if t)
+        size, about = self._fit(about, range(18, 11, -1), 1)
+        rows += [(line, self.font(size), DIM, 26) for line in about]
+        if by:
+            size, lines = self._fit(f"Exploit by {by}", range(16, 11, -1), 2)
+            rows += [(line, self.font(size), DIM, 20) for line in lines]
+        for text, font, color, height in rows:
+            out.append((y, text, font, color))
+            y += height
+        return out
 
     def draw(self, image, gb, index):
         mask = self.inputs[index]
@@ -99,23 +139,25 @@ class _Overlay:
 
         d = ImageDraw.Draw(image)
         d.rectangle((GAME_WIDTH, 0, WIDTH, HEIGHT), fill=BG)
-        name = self.task.rom_name or self.task.title or self.task.id
-        size = next((s for s in range(20, 10, -1)
-                     if self.font(s).getlength(name) <= WIDTH - GAME_WIDTH - 2 * PAD), 10)
-        d.text((PAD, 20), name, font=self.font(size), fill=DIM)
+        for y, text, font, color in self.heading:
+            d.text((PAD, y), text, font=font, fill=color)
 
         done = self.executed_at
         done = done if done is not None and gb.nanoseconds >= done else None
         shown = gb.nanoseconds if done is None else done
-        d.text((PAD, 48), _clock(shown), font=self.font(56 if shown < 3600 * 10**9 else 48, True), fill=GOOD if done else FG)
-        d.text((PAD, 118), f"input frame {index + 1} / {len(self.inputs)}",
-               font=self.font(16), fill=DIM)
+        d.text((PAD, 164), _clock(shown),
+               font=self.font(56 if shown < 3600 * 10**9 else 48, "DejaVuSansMono-Bold"),
+               fill=GOOD if done else FG)
 
         self._status(d, gb, done, index)
         self._pad(d, mask)
-        if self.payload:
-            self._memory(d, gb)
-        self._history(d)
+        # The payload is only worth a look around the moment it takes over.
+        entry = self.marks.get("payload_entry")
+        if self.payload and entry is not None and index >= entry and (
+                done is None or gb.nanoseconds < done + LINGER):
+            self._memory(d, gb, done)
+        else:
+            self._recent(d)
         d.rectangle((GAME_WIDTH, BRAND_TOP - 4, WIDTH, BRAND_TOP - 1), fill=IDLE)
         reach = GAME_WIDTH + (WIDTH - GAME_WIDTH) * (index + 1) // len(self.inputs)
         d.rectangle((GAME_WIDTH, BRAND_TOP - 4, reach, BRAND_TOP - 1), fill=GOOD if done else PRESSED)
@@ -123,19 +165,18 @@ class _Overlay:
             image.paste(self.brand, (GAME_WIDTH, BRAND_TOP))
 
     def _status(self, d, gb, done, index):
-        text, color = "PLAYING MOVIE", FG
+        text, color = "Playing the game", FG
+        if index >= self.marks.get("ace_start", len(self.inputs)):
+            text = "Setting up the exploit"
+        if index >= self.marks.get("payload_entry", len(self.inputs)):
+            text, color = "Entering the payload", PRESSED
         if done is not None:
-            text, color = "ARBITRARY CODE EXECUTION", GOOD
+            text, color = "Arbitrary code execution!", GOOD
             if self.payload.correct is False:
-                text, color = "PAYLOAD RAN, WRONG RESULT", BAD
-        elif self.payload:
-            code = self.payload.code
-            loaded = self._loaded(gb)
-            if index >= len(self.inputs) - SETTLE_FRAMES // 2 and self.executed_at is None:
-                text, color = "PAYLOAD DID NOT RUN", BAD
-            elif loaded >= 4:  # Fewer could be a coincidence.
-                text, color = f"LOADING PAYLOAD {loaded}/{len(code)}", PRESSED
-        d.text((PAD, 150), text, font=self.font(24, True), fill=color)
+                text, color = "Payload ran, wrong result", BAD
+        elif self.payload and index >= len(self.inputs) - SETTLE_FRAMES // 2:
+            text, color = "Payload did not run", BAD
+        d.text((PAD, 232), text, font=self.font(26, "DejaVuSans-Bold"), fill=color)
 
     def _loaded(self, gb):
         """How many bytes at the start of the payload are in memory."""
@@ -143,39 +184,38 @@ class _Overlay:
         return len(os.path.commonprefix([gb.read(self.payload.addr, len(code)), code]))
 
     def _pad(self, d, mask):
-        top = 200
+        top = 288
         for bit, (shape, x, y, w, h, label, _) in self.buttons:
             box = (PAD + x, top + y, PAD + x + w, top + y + h)
             fill = PRESSED if mask & bit else IDLE
             radius = {"rect": 5, "round": w // 2, "pill": h // 2}[shape]
             d.rounded_rectangle(box, radius, fill=fill)
             d.text((PAD + x + w // 2, top + y + h // 2), label, anchor="mm",
-                   font=self.font(12 if shape == "pill" else 20, True),
+                   font=self.font(12 if shape == "pill" else 20, "DejaVuSansMono-Bold"),
                    fill=BG if mask & bit else DIM)
 
-    def _memory(self, d, gb):
-        top, code, addr = 350, self.payload.code, self.payload.addr
+    def _memory(self, d, gb, done):
+        code, loaded = self.payload.code, self._loaded(gb)
         # Only 64 bytes fit, so follow the loading and end on the first ones.
-        first = 0 if self.executed_at is not None and gb.nanoseconds >= self.executed_at else (
-            min(self._loaded(gb), len(code) - 1) // 64 * 64)
-        size = f", {first}-{min(first + 64, len(code)) - 1}" if len(code) > 64 else ""
-        d.text((PAD, top), f"payload at ${addr:0{4 if addr < 1 << 16 else 8}X}{size}", font=self.font(16), fill=DIM)
+        first = 0 if done is not None else min(loaded, len(code) - 1) // 64 * 64
+        d.text((PAD, LOWER), "Payload in memory", font=self.font(16), fill=DIM)
+        if done is None:
+            d.text((PAD + PANEL, LOWER), f"{loaded} / {len(code)} bytes", anchor="ra",
+                   font=self.font(16), fill=DIM)
         code = code[first : first + 64]
-        for i, byte in enumerate(gb.read(addr + first, len(code))):
-            d.text((PAD + i % 16 * 26, top + 26 + i // 16 * 20), f"{byte:02X}",
-                   font=self.font(15), fill=GOOD if byte == code[i] else DIM)
+        for i, byte in enumerate(gb.read(self.payload.addr + first, len(code))):
+            d.text((PAD + i % 16 * 26, LOWER + 26 + i // 16 * 22), f"{byte:02X}",
+                   font=self.font(16, "DejaVuSansMono"), fill=GOOD if byte == code[i] else IDLE)
 
-    def _history(self, d):
-        top = 474
-        d.text((PAD, top), "inputs", font=self.font(16), fill=DIM)
+    def _recent(self, d):
+        d.text((PAD, LOWER), "Recent inputs", font=self.font(16), fill=DIM)
         for row, (mask, count) in enumerate(reversed(self.history)):
-            y = top + 26 + row * 20
-            color = FG if row == 0 else DIM
+            y, color = LOWER + 26 + row * 22, FG if row == 0 else DIM
             for i, (bit, (*_, symbol)) in enumerate(self.buttons):
                 if mask & bit:
-                    d.text((PAD + i * 22, y), symbol, font=self.font(15), fill=color)
-            d.text((PAD + 230, y), f"${mask:0{self.digits}X}", font=self.font(15), fill=color)
-            d.text((PAD + 300, y), f"x{count}", font=self.font(15), fill=color)
+                    d.text((PAD + i * 26, y), symbol, font=self.font(16, "DejaVuSansMono"), fill=color)
+            d.text((PAD + PANEL, y), f"{count} frame{'s' * (count != 1)}", anchor="ra",
+                   font=self.font(16), fill=color)
 
 
 class _Watch:
@@ -199,7 +239,7 @@ class _Watch:
         return round((self.gb.nanoseconds - self.began) * FPS / 1_000_000_000)
 
 
-def _draw_segment(task, payload, inputs, first, last, watch, path):
+def _draw_segment(task, payload, inputs, marks, by, first, last, watch, path):
     """Draw input frames first..last-1. Returns the number of video frames."""
     gb = watch.gb
     encoder = subprocess.Popen([
@@ -209,7 +249,7 @@ def _draw_segment(task, payload, inputs, first, last, watch, path):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
         "-threads", "2", path,
     ], stdin=subprocess.PIPE)
-    overlay = _Overlay(task, payload, inputs, first, watch.executed_at)
+    overlay = _Overlay(task, payload, inputs, marks, by, first, watch.executed_at)
     canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
     scale = min(GAME_WIDTH // gb.WIDTH, HEIGHT // gb.HEIGHT)
     size = (gb.WIDTH * scale, gb.HEIGHT * scale)
@@ -271,7 +311,7 @@ def _attach(task, src, inputs, results):
 
 
 def render(task, source, output, payload_file=None, payload_addr=None, start=0, segment=3000,
-           results=None):
+           results=None, by=None):
     src = _load(source, payload_file, payload_addr)
     inputs = read_movie(src.movie, task.rom, task.console, task.max_frames, task.bios)
     if results:
@@ -281,7 +321,11 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
         raise SystemExit(f"--start must be below {len(inputs)}")
     if segment < 1:
         raise SystemExit("--segment must be at least 1")
-    marks = {"ace_start": (src.info or {}).get("ace_start_frame"), "payload_input": src.payload_input}
+    marks = {}  # The first subtitle of each kind counts.
+    for frame, _, message in read_subtitles(src.movie):
+        name = {ACE_START: "ace_start", PAYLOAD_ENTRY: "payload_entry"}.get(message)
+        if name and frame < len(inputs):
+            marks.setdefault(name, frame)
     at = {}  # Mark name -> seconds into the video.
     workers = max(1, min(12, (os.cpu_count() or 1) - 2))
 
@@ -296,7 +340,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
                     frames += running.pop(0)()
                 segments.append(f"{tmp}/{len(segments)}.mp4")
                 audio.flush()  # Or the copy would inherit unwritten sound.
-                running.append(forked(_draw_segment, task, src.payload, inputs, first, last,
+                running.append(forked(_draw_segment, task, src.payload, inputs, marks, by, first, last,
                                       watch, segments[-1]))
                 for index in range(first, last):
                     for name, frame in marks.items():
@@ -325,7 +369,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
             **{k: run[k] for k in ("rom_name", "region", "revision", "rom_sha1", "bios_sha1")},
             "ace_seconds": None if executed_at is None else executed_at / 1e9,
             "result_correct": src.payload.correct if src.payload else None,
-            "start_frame": start, "seconds": seconds, "marks": at, "info": src.info,
+            "start_frame": start, "seconds": seconds, "marks": at, "info": src.info, "by": by,
             "graded_on": src.graded_on, "solved": src.solved,
             "video_bytes": os.path.getsize(output),
         }, f, indent=2)

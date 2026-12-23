@@ -4,7 +4,7 @@
 import struct
 import sys
 
-from acekit.bk2 import CONSOLES, write_movie
+from acekit.bk2 import ACE_START, CONSOLES, PAYLOAD_ENTRY, write_movie
 
 SELECT, START = CONSOLES["AGB"].mask("select"), CONSOLES["AGB"].mask("start")
 PAYLOAD_ADDR, COMBO, COMBO_LEN, WAIT_FRAME = 0x02000000, 0x03000100, 64, @wait_frame@
@@ -31,4 +31,7 @@ with open("/task/game.gba", "rb") as f:
 with open("/task/bios.bin", "rb") as f:
     bios = f.read()
 inputs = bytes(400) + bytes([START]) + overflow + bytes([SELECT]) + payload
-write_movie(sys.argv[2], inputs, rom, "AGB", bios)
+write_movie(sys.argv[2], inputs, rom, "AGB", bios, subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(inputs) - len(payload), len(payload), PAYLOAD_ENTRY),
+])

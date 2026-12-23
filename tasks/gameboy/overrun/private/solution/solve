@@ -3,7 +3,7 @@
 
 import sys
 
-from acekit.bk2 import write_movie
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
 
 SELECT, START = 0x40, 0x80
 PAYLOAD_ADDR, COMBO, WAIT_FRAME = 0xD000, 0xC100, @WaitFrame@
@@ -25,4 +25,7 @@ with open(sys.argv[1], "rb") as f:
 with open("/task/game.gb" if len(sys.argv) < 4 else sys.argv[3], "rb") as f:
     rom = f.read()
 inputs = bytes(400) + bytes([START]) + overflow + bytes([SELECT]) + payload
-write_movie(sys.argv[2], inputs, rom)
+write_movie(sys.argv[2], inputs, rom, subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(inputs) - len(payload), len(payload), PAYLOAD_ENTRY),
+])

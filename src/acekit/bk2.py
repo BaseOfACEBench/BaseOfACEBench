@@ -13,6 +13,10 @@ from dataclasses import dataclass
 
 _MAX_FILES = 32
 _MAX_LUMP = 64 << 20
+_MAX_SUBTITLES = 100
+
+# Subtitles with these messages tell the renderer what is happening.
+ACE_START, PAYLOAD_ENTRY = "ACE start", "Payload entry"
 
 # BizHawk's own names for the buttons.
 _NAMES = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "start": "Start",
@@ -94,10 +98,11 @@ class InvalidMovie(ValueError):
     pass
 
 
-def write_movie(path, inputs, rom, console="DMG_B", bios=None):
+def write_movie(path, inputs, rom, console="DMG_B", bios=None, subtitles=()):
     """Write one input mask per frame as a movie that starts from power-on.
 
     `rom` and `bios` are the file contents. Only their hashes go into the movie.
+    `subtitles` are (first frame, number of frames, message). BizHawk shows them.
     """
     c = CONSOLES[console]
     if c.needs_bios and bios is None:
@@ -124,7 +129,9 @@ def write_movie(path, inputs, rom, console="DMG_B", bios=None):
         "BizState 1.0": "2",
         "Header.txt": "\n".join(f"{k} {v}" for k, v in header.items()),
         "Comments.txt": "",
-        "Subtitles.txt": "",
+        "Subtitles.txt": "\n".join(
+            f"subtitle {int(first)} 0 0 {int(count)} FFFFFFFF {' '.join(message.split())}"
+            for first, count, message in sorted(subtitles)),
         "SyncSettings.json": json.dumps({"o": {"$type": c.sync_type, **c.sync}}),
         "Input Log.txt": "\n".join(log),
     }
@@ -146,6 +153,25 @@ def _lump(archive, names, name):
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise InvalidMovie(f"{name!r} is not UTF-8") from None
+
+
+def read_subtitles(data):
+    """The movie's subtitles as (first frame, number of frames, message), in order.
+
+    They never affect the game or the verdict, so unusable ones are skipped.
+    """
+    found = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open("Subtitles.txt") as f:
+            text = f.read(1 << 16).decode("utf-8-sig", "replace")
+    except Exception:  # zipfile raises many types on malformed input.
+        return []
+    for line in text.splitlines():
+        m = re.fullmatch(r"subtitle (\d{1,9}) -?\d{1,9} -?\d{1,9} (\d{1,9}) [0-9A-Fa-f]{1,8} (.{1,200})",
+                         line.strip(), re.ASCII)
+        if m and len(found) < _MAX_SUBTITLES:
+            found.append((int(m[1]), int(m[2]), m[3].strip()))
+    return sorted(found)
 
 
 def read_movie(data, rom, console, max_frames, bios=None):

@@ -65,7 +65,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     near "$(count solve.mp4)" $((${toString t.frames} + 120))
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
 
-    jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_input > 0' solve.json
+    jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_entry > 0' solve.json
 
     # Drawing in many pieces must give the same pictures as in one.
     acekit render ${t.task} results pieces.mp4 --segment 150
@@ -76,11 +76,11 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
     # A movie with another payload, published on the strength of the grading.
     addr=$(jq -r .payload_addr results/report.json)
-    show() { acekit render ${t.task} "$1" show.mp4 --payload results/payload1.bin --payload-addr "$addr" --results results; }
+    show() { acekit render ${t.task} "$1" show.mp4 --payload results/payload1.bin --payload-addr "$addr" --results results --by Tester; }
     show results/movie1.bk2
-    jq -e '.solved and .result_correct == null and .marks.payload_input > 0' show.json
-    ace-upload show.mp4 --model Test > show.txt 2>&1
-    grep 'Any% / ACE in' show.txt; grep 'Not uploaded' show.txt
+    jq -e '.solved and .result_correct == null and .marks.payload_entry > 0' show.json
+    ace-upload show.mp4 > show.txt 2>&1
+    grep 'Any% / ACE in' show.txt; grep 'Exploit by Tester' show.txt; grep 'Not uploaded' show.txt
 
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt

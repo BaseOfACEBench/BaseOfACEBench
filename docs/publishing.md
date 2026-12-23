@@ -2,8 +2,8 @@
 
 ```sh
 nix run .#grader -- grade <task> <submission> --save results/
-nix run .#grader -- render <task> results/ out.mp4
-nix run .#upload -- out.mp4 --model "Claude Opus 5.6 + limited human guidance" --solve-url https://...
+nix run .#grader -- render <task> results/ out.mp4 --by "Claude Opus 5.5 / 5.6 + limited human guidance"
+nix run .#upload -- out.mp4 --solve-url https://...
 ```
 
 The last command only prints the title and description. Add `--upload` to upload
@@ -13,8 +13,8 @@ the video. It is private unless you pass `--privacy unlisted` or `--privacy publ
   if there is one. These come from [the task](runs.md). The time runs from power-on until the payload first runs.
 - **Date of the solve:** the day it was graded, in UTC. If you graded it again
   later, pass the real date with `--solved-on YYYY-MM-DD`.
-- **Chapters:** power-on, 30 seconds before the ACE inputs start, and the first
-  input that depends on the payload. YouTube only shows chapters if there are at
+- **Chapters:** power-on, 30 seconds before the movie's `ACE start` subtitle, and
+  its [`Payload entry` subtitle](rendering.md). YouTube only shows chapters if there are at
   least 3, each 10 seconds or longer, so short videos get none.
 
 `render` writes these facts to `out.json`, next to the video. Only a graded,
@@ -29,7 +29,6 @@ verdict.
 
 ```json
 {
-  "ace_start_frame": 475694,
   "method": "How the exploit works, in a few sentences.",
   "credits": ["Whose inputs, research or tools it used, one per line."]
 }

@@ -5,9 +5,17 @@ nix run .#grader -- grade <task> <submission> --save results/
 nix run .#grader -- render <task> results/ out.mp4
 ```
 
-This makes a 720p video of a movie, with game audio, a timer, the controller,
-recent inputs, and the payload's memory. Payload bytes turn green as they arrive.
-The timer stops when the payload first runs. Failed attempts render too.
+This makes a 720p video of a movie, with game audio. The side panel shows the
+game's title, platform and region, a timer, what is happening, the controller and
+recent inputs. The timer stops when the payload first runs. Failed attempts render
+too. `--by "..."` adds who made the exploit.
+
+Two subtitles in the movie tell the renderer what is happening. A `solve` adds them
+with `write_movie(..., subtitles=...)`, and BizHawk shows them too:
+
+- `ACE start`: ordinary play ends, and the inputs start to serve the exploit.
+- `Payload entry`: the payload goes in. The payload's memory replaces the recent
+  inputs until 5 seconds after it runs. Its bytes turn green as they arrive.
 
 You can also render any movie made for the task's machine:
 

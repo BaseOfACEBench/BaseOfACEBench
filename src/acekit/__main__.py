@@ -39,6 +39,7 @@ def main():
                    help="skip ahead: long movies take a long time to render")
     p.add_argument("--results", metavar="DIR",
                    help="made by `grade --save` for the same solve, to publish a movie with your own payload")
+    p.add_argument("--by", help="who made the exploit, to show in the video")
     p.add_argument("--segment", type=int, default=3000, metavar="FRAMES",
                    help="frames drawn by one process (default: 3000)")
 
@@ -69,7 +70,7 @@ def main():
         from .render import render  # Needs ffmpeg and Pillow, unlike grading.
 
         render(task, args.movie, args.output, args.payload, args.payload_addr, args.start,
-               args.segment, args.results)
+               args.segment, args.results, args.by)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ def request_body(title, description, sidecar, privacy):
 def main():
     p = argparse.ArgumentParser(prog="ace-upload", description=__doc__)
     p.add_argument("video", help="made by `acekit render` from a results directory")
-    p.add_argument("--model", required=True, help="the AI model responsible, and any human help")
+    p.add_argument("--by", help="who made the exploit; default: what the video says")
     p.add_argument("--solved-on", metavar="YYYY-MM-DD", help="default: the day it was graded (UTC)")
     p.add_argument("--solve-url", help="where the solve is published")
     p.add_argument("--privacy", choices=("private", "unlisted", "public"), default="private")
@@ -91,7 +91,7 @@ def main():
     if os.path.getsize(args.video) != sidecar["video_bytes"]:
         sys.exit("the video does not match its .json file: render it again")
     try:
-        title, description = compose(sidecar, args.model, args.solve_url, args.solved_on)
+        title, description = compose(sidecar, args.by, args.solve_url, args.solved_on)
     except ValueError as e:
         sys.exit(str(e))
     print(f"{title}\n\n{description}\n")

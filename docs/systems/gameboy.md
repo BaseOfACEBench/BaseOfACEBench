@@ -59,6 +59,17 @@ write_movie(sys.argv[2], [0] * 400 + [0x80] + list(payload), rom)
 |---|---|---|---|---|---|---|---|---|---|
 | Button | Right | Left | Up | Down | A | B | Select | Start | Power |
 
+Mark the important moments with subtitles, which BizHawk also shows. They don't
+affect grading. The [video](../rendering.md) uses these two:
+
+```python
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY
+write_movie(..., subtitles=[(first_frame, frames, ACE_START), (first_frame, frames, PAYLOAD_ENTRY)])
+```
+
+`ACE_START` is where the inputs stop being ordinary play and start serving the
+exploit. `PAYLOAD_ENTRY` is where the payload itself goes in.
+
 Movies made another way must use the SameBoy core with the settings above, start
 from power-on, and have the ROM's SHA-1 in the header.
 
