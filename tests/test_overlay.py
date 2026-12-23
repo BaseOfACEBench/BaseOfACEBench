@@ -62,6 +62,12 @@ assert all(o._arrived(CODE, EMPTY))
 assert "32 / 128 bytes" in texts(o, 1100, backwards)
 assert "01" in texts(o, 1100, backwards), "should show the half that is being filled"
 
+# Once it has run, the view keeps showing the payload, even if its memory is reused.
+o.executed_at = 0
+said = texts(o, 1100, EMPTY)
+assert "The payload that ran" in said and said.count("01") == 16, said
+o.executed_at = None
+
 # A message of any length fits.
 for message in ("word " * 40, "x" * 200):
     size, lines = overlay([])._status_lines(message.strip())

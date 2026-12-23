@@ -227,7 +227,8 @@ class _Overlay:
 
     def _memory(self, d, gb, done, before):
         code = self.payload.code
-        memory = gb.read(self.payload.addr, len(code))
+        # It was intact when it ran, but the memory is often reused right after.
+        memory = gb.read(self.payload.addr, len(code)) if done is None else code
         arrived = self._arrived(memory, before)
         # Only 64 bytes fit, so show the part being filled in, and end on the first one.
         first = 0
@@ -235,13 +236,13 @@ class _Overlay:
             parts = [arrived[i : i + 64] for i in range(0, len(code), 64)]
             open_ = [i for i, part in enumerate(parts) if not all(part)] or [len(parts) - 1]
             first = 64 * max(open_, key=lambda i: (sum(parts[i]), -i))
-        d.text((PAD, LOWER), "Payload in memory", font=self.font(16), fill=DIM)
+        d.text((PAD, LOWER), "Payload in memory" if done is None else "The payload that ran", font=self.font(16), fill=DIM)
         if done is None:
             d.text((PAD + PANEL, LOWER), f"{sum(arrived)} / {len(code)} bytes", anchor="ra",
                    font=self.font(16), fill=DIM)
         for i, byte in enumerate(memory[first : first + 64]):
             d.text((PAD + i % 16 * 26, LOWER + 26 + i // 16 * 22), f"{byte:02X}",
-                   font=self.font(16, "DejaVuSansMono"), fill=GOOD if arrived[first + i] or done and byte == code[first + i] else IDLE)
+                   font=self.font(16, "DejaVuSansMono"), fill=GOOD if arrived[first + i] else IDLE)
 
     def _recent(self, d):
         d.text((PAD, LOWER), "Recent inputs", font=self.font(16), fill=DIM)
