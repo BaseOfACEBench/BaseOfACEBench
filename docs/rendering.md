@@ -11,9 +11,11 @@ recent inputs. The timer stops when the payload first runs. Failed attempts rend
 too. `--by "..."` adds who made the exploit.
 
 The movie itself can say what is happening, with subtitles. A `solve` adds them with
-`write_movie(..., subtitles=...)`, and BizHawk shows them too. For as long as a
-subtitle lasts, the side panel shows its message as the status, so a solver can
-explain its own exploit: "Buying 42 potions to write the jump". Keep these short:
+`write_movie(..., subtitles=...)`, and BizHawk shows them too. The side
+panel shows a subtitle's message as the status, so a solver can explain its own
+exploit: "Buying 42 potions to write the jump". After `ACE start`, a message stays
+until the next one, so write it to stay true until then. Before `ACE start`, it goes
+away when the subtitle ends. Keep these short:
 about 50 characters fit. Two messages are special, and both are optional:
 
 - `ACE start`: ordinary play ends, and the inputs start to serve the exploit. The

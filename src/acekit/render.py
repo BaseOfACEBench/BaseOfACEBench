@@ -179,13 +179,17 @@ class _Overlay:
 
     def _status(self, d, gb, done, index):
         text, color = "Playing the game", FG
-        if ACE_START in self.marks and index >= self.marks[ACE_START][0]:
+        setup = self.marks.get(ACE_START, (len(self.inputs), 0))[0]
+        if index >= setup:
             text = "Setting up the exploit"
+        for first, count, message in self.subtitles:  # The latest one wins.
+            # During the setup, a message stays until the next one. Falling back to
+            # "Setting up the exploit" in every gap would flicker.
+            if message not in (ACE_START, PAYLOAD_ENTRY) and first <= index and (
+                    index < first + count or first >= setup):
+                text = message
         if self._entering(index):
             text, color = "Entering the payload", PRESSED
-        for first, count, message in self.subtitles:  # The latest one wins.
-            if first <= index < first + count and message not in (ACE_START, PAYLOAD_ENTRY):
-                text = message
         if done is not None:
             text, color = "Arbitrary code execution!", GOOD
             if self.payload.correct is False:

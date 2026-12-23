@@ -44,10 +44,13 @@ def texts(panel, index, memory=EMPTY, before=EMPTY):
     return said
 
 
-o = overlay([(100, 10, ACE_START), (150, 20, "Buying potions"), (1000, 200, PAYLOAD_ENTRY)])
-for index, status in ((0, "Playing the game"), (100, "Setting up the exploit"), (149, "Setting up the exploit"),
-                      (150, "Buying potions"), (170, "Setting up the exploit"), (1000, "Entering the payload"),
-                      (1319, "Entering the payload"), (1320, "Setting up the exploit")):
+o = overlay([(50, 20, "Early detour"), (100, 10, ACE_START), (150, 20, "Buying potions"),
+             (300, 20, "Selling potions"), (1000, 200, PAYLOAD_ENTRY)])
+for index, status in ((0, "Playing the game"), (50, "Early detour"), (70, "Playing the game"),
+                      (100, "Setting up the exploit"), (149, "Setting up the exploit"),
+                      (150, "Buying potions"), (299, "Buying potions"), (300, "Selling potions"),
+                      (999, "Selling potions"), (1000, "Entering the payload"),
+                      (1319, "Entering the payload"), (1320, "Selling potions")):
     said = texts(o, index)
     assert status in said, (index, status, said)
     # The payload view only shows while the payload goes in.
