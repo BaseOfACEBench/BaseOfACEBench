@@ -79,7 +79,7 @@ def request_body(title, description, sidecar, privacy):
 def main():
     p = argparse.ArgumentParser(prog="ace-upload", description=__doc__)
     p.add_argument("video", help="made by `acekit render` from a results directory")
-    p.add_argument("--model", required=True, help="the AI model responsible, such as 'Claude Opus 5.6'")
+    p.add_argument("--model", required=True, help="the AI model responsible, and any human help")
     p.add_argument("--solved-on", metavar="YYYY-MM-DD", help="default: the day it was graded (UTC)")
     p.add_argument("--solve-url", help="where the solve is published")
     p.add_argument("--privacy", choices=("private", "unlisted", "public"), default="private")
@@ -100,6 +100,8 @@ def main():
     if not sidecar["info"]:
         print("note: the submission has no usable video.json, so no method or credits",
               file=sys.stderr)
+    if not sidecar["rom_name"] or not sidecar["region"]:
+        print("note: the task does not give the ROM's No-Intro name and region", file=sys.stderr)
     if sidecar["start_frame"]:
         print("note: this is a clip, not the whole run", file=sys.stderr)
     if not args.upload:

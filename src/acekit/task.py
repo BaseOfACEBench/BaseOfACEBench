@@ -49,6 +49,9 @@ class Task:
     rom: bytes
     bios: bytes | None
     rom_file: str
+    rom_name: str | None  # Name, region and revision are the task author's, from No-Intro.
+    region: str | None
+    revision: str | None
     payload_size: int
     result_addr: int
     max_frames: int
@@ -61,6 +64,9 @@ class Task:
         """Load a complete task directory, checking the ROM and BIOS against task.json."""
         spec = _spec(directory)
         spec["rom_file"] = spec["rom"]["file"]
+        spec["rom_name"] = spec["rom"].get("name")
+        for name in ("region", "revision"):
+            spec[name] = spec["rom"].get(name)
         for name in ("rom", "bios"):
             if spec[name]:
                 with open(os.path.join(directory, spec[name]["file"]), "rb") as f:
@@ -79,6 +85,9 @@ class Task:
             "core": self.core,
             "console": self.console,
             "sync_settings": CONSOLES[self.console].sync,
+            "rom_name": self.rom_name,
+            "region": self.region,
+            "revision": self.revision,
             "rom_sha1": sha1(self.rom),
             # Without one, BizHawk uses the open replacement built into it.
             "bios_sha1": sha1(self.bios) if self.bios else None,

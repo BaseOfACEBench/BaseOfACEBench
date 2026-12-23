@@ -3,14 +3,14 @@
 ```sh
 nix run .#grader -- grade <task> <submission> --save results/
 nix run .#grader -- render <task> results/ out.mp4
-nix run .#upload -- out.mp4 --model "Claude Opus 5.6" --solve-url https://...
+nix run .#upload -- out.mp4 --model "Claude Opus 5.6 + limited human guidance" --solve-url https://...
 ```
 
 The last command only prints the title and description. Add `--upload` to upload
 the video. It is private unless you pass `--privacy unlisted` or `--privacy public`.
 
-- **Title:** `Game (Platform) Any% / ACE in 2:41:44.201`. The game's name is `title`
-  in `task.json`. The time runs from power-on until the payload first runs.
+- **Title:** `Game (Platform, Region) Any% / ACE in 2:41:44.201`, with the revision
+  if there is one. These come from [the task](runs.md). The time runs from power-on until the payload first runs.
 - **Date of the solve:** the day it was graded, in UTC. If you graded it again
   later, pass the real date with `--solved-on YYYY-MM-DD`.
 - **Chapters:** power-on, 30 seconds before the ACE inputs start, and the first

@@ -67,13 +67,14 @@ def compose(sidecar, model, solve_url=None, solved_on=None):
         raise ValueError("this is not a video of a graded, successful solve")
     platform = PLATFORMS[sidecar["system"]]
     time = f"{clock(sidecar['ace_seconds'])}.{int(sidecar['ace_seconds'] * 1000) % 1000:03}"
-    title = f"{sidecar['title']} ({platform}) Any% / ACE in {time}"
+    tags = ", ".join(t for t in (platform, sidecar["region"], sidecar["revision"]) if t)
+    title = f"{sidecar['title']} ({tags}) Any% / ACE in {time}"
     info = sidecar["info"] or {}
     # The grading date is only right if this was not graded again later.
     day = datetime.date.fromisoformat(solved_on or sidecar["graded_on"]).isoformat()
     model = _text(model, "the model name", 200)
 
-    parts = [f"{sidecar['title']} ({platform}): arbitrary code execution {time} after power-on, "
+    parts = [f"{sidecar['title']} ({tags}): arbitrary code execution {time} after power-on, "
              "using only controller input.",
              f"Exploit by {model}.\nSolved on {day}."]
     if info.get("method"):
@@ -86,7 +87,14 @@ def compose(sidecar, model, solve_url=None, solved_on=None):
         parts.append("CHAPTERS\n" + "\n".join(f"{clock(at)} {name}" for at, name in marks))
     details = [f"Tool-assisted: a recorded input file, played back on {sidecar['emulator']}. "
                "Not a real-time run by a person.",
-               f"Timed from power-on until the payload first runs. ROM SHA-1: {sidecar['rom_sha1']}"]
+               "Timed from power-on until the payload first runs."]
+    if sidecar["rom_name"]:
+        details.append(f"ROM: {sidecar['rom_name']} (No-Intro name)")
+    if sidecar["region"]:
+        details.append(f"Region: {sidecar['region']}")
+    if sidecar["revision"]:
+        details.append(f"Revision: {sidecar['revision']}")
+    details.append(f"ROM SHA-1: {sidecar['rom_sha1']}")
     if sidecar["bios_sha1"]:
         details.append(f"BIOS SHA-1: {sidecar['bios_sha1']}")
     parts.append("DETAILS\n" + "\n".join(details))

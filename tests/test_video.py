@@ -6,7 +6,7 @@ from acekit.video import chapters, compose, parse_info
 GOOD = {"ace_start_frame": 100, "method": "It writes past a list.", "credits": ["Someone"]}
 SIDECAR = {
     "task": "gba/x", "system": "gba", "title": "Some Game", "emulator": "BizHawk 2.11.1 (mGBA)",
-    "rom_sha1": "ab" * 20, "bios_sha1": "cd" * 20, "ace_seconds": 9704.2019, "result_correct": True,
+    "rom_name": "Some Game (USA)", "region": "USA", "revision": None, "rom_sha1": "ab" * 20, "bios_sha1": "cd" * 20, "ace_seconds": 9704.2019, "result_correct": True,
     "start_frame": 0, "seconds": 9706.2, "marks": {"ace_start": 7964.6, "payload_input": 9677.4},
     "info": GOOD, "graded_on": "2026-12-23", "solved": True, "video_bytes": 1,
 }
@@ -33,11 +33,12 @@ assert chapters(SIDECAR) == [(0, "Power-on"), (7934, "ACE starts in 30 seconds")
 assert chapters(SIDECAR | {"marks": {"ace_start": 35, "payload_input": 38}, "seconds": 60}) == []
 
 title, text = compose(SIDECAR, "Claude Opus 5.6", "https://example.com/solve")
-assert title == "Some Game (GBA) Any% / ACE in 2:41:44.201", title
-for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["method"], "- Someone",
+assert title == "Some Game (GBA, USA) Any% / ACE in 2:41:44.201", title
+for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["method"], "- Someone", "ROM: Some Game (USA) (No-Intro name)\nRegion: USA\nROM SHA-1: " + "ab" * 20,
              "https://example.com/solve", "0:00 Power-on\n2:12:14 ACE starts in 30 seconds\n2:41:17 Payload entry"):
     assert part in text, (part, text)
 assert "Solved on 2026-12-22." in compose(SIDECAR, "M", solved_on="2026-12-22")[1]
+assert compose(SIDECAR | {"revision": "Rev 1"}, "M")[0].startswith("Some Game (GBA, USA, Rev 1) Any%")
 fails(compose, SIDECAR, "M", solved_on="yesterday")
 fails(compose, SIDECAR | {"result_correct": False}, "M")
 compose(SIDECAR | {"result_correct": None}, "M")  # A show-off payload has no expected result.

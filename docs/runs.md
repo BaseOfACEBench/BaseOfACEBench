@@ -28,6 +28,19 @@ its resources, whether it had the package proxy, and the command.
 "bios": {"file": "bios.bin", "sha1": "..."}
 ```
 
+A commercial game's task also describes the ROM, copied from the
+[No-Intro](https://no-intro.org/) entry with the same SHA-1:
+
+```json
+"title": "Mega Man - Battle Network 2",
+"rom": {"file": "game.gba", "sha1": "601b...",
+        "name": "Mega Man - Battle Network 2 (USA)", "region": "USA", "revision": null}
+```
+
+Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null if it
+has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
+here looks it up for you.
+
 Use `null` for `bios` on the Game Boy, which uses the replacement built into
 BizHawk. Combine a definition with your own files like this:
 

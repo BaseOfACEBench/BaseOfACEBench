@@ -99,7 +99,10 @@ class _Overlay:
 
         d = ImageDraw.Draw(image)
         d.rectangle((GAME_WIDTH, 0, WIDTH, HEIGHT), fill=BG)
-        d.text((PAD, 20), self.task.title or self.task.id, font=self.font(20), fill=DIM)
+        name = self.task.rom_name or self.task.title or self.task.id
+        size = next((s for s in range(20, 10, -1)
+                     if self.font(s).getlength(name) <= WIDTH - GAME_WIDTH - 2 * PAD), 10)
+        d.text((PAD, 20), name, font=self.font(size), fill=DIM)
 
         done = self.executed_at
         done = done if done is not None and gb.nanoseconds >= done else None
@@ -319,7 +322,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
         json.dump({
             "task": task.id, "system": task.system, "title": task.title or task.id,
             "emulator": f"{run['emulator']} ({run['core']})",
-            "rom_sha1": run["rom_sha1"], "bios_sha1": run["bios_sha1"],
+            **{k: run[k] for k in ("rom_name", "region", "revision", "rom_sha1", "bios_sha1")},
             "ace_seconds": None if executed_at is None else executed_at / 1e9,
             "result_correct": src.payload.correct if src.payload else None,
             "start_frame": start, "seconds": seconds, "marks": at, "info": src.info,
