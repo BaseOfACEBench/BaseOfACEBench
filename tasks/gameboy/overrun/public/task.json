@@ -1,0 +1,10 @@
+{
+  "id": "gameboy/overrun",
+  "system": "gameboy",
+  "model": "dmg",
+  "seed": 0,
+  "rom": "game.gb",
+  "payload_size": 64,
+  "result_addr": "0xD800",
+  "max_frames": 36000
+}
