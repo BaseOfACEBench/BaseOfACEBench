@@ -3,7 +3,7 @@
 ```
  harness (holds API keys) ──shell──▶ agent VM ──package requests──▶ cache proxy
           │                             │
-          │                      submission.json
+          │                      submission.tar 
           ▼                             ▼
      run records ◀──── report ──── grader VM
 ```
@@ -14,8 +14,9 @@
   rules are enforced outside it, because the agent may become root.
 - **The harness runs outside the VM.** No API keys or cloud credentials go in.
   Provider-side web search must be off, because it bypasses the VM's network rules.
-- **The grader runs elsewhere.** Only the submission file crosses over. It is
-  still hostile input: it drives emulators written in C and C++.
+- **Submissions are untrusted code.** They run in their own VM with no network.
+  Only movies come out, and those are still hostile input: they drive emulators
+  written in C and C++.
 - **Answers never enter the agent image.** Each task has a `public` and a
   `private` directory, and a flake check searches the image for private material.
 

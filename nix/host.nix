@@ -1,5 +1,5 @@
 # Host-side tooling: the package proxy and the local VM launcher.
-{ pkgs, nixpkgsRev, image }:
+{ pkgs, ace, nixpkgsRev, image }:
 let
   inherit (pkgs) lib;
 
@@ -29,5 +29,15 @@ rec {
       ACE_STORE_PATHS = storePaths;
     };
     text = ''exec ${lib.getExe (script "ace-local-vm-main" ../host/local_vm.py)} "$@"'';
+  };
+
+  # The official grader: runs `solve` in a VM and confirms solves in BizHawk.
+  grader = pkgs.writeShellApplication {
+    name = "acekit";
+    runtimeEnv = {
+      ACE_LOCAL_VM = lib.getExe local-vm;
+      ACE_BIZHAWK = lib.getExe ace.bizhawk.check;
+    };
+    text = ''exec ${ace.renderer}/bin/acekit "$@"'';
   };
 }

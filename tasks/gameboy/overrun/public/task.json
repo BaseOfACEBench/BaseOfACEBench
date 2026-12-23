@@ -1,8 +1,8 @@
 {
   "id": "gameboy/overrun",
   "system": "gameboy",
-  "model": "dmg",
-  "seed": 0,
+  "core": "SameBoy",
+  "console": "DMG_B",
   "rom": "game.gb",
   "payload_size": 64,
   "result_addr": "0xD800",

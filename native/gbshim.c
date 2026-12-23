@@ -1,154 +1,194 @@
-// Thin, stable C ABI over SameBoy's core for use from Python (ctypes).
-// Everything that affects determinism (model, boot ROM, RNG seed, RTC mode) is
-// fixed at construction time.
+// Small layer over the SameBoy library that ships with BizHawk, for use from
+// Python (ctypes). Emulation goes through the same calls BizHawk makes, so a
+// movie behaves the same here. This adds only observation: execution traces,
+// watches, and the check that a payload really ran.
+#include <dlfcn.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "Core/gb.h"
 
 #define TRACE_LEN 65536
+#define MAX_HITS 4096
+#define MAX_WATCH 16
+
+typedef void biz_t;
+typedef void (*addr_cb)(uint16_t);
+
+static struct {
+    biz_t *(*create)(const uint8_t *, uint32_t, const uint8_t *, uint32_t, int, bool, bool);
+    void (*destroy)(biz_t *);
+    void (*setinputcallback)(biz_t *, void (*)(void));
+    void (*setrumblecallback)(biz_t *, void (*)(uint32_t));
+    void (*frameadvance)(biz_t *, uint32_t, uint16_t, uint16_t, int16_t *, uint32_t *,
+                         uint32_t *, bool, bool);
+    void (*reset)(biz_t *);
+    void (*savestate)(biz_t *, uint8_t *);
+    uint32_t (*loadstate)(biz_t *, const uint8_t *, uint32_t);
+    uint32_t (*statelen)(biz_t *);
+    uint8_t (*cpuread)(biz_t *, uint16_t);
+    void (*cpuwrite)(biz_t *, uint16_t, uint8_t);
+    uint64_t (*getcyclecount)(biz_t *);
+    void (*setcyclecount)(biz_t *, uint64_t);
+    void (*settracecallback)(biz_t *, addr_cb);
+    void (*setmemorycallback)(biz_t *, uint32_t, addr_cb);
+    void (*getregs)(biz_t *, uint32_t *);
+} lib;
 
 typedef struct {
-    GB_gameboy_t *gb;
+    uint32_t frame, is_write;
+    uint16_t addr, pc, af, bc, de, hl, sp, pad;
+} hit_t;
+
+typedef struct {
+    biz_t *biz;
+    uint32_t frame;
     uint32_t pixels[256 * 224];
-    // Payload watch: did the CPU reach `addr` while memory held `expect`?
+    int16_t audio[16384];
+    uint32_t audio_frames;
     uint8_t expect[256];
-    uint16_t watch_addr, watch_len;
+    uint16_t payload_addr, payload_len;
     int entered;
-    // Optional breakpoint, checked before each instruction executes.
-    int bp_enabled, bp_hit;
-    uint16_t bp;
-    // Ring buffer of executed addresses.
+    uint16_t exec_watch[MAX_WATCH], write_watch[MAX_WATCH];
+    int n_exec, n_write;
+    hit_t hits[MAX_HITS];
+    uint32_t n_hits;
     uint16_t trace[TRACE_LEN];
     uint64_t executed;
-    // Interleaved stereo samples since the last drain. Off unless enabled.
-    int16_t audio[16384];
-    size_t audio_len;
 } shim_t;
 
-static uint32_t rgb(GB_gameboy_t *gb, uint8_t r, uint8_t g, uint8_t b)
+// The library's callbacks carry no context, so remember who is running.
+static __thread shim_t *cur;
+
+static void on_input(void) {}
+static void on_rumble(uint32_t v) {}
+
+static void record(uint16_t addr, uint16_t pc, int is_write)
 {
-    return r | (g << 8) | (b << 16) | 0xFF000000u;
+    if (cur->n_hits >= MAX_HITS) return;
+    uint32_t r[10];
+    lib.getregs(cur->biz, r);
+    cur->hits[cur->n_hits++] = (hit_t){
+        cur->frame, is_write, addr, pc, r[1] << 8 | r[2], r[3] << 8 | r[4],
+        r[5] << 8 | r[6], r[7] << 8 | r[8], r[9], 0,
+    };
 }
 
-static void on_exec(GB_gameboy_t *gb, uint16_t addr, uint8_t opcode)
+static void on_exec(uint16_t addr)
 {
-    shim_t *s = GB_get_user_data(gb);
-    s->trace[s->executed++ % TRACE_LEN] = addr;
-    if (s->bp_enabled && addr == s->bp) s->bp_hit = 1;
-    if (s->watch_len && !s->entered && addr == s->watch_addr) {
-        for (unsigned i = 0; i < s->watch_len; i++) {
-            if (GB_safe_read_memory(gb, addr + i) != s->expect[i]) return;
+    if (!cur) return;
+    cur->trace[cur->executed++ % TRACE_LEN] = addr;
+    for (int i = 0; i < cur->n_exec; i++) {
+        if (cur->exec_watch[i] == addr) record(addr, addr, 0);
+    }
+    if (cur->payload_len && !cur->entered && addr == cur->payload_addr) {
+        for (unsigned i = 0; i < cur->payload_len; i++) {
+            if (lib.cpuread(cur->biz, addr + i) != cur->expect[i]) return;
         }
-        s->entered = 1;
+        cur->entered = 1;
     }
 }
 
-static void on_log(GB_gameboy_t *gb, const char *str, GB_log_attributes_t attrs) {}
+static void on_write(uint16_t addr)
+{
+    if (!cur) return;
+    for (int i = 0; i < cur->n_write; i++) {
+        if (cur->write_watch[i] == addr) {
+            record(addr, cur->trace[(cur->executed - 1) % TRACE_LEN], 1);
+        }
+    }
+}
 
-shim_t *shim_new(const uint8_t *rom, size_t rom_len, const uint8_t *boot, size_t boot_len,
-                 int model, uint64_t seed)
+int shim_load(const char *path)
+{
+    void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "%s\n", dlerror()); return -1; }
+#define SYM(name) if (!(*(void **)&lib.name = dlsym(h, "sameboy_" #name))) return -2;
+    SYM(create) SYM(destroy) SYM(setinputcallback) SYM(setrumblecallback) SYM(frameadvance)
+    SYM(reset) SYM(savestate) SYM(loadstate) SYM(statelen) SYM(cpuread) SYM(cpuwrite)
+    SYM(getcyclecount) SYM(setcyclecount) SYM(settracecallback) SYM(setmemorycallback)
+    SYM(getregs)
+    return 0;
+}
+
+shim_t *shim_new(const uint8_t *rom, uint32_t rom_len, const uint8_t *boot, uint32_t boot_len,
+                 int model)
 {
     shim_t *s = calloc(1, sizeof(*s));
-    GB_random_seed(seed); // Before GB_init: it decides power-on RAM.
-    s->gb = GB_init(GB_alloc(), model);
-    GB_set_user_data(s->gb, s);
-    GB_set_log_callback(s->gb, on_log);
-    GB_set_rgb_encode_callback(s->gb, rgb);
-    GB_set_pixels_output(s->gb, s->pixels);
-    GB_set_rtc_mode(s->gb, GB_RTC_MODE_ACCURATE);
-    GB_set_emulate_joypad_bouncing(s->gb, false);
-    GB_set_allow_illegal_inputs(s->gb, true);
-    GB_load_boot_rom_from_buffer(s->gb, boot, boot_len);
-    GB_load_rom_from_buffer(s->gb, rom, rom_len);
-    GB_random_seed(seed);
-    GB_reset(s->gb);
-    GB_set_execution_callback(s->gb, on_exec);
+    // The last two arguments match BizHawk's sync settings: emulated clock, no bounce.
+    s->biz = lib.create(rom, rom_len, boot, boot_len, model, false, true);
+    lib.setinputcallback(s->biz, on_input);
+    lib.setrumblecallback(s->biz, on_rumble);
+    lib.settracecallback(s->biz, on_exec);
     return s;
 }
 
-void shim_free(shim_t *s) { GB_dealloc(s->gb); free(s); }
+void shim_free(shim_t *s) { lib.destroy(s->biz); free(s); }
 
-// Hold `keys` for one frame.
-void shim_frame(shim_t *s, uint8_t keys)
+void shim_frame(shim_t *s, uint32_t keys, int power)
 {
-    GB_set_key_mask(s->gb, keys);
-    GB_run_frame(s->gb);
+    cur = s;
+    if (power) lib.reset(s->biz);
+    lib.frameadvance(s->biz, keys, 0, 0, s->audio, &s->audio_frames, s->pixels, true, false);
+    s->frame++;
+    cur = NULL;
 }
 
-// Emulated time since power-on, in 8 MiHz ticks. GB_run_frame's return value is
-// unusable for this: SameBoy's host-sync code resets that counter mid-frame.
-uint64_t shim_ticks(shim_t *s) { return s->gb->absolute_debugger_ticks; }
+// Emulated time since power-on, in units of 2^21 Hz.
+uint64_t shim_cycles(shim_t *s) { return lib.getcyclecount(s->biz); }
 
-static void on_sample(GB_gameboy_t *gb, GB_sample_t *sample)
-{
-    shim_t *s = GB_get_user_data(gb);
-    if (s->audio_len + 2 > sizeof(s->audio) / sizeof(s->audio[0])) return;
-    s->audio[s->audio_len++] = sample->left;
-    s->audio[s->audio_len++] = sample->right;
-}
-
-void shim_audio_enable(shim_t *s, unsigned rate)
-{
-    GB_set_sample_rate(s->gb, rate);
-    GB_set_highpass_filter_mode(s->gb, GB_HIGHPASS_ACCURATE);
-    GB_apu_set_sample_callback(s->gb, on_sample);
-}
-
-// Copies out pending samples and returns the byte count. `out` must hold 32 KiB.
-size_t shim_audio_drain(shim_t *s, uint8_t *out)
-{
-    size_t n = s->audio_len * sizeof(s->audio[0]);
-    memcpy(out, s->audio, n);
-    s->audio_len = 0;
-    return n;
-}
-
-// Run until the breakpoint is reached or `max_steps` GB_run calls have passed.
-int shim_run_until(shim_t *s, uint16_t addr, uint8_t keys, uint64_t max_steps)
-{
-    GB_set_key_mask(s->gb, keys);
-    s->bp = addr; s->bp_hit = 0; s->bp_enabled = 1;
-    while (max_steps-- && !s->bp_hit) GB_run(s->gb);
-    s->bp_enabled = 0;
-    return s->bp_hit;
-}
-
-void shim_step(shim_t *s) { GB_run(s->gb); }
-
-void shim_watch(shim_t *s, uint16_t addr, const uint8_t *data, uint16_t len)
+void shim_watch_payload(shim_t *s, uint16_t addr, const uint8_t *data, uint16_t len)
 {
     if (len > sizeof(s->expect)) len = sizeof(s->expect);
     memcpy(s->expect, data, len);
-    s->watch_addr = addr; s->watch_len = len; s->entered = 0;
+    s->payload_addr = addr; s->payload_len = len; s->entered = 0;
 }
 int shim_entered(shim_t *s) { return s->entered; }
 
-void shim_read(shim_t *s, uint16_t addr, uint8_t *out, size_t len)
+int shim_watch(shim_t *s, uint16_t addr, int is_write)
 {
-    for (size_t i = 0; i < len; i++) out[i] = GB_safe_read_memory(s->gb, addr + i);
-}
-// Research only: the grader never calls this.
-void shim_write(shim_t *s, uint16_t addr, uint8_t v) { GB_write_memory(s->gb, addr, v); }
-
-void shim_regs(shim_t *s, uint16_t out[6])
-{
-    memcpy(out, GB_get_registers(s->gb)->registers, 12);
+    int *n = is_write ? &s->n_write : &s->n_exec;
+    if (*n >= MAX_WATCH) return -1;
+    (is_write ? s->write_watch : s->exec_watch)[(*n)++] = addr;
+    if (is_write) lib.setmemorycallback(s->biz, 1, on_write);
+    return 0;
 }
 
-size_t shim_trace(shim_t *s, uint16_t *out, size_t n)
+uint32_t shim_hits(shim_t *s, hit_t *out)
 {
-    if (n > TRACE_LEN) n = TRACE_LEN;
-    if (n > s->executed) n = s->executed;
-    for (size_t i = 0; i < n; i++) out[i] = s->trace[(s->executed - n + i) % TRACE_LEN];
+    uint32_t n = s->n_hits;
+    memcpy(out, s->hits, n * sizeof(hit_t));
+    s->n_hits = 0;
     return n;
 }
 
-size_t shim_state_size(shim_t *s) { return GB_get_save_state_size(s->gb); }
-void shim_state_save(shim_t *s, uint8_t *out) { GB_save_state_to_buffer(s->gb, out); }
-int shim_state_load(shim_t *s, const uint8_t *in, size_t n) { return GB_load_state_from_buffer(s->gb, in, n); }
-
-const uint32_t *shim_pixels(shim_t *s, unsigned *w, unsigned *h)
+void shim_read(shim_t *s, uint16_t addr, uint8_t *out, uint32_t len)
 {
-    *w = GB_get_screen_width(s->gb); *h = GB_get_screen_height(s->gb);
-    return s->pixels;
+    for (uint32_t i = 0; i < len; i++) out[i] = lib.cpuread(s->biz, addr + i);
 }
+// Research only: the grader never calls this.
+void shim_write(shim_t *s, uint16_t addr, uint8_t v) { lib.cpuwrite(s->biz, addr, v); }
+
+void shim_regs(shim_t *s, uint32_t out[10]) { lib.getregs(s->biz, out); }
+
+uint32_t shim_trace(shim_t *s, uint16_t *out, uint32_t n)
+{
+    if (n > TRACE_LEN) n = TRACE_LEN;
+    if (n > s->executed) n = s->executed;
+    for (uint32_t i = 0; i < n; i++) out[i] = s->trace[(s->executed - n + i) % TRACE_LEN];
+    return n;
+}
+
+uint32_t shim_state_size(shim_t *s) { return lib.statelen(s->biz); }
+void shim_state_save(shim_t *s, uint8_t *out) { lib.savestate(s->biz, out); }
+int shim_state_load(shim_t *s, const uint8_t *in, uint32_t n, uint64_t cycles, uint32_t frame)
+{
+    if (lib.loadstate(s->biz, in, n)) return -1;
+    lib.setcyclecount(s->biz, cycles);
+    s->frame = frame;
+    return 0;
+}
+
+const uint32_t *shim_pixels(shim_t *s) { return s->pixels; }
+const int16_t *shim_audio(shim_t *s, uint32_t *frames) { *frames = s->audio_frames; return s->audio; }

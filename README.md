@@ -9,8 +9,9 @@ The final name is undecided: "ACEBench" is already a tool-use benchmark.
 
 | Flake output | What it is |
 |---|---|
-| `packages.x86_64-linux.grader` | `acekit`: emulator API, submission format and grader |
-| `packages.x86_64-linux.renderer` | `acekit` with video rendering |
+| `packages.x86_64-linux.grader` | `acekit`: grades submissions in a VM, and renders videos |
+| `packages.x86_64-linux.acekit` | The same tool without the VM, as installed in agent images |
+| `packages.x86_64-linux.bizhawk-check` | Plays a movie in headless BizHawk and dumps memory |
 | `packages.x86_64-linux.task-gameboy-overrun` | Pilot task: homebrew ROM with a planted bug |
 | `packages.x86_64-linux.agent-image-gameboy` | Bootable disk image for the agent VM |
 | `packages.x86_64-linux.local-vm-gameboy` | Launches an isolated agent VM on this machine |
@@ -21,7 +22,7 @@ The final name is undecided: "ACEBench" is already a tool-use benchmark.
 
 ```sh
 nix flake check -L
-nix run .#grader -- grade <task directory> <submission.json>
+nix run .#grader -- grade <task directory> <submission>
 ```
 
 ## Documentation

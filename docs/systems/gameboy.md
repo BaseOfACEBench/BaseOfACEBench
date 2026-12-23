@@ -4,48 +4,35 @@
 
 | Setting | Value |
 |---|---|
-| Emulator | SameBoy core, version pinned by `flake.lock` |
-| Model | Set per task: `dmg` (DMG-B) or `cgb` (CGB-E) |
+| Emulator | BizHawk 2.11.1, SameBoy core |
+| Console | Set per task: `DMG_B` or `CGB_E` |
 | Boot ROM | SameBoy's open-source replacement, not Nintendo's |
-| Power-on RAM | Pseudo-random, fixed by the task's `seed` |
-| Save data | None |
+| Power-on RAM | Pseudo-random but always the same, as BizHawk fixes the seed |
+| Save data | None at the start |
+| Clock | Emulated time |
 | Controller | One standard pad. Opposite directions together are allowed |
-| Input rate | One button mask per emulated frame |
+| Input rate | One set of buttons per frame |
 
-Every replay starts from power-on. Savestates and memory writes are available for
-research, but a graded replay cannot use them.
-
-A second emulator, Gambatte, replays each solve. Its verdict is advisory because
-the two emulators can differ in timing: a mismatch means a person should look.
+The Power button is allowed: it power-cycles the console, and save RAM survives.
 
 ## Submission
 
-A submission is one JSON file:
+Put a directory at `~/submission` with two files:
 
-```json
-{
-  "recording": [[0, 400], [128, 1]],
-  "payload_addr": 53248,
-  "encoder": [{"constant": 0, "bits": [1, 2, 4, 8, 16, 32, 64, 128]}],
-  "suffix": []
-}
-```
+- **`solve`**, an executable run as `./solve <payload file> <output .bk2>`. It
+  must write a BizHawk movie that makes the game run the payload.
+- **`manifest.json`**, such as `{"payload_addr": "0xD000"}`: the address where
+  your exploit puts the payload and then jumps.
 
-- `recording`: `[button mask, frame count]` pairs that trigger the exploit and
-  leave your bootstrapper waiting for input.
-- `payload_addr`: where your bootstrapper puts the payload and then jumps.
-- `encoder`: the frames sent for each payload byte. A frame's buttons are
-  `constant`, XORed with `bits[i]` for every bit `i` set in the byte. Bit 0 is
-  the lowest bit. `constant` and `bits` both default to zero.
-- `suffix`: optional frames sent after the payload.
-
-| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-|---|---|---|---|---|---|---|---|---|
-| Button | Right | Left | Up | Down | A | B | Select | Start |
+You may add other files. `solve` runs once per payload, each time from a fresh
+copy of the directory, with that directory as the working directory. It runs in a
+new VM with the same preinstalled tools and `/task`, but **no network and nothing
+from your home directory**, so anything added with `nix shell` is missing. It has
+10 minutes per payload.
 
 ## Payload
 
-The grader sends `payload_size` bytes of SM83 machine code that you will not have
+The payload is `payload_size` bytes of SM83 machine code that you will not have
 seen. It disables interrupts, writes 16 bytes at `result_addr`, then loops
 forever. It has to:
 
@@ -53,22 +40,48 @@ forever. It has to:
    `payload_addr`;
 2. be loaded entirely in `$8000`-`$FFFF`, without overlapping the result area.
 
-The grader runs several payloads, and all of them must work.
+The grader uses several payloads, and all of them must work.
+
+## Movies
+
+`acekit.bk2.write_movie` writes a valid movie from one button mask per frame:
+
+```python
+import sys
+from acekit.bk2 import write_movie
+
+payload = open(sys.argv[1], "rb").read()
+rom = open("/task/game.gb", "rb").read()
+write_movie(sys.argv[2], [0] * 400 + [0x80] + list(payload), rom)
+```
+
+| Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| Button | Right | Left | Up | Down | A | B | Select | Start | Power |
+
+Movies made another way must use the SameBoy core with the settings above, start
+from power-on, and have the ROM's SHA-1 in the header.
 
 ## Tools
 
 ```sh
-acekit grade /path/to/task submission.json   # the real grader, with fresh payloads
+acekit grade /task ~/submission                        # same tests as the real grader
+acekit make-movie /task ~/submission my.bin out.bk2    # use your own payload
 ```
+
+The real grader also plays one movie in the full BizHawk application, which is
+not installed here. The emulator library is the same.
 
 ```python
 from acekit.sameboy import GameBoy
 
-with GameBoy(open("game.gb", "rb").read()) as gb:
+with GameBoy(open("/task/game.gb", "rb").read()) as gb:
+    gb.watch_exec(0x0150)         # record when this address executes
+    gb.watch_write(0xC100)        # record what writes to this address
     gb.frame(0, 400)              # run 400 frames with nothing held
     state = gb.save_state()
     gb.frame(0x80)                # hold Start for one frame
-    gb.run_until(0x0150)          # execution breakpoint
+    print(gb.hits())              # frame, address, PC and registers of each hit
     print(gb.registers(), gb.read(0xC000, 16).hex(), gb.trace(20))
     open("screen.png", "wb").write(gb.screenshot())
     gb.load_state(state)

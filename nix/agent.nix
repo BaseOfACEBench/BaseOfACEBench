@@ -9,6 +9,16 @@
   pkgs,
   ...
 }:
+let
+  pythonEnv = ace.python.withPackages (p: [
+    ace.acekit-lib
+    p.unicorn
+    p.capstone
+    p.keystone-engine
+    p.numpy
+    p.pillow
+  ]);
+in
 {
   options.ace.packageCache = {
     address = lib.mkOption {
@@ -41,17 +51,11 @@
     security.sudo.enable = false;
 
     environment.etc."ace/docs/environment.md".source = ../docs/environment.md;
-    environment.variables = ace.env;
+    # The VM is disposable, so acekit may run `solve` directly.
+    environment.variables = ace.env // { ACEKIT_DISPOSABLE = "1"; };
     environment.systemPackages = [
-      ace.acekit
-      (ace.python.withPackages (p: [
-        ace.acekit
-        p.unicorn
-        p.capstone
-        p.keystone-engine
-        p.numpy
-        p.pillow
-      ]))
+      pythonEnv
+      (ace.acekitCommand pythonEnv)
       pkgs.radare2
       pkgs.gcc
       pkgs.gdb

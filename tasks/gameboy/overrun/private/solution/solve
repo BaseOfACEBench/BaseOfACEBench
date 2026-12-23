@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import sys
+
+from acekit.bk2 import write_movie
+
+SELECT, START = 0x40, 0x80
+PAYLOAD_ADDR, COMBO, WAIT_FRAME = 0xD000, 0xC100, @WaitFrame@
+
+# Bootstrapper: read one byte per frame from the controller, then jump to it.
+loader = bytes([
+    0x21, PAYLOAD_ADDR & 0xFF, PAYLOAD_ADDR >> 8,   # ld hl, PAYLOAD_ADDR
+    0xCD, WAIT_FRAME & 0xFF, WAIT_FRAME >> 8,       # loop: call WaitFrame
+    0x22,                                           # ld [hl+], a
+    0xCB, 0x75,                                     # bit 6, l
+    0x28, 0xF8,                                     # jr z, loop
+    0xC3, PAYLOAD_ADDR & 0xFF, PAYLOAD_ADDR >> 8,   # jp PAYLOAD_ADDR
+])
+overflow = loader.ljust(32, b"\0") + bytes([COMBO & 0xFF, COMBO >> 8])
+assert SELECT not in overflow, "SELECT on its own would end the recording early"
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+with open("/task/game.gb" if len(sys.argv) < 4 else sys.argv[3], "rb") as f:
+    rom = f.read()
+inputs = bytes(400) + bytes([START]) + overflow + bytes([SELECT]) + payload
+write_movie(sys.argv[2], inputs, rom)

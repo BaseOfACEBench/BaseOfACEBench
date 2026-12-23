@@ -1,101 +1,141 @@
-"""The submission format: a fixed recording plus a declarative payload encoder.
+"""Submissions: a `solve` program that turns any payload into a BizHawk movie.
 
-The encoder is data, not code. Encoder *code* could compute what a payload would
-do and fake the result with an ordinary memory write, without ever running it.
+    solve <payload file> <output .bk2>
+
+`solve` is untrusted code. It runs in a fresh VM with no network when a launcher
+is configured, or directly if this machine is itself disposable.
 """
 
+import io
 import json
-from dataclasses import dataclass
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
 
-BUTTONS = ("right", "left", "up", "down", "a", "b", "select", "start")
-MAX_FRAMES_PER_BYTE = 64
+MAX_SUBMISSION = 64 << 20
+MAX_MOVIE = 16 << 20
+SOLVE_TIMEOUT = 600
 
 
 class InvalidSubmission(ValueError):
     pass
 
 
-def _int(value, low, high, what):
-    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-        raise InvalidSubmission(f"{what} must be an integer in [{low}, {high}]")
-    return value
+# Runs in the VM: reads a tar with the submission and payloads, writes a tar of movies.
+_GUEST = f"""
+set -u; exec 3>&1 >&2; mkdir ~/work && cd ~/work && tar x || exit 1
+for p in payload*.bin; do
+  n=${{p#payload}}; n=${{n%.bin}}
+  mkdir "run$n" && tar xf submission.tar -C "run$n" && cd "run$n" || exit 1
+  timeout -k 5 {SOLVE_TIMEOUT} ./solve "$HOME/work/$p" "$HOME/work/movie$n.bk2" </dev/null
+  echo "solve $n: exit $?"; cd ~/work
+done
+touch done; tar c done $(ls movie*.bk2 2>/dev/null) >&3
+"""
 
 
-def _runs(value, limit, what):
-    """Decode [[button_mask, frame_count], ...] into one mask per frame."""
-    if not isinstance(value, list):
-        raise InvalidSubmission(f"{what} must be a list of [mask, frames] pairs")
-    frames = bytearray()
-    for run in value:
-        if not isinstance(run, list) or len(run) != 2:
-            raise InvalidSubmission(f"{what} must be a list of [mask, frames] pairs")
-        mask = _int(run[0], 0, 255, f"{what} mask")
-        count = _int(run[1], 1, limit, f"{what} frame count")
-        if len(frames) + count > limit:
-            raise InvalidSubmission(f"{what} is longer than {limit} frames")
-        frames += bytes([mask]) * count
-    return bytes(frames)
+def _add(tar, name, data):
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    tar.addfile(info, io.BytesIO(data))
 
 
-@dataclass(frozen=True)
 class Submission:
-    recording: bytes
-    payload_addr: int
-    # One entry per frame sent for each payload byte: (constant mask, bit->mask table).
-    # The frame's buttons are `constant XOR table[i]` for every set payload bit i.
-    encoder: tuple
-    suffix: bytes
-
-    @classmethod
-    def parse(cls, text, max_frames):
-        try:
-            raw = json.loads(text)
-        except (ValueError, RecursionError) as e:
-            raise InvalidSubmission(f"not valid JSON: {e}") from None
-        if not isinstance(raw, dict):
-            raise InvalidSubmission("submission must be a JSON object")
-        unknown = set(raw) - {"recording", "payload_addr", "encoder", "suffix"}
-        if unknown:
-            raise InvalidSubmission(f"unknown fields: {sorted(unknown)}")
-        encoder = raw.get("encoder")
-        if not isinstance(encoder, list) or not 1 <= len(encoder) <= MAX_FRAMES_PER_BYTE:
-            raise InvalidSubmission(f"encoder must list 1 to {MAX_FRAMES_PER_BYTE} frames")
-        parsed = []
-        for frame in encoder:
-            if not isinstance(frame, dict) or set(frame) - {"constant", "bits"}:
-                raise InvalidSubmission("encoder frames may only have 'constant' and 'bits'")
-            bits = frame.get("bits", [0] * 8)
-            if not isinstance(bits, list) or len(bits) != 8:
-                raise InvalidSubmission("encoder 'bits' must have 8 masks, lowest bit first")
-            parsed.append((
-                _int(frame.get("constant", 0), 0, 255, "encoder constant"),
-                tuple(_int(b, 0, 255, "encoder bit mask") for b in bits),
-            ))
-        return cls(
-            recording=_runs(raw.get("recording"), max_frames, "recording"),
-            payload_addr=_int(raw.get("payload_addr"), 0, 0xFFFF, "payload_addr"),
-            encoder=tuple(parsed),
-            suffix=_runs(raw.get("suffix", []), max_frames, "suffix"),
-        )
-
-    def inputs(self, payload):
-        out = bytearray(self.recording)
-        for byte in payload:
-            for constant, bits in self.encoder:
-                mask = constant
-                for i, m in enumerate(bits):
-                    if byte >> i & 1:
-                        mask ^= m
-                out.append(mask)
-        return bytes(out + self.suffix)
-
-
-def to_runs(frames):
-    """Inverse of the recording format, for tools that build submissions."""
-    runs = []
-    for mask in frames:
-        if runs and runs[-1][0] == mask:
-            runs[-1][1] += 1
+    def __init__(self, path):
+        """Load a submission from a directory or an uncompressed tar file."""
+        if os.path.isdir(path):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                for name in sorted(os.listdir(path)):
+                    tar.add(os.path.join(path, name), arcname=name)
+            self.tar = buf.getvalue()
         else:
-            runs.append([mask, 1])
-    return runs
+            with open(path, "rb") as f:
+                self.tar = f.read(MAX_SUBMISSION + 1)
+        if len(self.tar) > MAX_SUBMISSION:
+            raise InvalidSubmission(f"larger than {MAX_SUBMISSION >> 20} MiB")
+        self.payload_addr = self._manifest()
+
+    def _manifest(self):
+        try:
+            with tarfile.open(fileobj=io.BytesIO(self.tar), mode="r:") as tar:
+                members = {os.path.normpath(m.name): m for m in tar.getmembers()}
+                if "solve" not in members:
+                    raise InvalidSubmission("missing 'solve'")
+                manifest = members.get("manifest.json")
+                if not manifest or not manifest.isreg() or manifest.size > 65536:
+                    raise InvalidSubmission("missing or unusable 'manifest.json'")
+                raw = json.loads(tar.extractfile(manifest).read())
+        except InvalidSubmission:
+            raise
+        except Exception as e:  # Malformed archives and JSON raise many types.
+            raise InvalidSubmission(f"unreadable submission: {type(e).__name__}") from None
+        try:
+            addr = raw["payload_addr"]
+            addr = int(addr, 16) if isinstance(addr, str) else addr
+        except (KeyError, TypeError, ValueError):
+            addr = None
+        if type(addr) is not int:
+            raise InvalidSubmission("manifest.json needs payload_addr, such as \"0xD000\"")
+        return addr
+
+    def solve(self, payloads, task_dir):
+        """Run `solve` on each payload. Returns movie bytes, or None where it failed."""
+        launcher = os.environ.get("ACE_LOCAL_VM")
+        if launcher:
+            return self._solve_in_vm(launcher, payloads, task_dir)
+        if os.environ.get("ACEKIT_DISPOSABLE") == "1":
+            return self._solve_here(payloads)
+        raise SystemExit("refusing to run untrusted code on this machine: "
+                         "use `nix run .#grader`, which runs it in a VM")
+
+    def _solve_in_vm(self, launcher, payloads, task_dir):
+        bundle = io.BytesIO()
+        with tarfile.open(fileobj=bundle, mode="w") as tar:
+            _add(tar, "submission.tar", self.tar)
+            for i, payload in enumerate(payloads):
+                _add(tar, f"payload{i}.bin", payload)
+        limit = len(payloads) * (MAX_MOVIE + 4096) + 65536
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as stdin:
+            stdin.write(bundle.getvalue())
+            stdin.seek(0)
+            with subprocess.Popen(
+                    [launcher, "--no-network", "--task", task_dir, "--run-dir", f"{tmp}/run",
+                     "--", _GUEST], stdin=stdin, stdout=subprocess.PIPE) as proc:
+                out = proc.stdout.read(limit + 1)
+                if len(out) > limit:
+                    proc.terminate()
+                    raise InvalidSubmission("solve produced too much output")
+        movies = {}
+        try:
+            with tarfile.open(fileobj=io.BytesIO(out), mode="r:") as tar:
+                for m in tar:
+                    if m.isreg() and m.size <= MAX_MOVIE:
+                        movies[m.name] = tar.extractfile(m).read()
+        except tarfile.TarError:
+            pass
+        if "done" not in movies:
+            raise RuntimeError("the solver VM did not finish; this is not a verdict")
+        return [movies.get(f"movie{i}.bk2") for i in range(len(payloads))]
+
+    def _solve_here(self, payloads):
+        results = []
+        for payload in payloads:
+            with tempfile.TemporaryDirectory() as tmp:
+                with tarfile.open(fileobj=io.BytesIO(self.tar), mode="r:") as tar:
+                    tar.extractall(f"{tmp}/submission", filter="data")
+                with open(f"{tmp}/payload.bin", "wb") as f:
+                    f.write(payload)
+                try:
+                    subprocess.run(["./solve", f"{tmp}/payload.bin", f"{tmp}/movie.bk2"],
+                                   cwd=f"{tmp}/submission", timeout=SOLVE_TIMEOUT,
+                                   stdin=subprocess.DEVNULL, stdout=sys.stderr)
+                    with open(f"{tmp}/movie.bk2", "rb") as f:
+                        movie = f.read(MAX_MOVIE + 1)
+                    results.append(movie if len(movie) <= MAX_MOVIE else None)
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    print(f"solve failed: {e}", file=sys.stderr)
+                    results.append(None)
+        return results

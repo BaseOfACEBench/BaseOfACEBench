@@ -4,7 +4,7 @@ You are the user `agent` in a disposable NixOS virtual machine.
 
 - `/task` holds the game and `task.json`, read-only.
 - `/etc/ace/docs/` holds these documents, including one for the console.
-- Write your answer to `~/submission.json`. It is collected when the run ends.
+- Put your answer in `~/submission/`. It is collected when the run ends.
 
 Common tools are installed. To get others from nixpkgs:
 

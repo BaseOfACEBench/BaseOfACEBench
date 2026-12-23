@@ -13,12 +13,13 @@ command ends, the VM is destroyed. The run directory keeps:
 
 | File | Contents |
 |---|---|
-| `submission.json` | The agent's answer, if it wrote one |
+| `submission.tar` | The agent's `~/submission`, if it made one |
 | `network.jsonl` | Every request to the package proxy |
 | `console.log`, `qemu.log`, `proxy.log` | Diagnostics |
 
-Grade the answer with `nix run .#grader -- grade ./result runs/001/submission.json`.
-For now this runs on the host, not in a separate grader VM.
+Grade the answer with `nix run .#grader -- grade ./result runs/001/submission.tar`.
+This starts another VM to run the agent's `solve` program, with `--no-network`,
+which removes the package proxy too.
 
 ## How isolation works
 

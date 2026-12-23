@@ -7,7 +7,7 @@ so run one instance per process.
 import ctypes as C
 import tempfile
 
-# libretro joypad ids, in submission.BUTTONS order.
+# libretro joypad ids, in bk2.BUTTONS order.
 _IDS = {7: 0, 6: 1, 4: 2, 5: 3, 8: 4, 0: 5, 2: 6, 3: 7}
 _SYSTEM_RAM = 2
 

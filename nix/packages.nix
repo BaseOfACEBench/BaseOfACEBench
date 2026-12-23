@@ -3,44 +3,25 @@ let
   inherit (pkgs) lib;
   python = pkgs.python3;
 
-  # SameBoy's core plus our C ABI, built as one shared library.
-  gbshim = pkgs.stdenv.mkDerivation {
-    pname = "acekit-gbshim";
-    inherit (pkgs.sameboy) version src;
-    dontConfigure = true;
-    buildPhase = ''
-      runHook preBuild
-      cp ${../native/gbshim.c} gbshim.c
-      for f in Core/*.c; do
-        $CC -c -O2 -fPIC -std=gnu11 -D_GNU_SOURCE -DGB_INTERNAL \
-          -DGB_VERSION='"${pkgs.sameboy.version}"' -I. "$f" -o "$(basename "$f" .c).o" &
-      done
-      wait
-      $CC -c -O2 -fPIC -std=gnu11 -D_GNU_SOURCE -DGB_INTERNAL \
-        -DGB_VERSION='"${pkgs.sameboy.version}"' -I. gbshim.c -o gbshim.o
-      $CC -shared -Wl,--no-undefined *.o -lm -o libgbshim.so
-      runHook postBuild
-    '';
-    installPhase = ''
-      install -Dm755 libgbshim.so $out/lib/libgbshim.so
-    '';
-  };
+  bizhawk = import ./bizhawk.nix { inherit pkgs; };
 
-  # Only SameBoy's open-source boot ROMs, without pulling in its GUI.
-  bootroms = pkgs.runCommand "sameboy-bootroms" { } ''
-    mkdir $out
-    cp ${pkgs.sameboy}/share/sameboy/{dmg,cgb}_boot.bin $out/
+  gbshim = pkgs.runCommandCC "acekit-gbshim" { } ''
+    mkdir -p $out/lib
+    $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbshim.c} -o $out/lib/libgbshim.so -ldl -lm
   '';
 
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
 
   env = {
     ACEKIT_GBSHIM = "${gbshim}/lib/libgbshim.so";
-    ACEKIT_GB_BOOTROMS = "${bootroms}";
+    ACEKIT_SAMEBOY = "${bizhawk.sameboy}/lib/libsameboy.so";
+    ACEKIT_GB_BOOTROMS = "${bizhawk.sameboy}/bootroms";
     ACEKIT_GAMBATTE = gambatte;
   };
 
-  acekit = python.pkgs.buildPythonPackage {
+  # Library only. Python's usual script wrapper would put a bare python3 first on
+  # PATH, and `solve` programs started by acekit would then miss their packages.
+  acekit-lib = python.pkgs.buildPythonPackage {
     pname = "acekit";
     version = "0.1.0";
     pyproject = true;
@@ -49,11 +30,16 @@ let
       fileset = lib.fileset.unions [ ../pyproject.toml ../src ];
     };
     build-system = [ python.pkgs.setuptools ];
-    makeWrapperArgs = lib.concatLists (
-      lib.mapAttrsToList (k: v: [ "--set" k v ]) env
-    );
     pythonImportsCheck = [ "acekit.grade" ];
   };
+
+  # The `acekit` command, given a Python that has acekit-lib.
+  acekitCommand = pythonEnv: pkgs.writeShellApplication {
+    name = "acekit";
+    runtimeEnv = env;
+    text = ''exec ${pythonEnv}/bin/python3 -m acekit "$@"'';
+  };
+  acekit = acekitCommand (python.withPackages (_: [ acekit-lib ]));
 
   # `acekit` plus what `acekit render` needs. Kept out of agent images for size.
   renderer = pkgs.writeShellApplication {
@@ -62,7 +48,7 @@ let
     runtimeEnv = env // {
       ACEKIT_FONTS = "${pkgs.dejavu_fonts}/share/fonts/truetype";
     };
-    text = ''exec ${python.withPackages (p: [ acekit p.pillow ])}/bin/python -m acekit "$@"'';
+    text = ''exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "$@"'';
   };
 
   # Tasks: `public` is all an agent may see. `private` stays out of agent images.
@@ -77,12 +63,13 @@ let
       cp ${../tasks/gameboy/overrun/public/task.json} $out/task.json
     '';
 
-  overrun-solution = pkgs.runCommand "solution-gameboy-overrun"
-    { nativeBuildInputs = [ (python.withPackages (_: [ acekit ])) ]; }
-    ''
-      python ${../tasks/gameboy/overrun/private/solve.py} ${overrun.private}/game.sym > $out
-    '';
+  overrun-solution = pkgs.runCommand "solution-gameboy-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/gameboy/overrun/private/solution} $out
+    addr=$(awk '$2 == "WaitFrame" { split($1, a, ":"); print "0x" a[2] }' ${overrun.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @WaitFrame@ "$addr"
+    chmod +x $out/solve
+  '';
 in
 {
-  inherit gbshim acekit renderer overrun overrun-solution env python;
+  inherit gbshim bizhawk acekit acekit-lib acekitCommand renderer overrun overrun-solution env python;
 }

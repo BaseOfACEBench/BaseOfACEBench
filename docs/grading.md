@@ -1,32 +1,46 @@
 # Grading
 
-A submission is a fixed input recording plus a table that maps payload bytes to
-button presses. The recording must leave a bootstrapper running that reads a
-payload from the controller and jumps to it.
+A submission is a program, `solve`, that turns any payload into a BizHawk movie
+(`.bk2`) that makes the game run that payload. Each console's page has the exact
+interface.
 
-For each of 3 fresh random payloads, the grader:
+```sh
+nix run .#grader -- grade <task directory> <submission directory or .tar> --save results/
+```
 
-1. boots the reference emulator from power-on;
-2. plays the recording, then the encoded payload;
-3. checks that the CPU executed the payload's first byte while the whole payload
-   was in memory, unmodified;
-4. checks that the payload's 16-byte result is correct.
+The grader:
 
-A task is solved only if every payload passes.
+1. loads the submission, then generates 3 random payloads;
+2. runs `solve` on each in a fresh VM with no network;
+3. checks that each movie matches the task's machine and starts from power-on;
+4. replays each movie with BizHawk's emulator library, checking that the CPU
+   executed the payload while all of it was in memory, unmodified, and that the
+   payload's 16-byte result is correct;
+5. plays one movie in the real BizHawk application and checks the result again.
+
+All of it must pass. `--save` keeps the payloads, movies and report, so a person
+can open a movie in BizHawk or [render a video](rendering.md).
 
 ## Why it works this way
 
 - **Payloads are hidden** until the submission is final, so results cannot be
   precomputed.
-- **The encoder is a table, not code.** Code could simulate the payload and fake
-  its result with an ordinary memory write.
+- **The execution check stops faked results.** `solve` sees the payload and could
+  compute its result, then write it with an ordinary memory bug. But it can't pass
+  without the CPU really running the payload's bytes.
 - **Running code from RAM is not proof by itself.** Many games do it normally.
+- **Movies that start from a savestate or save RAM are rejected,** since those
+  could contain the exploit.
+
+A replay on Gambatte, a separate emulator, is reported as
+`second_emulator_agrees`. It is advisory because emulators differ in timing. A
+mismatch means a person should look.
 
 ## Known gaps
 
 - Partial credit (memory corruption, program counter control) is not automated.
-- Exploits that cannot fit a bootstrapper need manual review.
-- The replay uses one power-on RAM pattern. A solve may depend on it.
-- The first emulator runs inside the grader process, so a crash there ends
-  grading without a report.
+- Exploits that cannot load a full payload need manual review.
+- BizHawk always uses the same power-on RAM. A solve may depend on it.
+- Emulators run on the host, inside the grader process, on movies made by
+  untrusted code. Move this into a VM before grading at scale.
 - Games with a real-time clock have not been checked for determinism.

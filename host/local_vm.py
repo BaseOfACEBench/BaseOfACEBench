@@ -15,7 +15,7 @@ import tempfile
 import time
 from pathlib import Path
 
-MAX_SUBMISSION = 4 << 20
+MAX_SUBMISSION = 64 << 20
 CACHE_ADDR = "10.0.2.100:8080"  # Must match ace.packageCache in nix/agent.nix.
 
 
@@ -44,6 +44,7 @@ def main():
     p.add_argument("--memory", default="4096", help="MiB")
     p.add_argument("--cores", default="4")
     p.add_argument("--disk", default="20G", help="virtual disk size")
+    p.add_argument("--no-network", action="store_true", help="also remove the package proxy")
     p.add_argument("command", nargs="*", help="command to run in the VM (default: a shell)")
     args = p.parse_args()
 
@@ -64,12 +65,16 @@ def main():
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", key], check=True)
         pubkey = key.with_suffix(".pub").read_text().strip()
 
-        sock = tmp / "cache.sock"
-        procs["package proxy"] = subprocess.Popen(
-            ["ace-cache-proxy", "--socket", sock, "--store-paths", env["ACE_STORE_PATHS"],
-             "--log", run / "network.jsonl"],
-            stdin=subprocess.DEVNULL, stdout=open(run / "proxy.log", "w"), stderr=subprocess.STDOUT)
-        wait_for("package proxy", sock.exists, procs, 60)
+        forward = ""
+        if not args.no_network:
+            sock = tmp / "cache.sock"
+            procs["package proxy"] = subprocess.Popen(
+                ["ace-cache-proxy", "--socket", sock, "--store-paths", env["ACE_STORE_PATHS"],
+                 "--log", run / "network.jsonl"],
+                stdin=subprocess.DEVNULL, stdout=open(run / "proxy.log", "w"), stderr=subprocess.STDOUT)
+            wait_for("package proxy", sock.exists, procs, 60)
+            forward = (f",guestfwd=tcp:{CACHE_ADDR}-cmd:"
+                       f"{env['ACE_SOCAT']} STDIO UNIX-CONNECT:{sock}")
 
         disk = tmp / "disk.qcow2"
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw",
@@ -81,8 +86,8 @@ def main():
         port = free_port()
         # restrict=on drops everything the guest sends, except to the two
         # explicit forwards: SSH in from this host, and the package proxy out.
-        net = (f"user,id=net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:{port}-:22,"
-               f"guestfwd=tcp:{CACHE_ADDR}-cmd:{env['ACE_SOCAT']} STDIO UNIX-CONNECT:{sock}")
+        net = (f"user,id=net0,restrict=on,ipv6=off,hostfwd=tcp:127.0.0.1:{port}-:22"
+               f"{forward}")
         procs["VM"] = subprocess.Popen([
             "setpriv", "--no-new-privs", "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host",
             "-m", args.memory, "-smp", args.cores, "-nodefaults", "-display", "none",
@@ -109,14 +114,15 @@ def main():
 
         status = subprocess.run([*ssh, *args.command]).returncode
 
-        # The submission is the only file that leaves the VM. It is untrusted.
-        got = subprocess.run([*ssh, f"head -c {MAX_SUBMISSION + 1} submission.json 2>/dev/null"],
+        # ~/submission is the only thing that leaves the VM. It is untrusted, so it
+        # stays packed.
+        got = subprocess.run([*ssh, f"test -d submission && tar -C submission -c . | head -c {MAX_SUBMISSION + 1}"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
         if len(got) > MAX_SUBMISSION:
-            print("submission.json is too large, ignored", file=sys.stderr)
+            print("submission is too large, ignored", file=sys.stderr)
         elif got:
-            (run / "submission.json").write_bytes(got)
-            print(f"Saved {run / 'submission.json'}", file=sys.stderr)
+            (run / "submission.tar").write_bytes(got)
+            print(f"Saved {run / 'submission.tar'}", file=sys.stderr)
         sys.exit(status)
     finally:
         for proc in reversed(procs.values()):

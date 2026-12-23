@@ -10,17 +10,17 @@
       pkgs = nixpkgs.legacyPackages.${system};
       ace = import ./nix/packages.nix { inherit pkgs; };
       host = import ./nix/host.nix {
-        inherit pkgs;
+        inherit pkgs ace;
         nixpkgsRev = nixpkgs.rev;
         image = self.packages.${system}.agent-image-gameboy;
       };
     in
     {
       packages.${system} = {
-        inherit (ace) gbshim acekit renderer;
-        grader = ace.acekit;
+        inherit (ace) acekit;
+        bizhawk-check = ace.bizhawk.check;
         task-gameboy-overrun = ace.overrun;
-        inherit (host) cache-proxy;
+        inherit (host) cache-proxy grader;
         local-vm-gameboy = host.local-vm;
         isolation-test = pkgs.writeShellApplication {
           name = "ace-isolation-test";

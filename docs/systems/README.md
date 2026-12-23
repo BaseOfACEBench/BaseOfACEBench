@@ -8,6 +8,7 @@ details, payload rules and tools.
 |---|---|
 | Reference emulator wrapper | `native/gbshim.c`, `src/acekit/sameboy.py` |
 | Second emulator | Options for `src/acekit/libretro.py`, which works with any libretro core |
+| Movie format and machine settings | `src/acekit/bk2.py` |
 | Payload generator | `sm83` in `src/acekit/payloads.py` |
 | Image module | `nix/systems/gameboy.nix` |
 | Pilot task with a known solution | `tasks/gameboy/overrun` |
@@ -17,6 +18,6 @@ range and emulator setup. Split those out when adding the second console.
 
 | Console | Status | Notes |
 |---|---|---|
-| [Game Boy](gameboy.md) | Pilot working | SameBoy, checked against Gambatte |
-| SNES | Not started | nixpkgs marks the snes9x core non-free, so consider bsnes |
-| NES, Game Boy Advance | Not started | Cores are available in nixpkgs |
+| [Game Boy](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked in BizHawk and Gambatte |
+| SNES | Not started | Pick a BizHawk core. nixpkgs marks libretro's snes9x non-free, so use bsnes to cross-check |
+| NES, Game Boy Advance | Not started | BizHawk has cores for both |
