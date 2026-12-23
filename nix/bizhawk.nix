@@ -17,10 +17,11 @@ let
   };
 
   # On a virtual screen, BizHawk's window loop can fall asleep in the middle of a
-  # movie until some X event arrives. Moving the mouse keeps it awake. It is not an
+  # movie until some X event arrives. Moving the mouse keeps it awake, but only over
+  # its window, so aim for the middle of the 640x480 screen. The mouse is not an
   # input of the consoles we support.
   nudge = pkgs.writeShellScript "keep-awake" ''
-    while sleep 2 && xdotool mousemove 1 1 && sleep 2 && xdotool mousemove 2 1; do :; done &
+    while sleep 1 && xdotool mousemove 320 240 && sleep 1 && xdotool mousemove 322 240; do :; done &
     exec "$@"
   '';
 
