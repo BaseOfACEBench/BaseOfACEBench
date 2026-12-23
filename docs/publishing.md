@@ -9,8 +9,10 @@ nix run .#upload -- out.mp4 --solve-url https://...
 The last command only prints the title and description. Add `--upload` to upload
 the video. It is private unless you pass `--privacy unlisted` or `--privacy public`.
 
-- **Title:** `Game (Platform, Region) Any% / ACE in 2:41:44.201`, with the revision
+- **Title:** `Game (Platform, Region) Any% / ACE TAS in 2:41:44.201`, with the revision
   if there is one. These come from [the task](runs.md). The time runs from power-on until the payload first runs.
+- **World record:** `--world-record` puts `[WR]` at the start of the title. Nothing
+  checks the claim.
 - **Date of the solve:** the day it was graded, in UTC. If you graded it again
   later, pass the real date with `--solved-on YYYY-MM-DD`.
 - **Chapters:** power-on, 30 seconds before the movie's `ACE start` subtitle, and

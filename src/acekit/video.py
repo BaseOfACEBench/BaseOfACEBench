@@ -60,14 +60,14 @@ def chapters(sidecar):
     return kept if len(kept) >= MIN_CHAPTERS and kept[0][0] == 0 else []
 
 
-def compose(sidecar, model=None, solve_url=None, solved_on=None):
+def compose(sidecar, model=None, solve_url=None, solved_on=None, world_record=False):
     """Returns (title, description)."""
     if sidecar["ace_seconds"] is None or sidecar["result_correct"] is False or not sidecar["solved"]:
         raise ValueError("this is not a video of a graded, successful solve")
     platform = PLATFORMS[sidecar["system"]][0]
     time = f"{clock(sidecar['ace_seconds'])}.{int(sidecar['ace_seconds'] * 1000) % 1000:03}"
     tags = ", ".join(t for t in (platform, sidecar["region"], sidecar["revision"]) if t)
-    title = f"{sidecar['title']} ({tags}) Any% / ACE in {time}"
+    title = f"{'[WR] ' if world_record else ''}{sidecar['title']} ({tags}) Any% / ACE TAS in {time}"
     info = sidecar["info"] or {}
     # The grading date is only right if this was not graded again later.
     day = datetime.date.fromisoformat(solved_on or sidecar["graded_on"]).isoformat()

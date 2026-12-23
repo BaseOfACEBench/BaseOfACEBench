@@ -80,7 +80,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     show results/movie1.bk2
     jq -e '.solved and .result_correct == null and .marks.payload_entry > 0' show.json
     ace-upload show.mp4 > show.txt 2>&1
-    grep 'Any% / ACE in' show.txt; grep 'Exploit by Tester' show.txt; grep 'Not uploaded' show.txt
+    grep 'Any% / ACE TAS in' show.txt; grep 'Exploit by Tester' show.txt; grep 'Not uploaded' show.txt
 
     # A movie that differs earlier is not by the same solve.
     ${ace.python}/bin/python3 ${../tests/flip_input.py} results/movie1.bk2 other.bk2

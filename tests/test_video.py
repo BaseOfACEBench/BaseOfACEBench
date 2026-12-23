@@ -33,7 +33,8 @@ assert chapters(SIDECAR) == [(0, "Power-on"), (7934, "ACE starts in 30 seconds")
 assert chapters(SIDECAR | {"marks": {"ace_start": 35, "payload_entry": 38}, "seconds": 60}) == []
 
 title, text = compose(SIDECAR, "Claude Opus 5.6", "https://example.com/solve")
-assert title == "Some Game (GBA, USA) Any% / ACE in 2:41:44.201", title
+assert title == "Some Game (GBA, USA) Any% / ACE TAS in 2:41:44.201", title
+assert compose(SIDECAR, "M", world_record=True)[0] == "[WR] " + title
 for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["method"], "- Someone", "ROM: Some Game (USA)\nRegion: USA\nROM SHA-1: " + "ab" * 20,
              "https://example.com/solve", "0:00 Power-on\n2:12:14 ACE starts in 30 seconds\n2:41:17 Payload entry"):
     assert part in text, (part, text)
