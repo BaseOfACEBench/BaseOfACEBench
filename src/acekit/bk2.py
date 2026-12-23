@@ -20,7 +20,8 @@ ACE_START, PAYLOAD_ENTRY = "ACE start", "Payload entry"
 
 # BizHawk's own names for the buttons.
 _NAMES = {"up": "Up", "down": "Down", "left": "Left", "right": "Right", "start": "Start",
-          "select": "Select", "b": "B", "a": "A", "l": "L", "r": "R", "power": "Power"}
+          "select": "Select", "b": "B", "a": "A", "c": "C", "l": "L", "r": "R",
+          "reset": "Reset", "power": "Power"}
 
 
 @dataclass(frozen=True)
@@ -32,25 +33,40 @@ class Console:
     # Bit n of an input mask is buttons[n]. The last one is Power, which
     # power-cycles the console on that frame.
     buttons: tuple
-    # (button, letter) in the order BizHawk writes them.
-    columns: tuple
+    # Groups of (button, letter), in the order BizHawk writes them.
+    groups: tuple
     sync_type: str
     sync: dict
     axes: tuple = ()  # Analog inputs. They must stay at zero.
     # Settings BizHawk overrides while a movie plays, so their values don't matter.
     ignored: tuple = ()
+    # Settings that a movie must state, as BizHawk's default is another machine.
+    required: tuple = ()
+    player: str = ""  # What BizHawk puts before the names in the last group.
     needs_bios: bool = False
 
     def __post_init__(self):
-        bits = [1 << self.buttons.index(name) for name, _ in self.columns]
+        columns = [column for group in self.groups for column in group]
+        bits = [1 << self.buttons.index(name) for name, _ in columns]
         neutral = "".join(f"{0:5}," for _ in self.axes)
+        names = [[_NAMES[name] for name, _ in group] for group in self.groups]
+        names[-1] = [*self.axes, *(self.player + name for name in names[-1])]
         set_ = object.__setattr__
         set_(self, "_bits", bits)
         set_(self, "_prefix", "|" + neutral)
-        set_(self, "_log_key", "LogKey:#" + "".join(
-            n + "|" for n in (*self.axes, *(_NAMES[name] for name, _ in self.columns))))
-        set_(self, "_line", re.compile(
-            re.escape("|" + neutral) + "".join(f"[.{c}]" for _, c in self.columns) + r"\|"))
+        set_(self, "_log_key", "LogKey:" + "".join(
+            "#" + "".join(n + "|" for n in group) for group in names))
+        set_(self, "_line", re.compile(re.escape("|" + neutral) + r"\|".join(
+            "".join(f"[.{c}]" for _, c in group) for group in self.groups) + r"\|"))
+
+    def _write_line(self, mask):
+        return self._prefix + "|".join(
+            "".join(letter if mask & 1 << self.buttons.index(name) else "." for name, letter in group)
+            for group in self.groups) + "|"
+
+    def _read_line(self, line):
+        marks = line[len(self._prefix):].replace("|", "")
+        return sum(bit for ch, bit in zip(marks, self._bits) if ch != ".")
 
     def mask(self, *names):
         """The input mask for some buttons, such as mask("a", "start")."""
@@ -61,12 +77,13 @@ def _gameboy(platform, mode):
     return Console(
         platform=platform, core="SameBoy",
         buttons=("right", "left", "up", "down", "a", "b", "select", "start", "power"),
-        columns=(("up", "U"), ("down", "D"), ("left", "L"), ("right", "R"), ("start", "S"),
-                 ("select", "s"), ("b", "B"), ("a", "A"), ("power", "P")),
+        groups=((("up", "U"), ("down", "D"), ("left", "L"), ("right", "R"), ("start", "S"),
+                 ("select", "s"), ("b", "B"), ("a", "A"), ("power", "P")),),
         sync_type="BizHawk.Emulation.Cores.Nintendo.Sameboy.Sameboy+SameboySyncSettings, "
                   "BizHawk.Emulation.Cores",
         sync={"EnableBIOS": False, "ConsoleMode": mode, "UseRealTime": False,
-              "RTCDivisorOffset": 0, "NoJoypadBounce": True})
+              "RTCDivisorOffset": 0, "NoJoypadBounce": True},
+        required=("ConsoleMode",))
 
 
 CONSOLES = {
@@ -75,8 +92,8 @@ CONSOLES = {
     "AGB": Console(
         platform="GBA", core="mGBA",
         buttons=("a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "power"),
-        columns=(("up", "U"), ("down", "D"), ("left", "L"), ("right", "R"), ("start", "S"),
-                 ("select", "s"), ("b", "B"), ("a", "A"), ("l", "l"), ("r", "r"), ("power", "P")),
+        groups=((("up", "U"), ("down", "D"), ("left", "L"), ("right", "R"), ("start", "S"),
+                 ("select", "s"), ("b", "B"), ("a", "A"), ("l", "l"), ("r", "r"), ("power", "P")),),
         axes=("Tilt X", "Tilt Y", "Tilt Z", "Light Sensor"),
         sync_type="BizHawk.Emulation.Cores.Nintendo.GBA.MGBAHawk+SyncSettings, "
                   "BizHawk.Emulation.Cores",
@@ -87,6 +104,23 @@ CONSOLES = {
               "OverrideVbaBugCompat": False, "OverridePokemonRomhackDetect": True},
         ignored=("SkipBios", "RTCUseRealTime"),
         needs_bios=True),
+    # A North American console without a boot ROM, and one 3-button pad.
+    "MD1_US": Console(
+        platform="GEN", core="Genplus-gx",
+        buttons=("up", "down", "left", "right", "b", "c", "a", "start", "reset", "power"),
+        groups=((("power", "P"), ("reset", "r")),
+                (("up", "U"), ("down", "D"), ("left", "L"), ("right", "R"),
+                 ("a", "A"), ("b", "B"), ("c", "C"), ("start", "S"))),
+        player="P1 ",
+        sync_type="BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, "
+                  "BizHawk.Emulation.Cores",
+        # native/genshim.c starts the core with the same values.
+        sync={"UseSixButton": False, "ControlTypeLeft": 1, "ControlTypeRight": 0, "Region": 1,
+              "ForceVDP": 0, "LoadBIOS": False, "Overscan": 0, "GGExtra": False,
+              "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0, "Filter": 1, "LowPassRange": 0x6666,
+              "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0, "MidGain": 1.0, "HighGain": 1.0,
+              "BackdropColor": 0xFFFF00FF, "SpritesAlwaysOnTop": False},
+        required=("ControlTypeRight", "Region")),
 }
 
 
@@ -121,8 +155,7 @@ def write_movie(path, inputs, rom, console="DMG_B", bios=None, subtitles=()):
     log = ["[Input]", c._log_key]
     for mask in inputs:
         if mask not in lines:
-            lines[mask] = c._prefix + "".join(
-                letter if mask & bit else "." for (_, letter), bit in zip(c.columns, c._bits)) + "|"
+            lines[mask] = c._write_line(mask)
         log.append(lines[mask])
     log.append("[/Input]")
     lumps = {
@@ -218,10 +251,10 @@ def read_movie(data, rom, console, max_frames, bios=None):
         raise InvalidMovie("unreadable sync settings") from None
     if given != expected or "$type" not in sync:
         raise InvalidMovie("sync settings do not match the task's machine")
-    if "ConsoleMode" in expected and "ConsoleMode" not in sync:
-        raise InvalidMovie("sync settings must name the console model")
+    if missing := [key for key in c.required if key not in sync]:
+        raise InvalidMovie(f"sync settings must state {', '.join(missing)}")
 
-    start, masks = len(c._prefix), {}
+    masks = {}
     inputs, seen_key = [], False
     for line in log.splitlines():
         if line in masks and seen_key:
@@ -229,7 +262,7 @@ def read_movie(data, rom, console, max_frames, bios=None):
         elif line == c._log_key and not seen_key:
             seen_key = True
         elif c._line.fullmatch(line) and seen_key:
-            masks[line] = sum(bit for ch, bit in zip(line[start:], c._bits) if ch != ".")
+            masks[line] = c._read_line(line)
             inputs.append(masks[line])
         elif line not in ("", "[Input]", "[/Input]"):
             raise InvalidMovie(f"unexpected input log line: {line[:80]!r}")

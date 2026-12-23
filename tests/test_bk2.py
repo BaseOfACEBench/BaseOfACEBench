@@ -64,8 +64,8 @@ for console, c in CONSOLES.items():
         "duplicate header": header("", f"Core {c.core}\n"),
         "other core": header(f"Core {c.core}", "Core Gambatte"),
         "unknown setting": sync(Surprise=1),
-        "reordered buttons": log("Up|Down|", "Down|Up|"),
-        "wrong column": log("U..........|" if len(c.buttons) == 11 else "U........|", "D........|"),
+        "reordered buttons": log(f"{c.player}Up|{c.player}Down|", f"{c.player}Down|{c.player}Up|"),
+        "wrong column": log("U.", "D."),
         "no log key": log("LogKey:", "Other:"),
         "not a zip": b"PK\x03\x04garbage",
         "empty": b"",
@@ -81,6 +81,15 @@ for console, c in CONSOLES.items():
         # BizHawk ignores this one while a movie plays, and its default is true.
         assert read_movie(sync(SkipBios=True), ROM, console, 100, bios) == masks
         assert rejected(good, ROM, console, 100, b"other BIOS")
+    elif c.platform == "GEN":
+        bad |= {
+            "six buttons": sync(UseSixButton=True),
+            "second pad": sync(ControlTypeRight=1),
+            "other region": sync(Region=2),
+            "boot ROM": sync(LoadBIOS=True),
+            "region not stated": edit(good, "SyncSettings.json", lambda t: t.replace('"Region": 1, ', "")),
+            "merged groups": log("|..|", "|..."),
+        }
     else:
         bad |= {
             "other console": sync(ConsoleMode=0x104),
