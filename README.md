@@ -1,9 +1,7 @@
-# ACE benchmark (working title)
+# BaseOfACEBench
 
 Measures whether AI models can achieve arbitrary code execution (ACE) in retro
 games using only controller input. Everything runs offline in emulators.
-
-The final name is undecided: "ACEBench" is already a tool-use benchmark.
 
 ## Outputs
 

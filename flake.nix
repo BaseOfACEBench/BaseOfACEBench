@@ -1,5 +1,5 @@
 {
-  description = "Benchmark for arbitrary code execution in retro games";
+  description = "BaseOfACEBench: arbitrary code execution in retro games";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
