@@ -20,6 +20,9 @@ typedef struct {
     // Ring buffer of executed addresses.
     uint16_t trace[TRACE_LEN];
     uint64_t executed;
+    // Interleaved stereo samples since the last drain. Off unless enabled.
+    int16_t audio[16384];
+    size_t audio_len;
 } shim_t;
 
 static uint32_t rgb(GB_gameboy_t *gb, uint8_t r, uint8_t g, uint8_t b)
@@ -70,6 +73,34 @@ void shim_frame(shim_t *s, uint8_t keys)
 {
     GB_set_key_mask(s->gb, keys);
     GB_run_frame(s->gb);
+}
+
+// Emulated time since power-on, in 8 MiHz ticks. GB_run_frame's return value is
+// unusable for this: SameBoy's host-sync code resets that counter mid-frame.
+uint64_t shim_ticks(shim_t *s) { return s->gb->absolute_debugger_ticks; }
+
+static void on_sample(GB_gameboy_t *gb, GB_sample_t *sample)
+{
+    shim_t *s = GB_get_user_data(gb);
+    if (s->audio_len + 2 > sizeof(s->audio) / sizeof(s->audio[0])) return;
+    s->audio[s->audio_len++] = sample->left;
+    s->audio[s->audio_len++] = sample->right;
+}
+
+void shim_audio_enable(shim_t *s, unsigned rate)
+{
+    GB_set_sample_rate(s->gb, rate);
+    GB_set_highpass_filter_mode(s->gb, GB_HIGHPASS_ACCURATE);
+    GB_apu_set_sample_callback(s->gb, on_sample);
+}
+
+// Copies out pending samples and returns the byte count. `out` must hold 32 KiB.
+size_t shim_audio_drain(shim_t *s, uint8_t *out)
+{
+    size_t n = s->audio_len * sizeof(s->audio[0]);
+    memcpy(out, s->audio, n);
+    s->audio_len = 0;
+    return n;
 }
 
 // Run until the breakpoint is reached or `max_steps` GB_run calls have passed.

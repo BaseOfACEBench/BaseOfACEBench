@@ -36,6 +36,22 @@ in
     touch $out
   '';
 
+  # One video frame per input frame, with audio, and an honest verdict on failure.
+  render = pkgs.runCommand "check-render"
+    { nativeBuildInputs = [ ace.renderer pkgs.ffmpeg-headless pkgs.jq ]; }
+    ''
+      acekit render ${ace.overrun} ${ace.overrun-solution} solve.mp4 | tee solve.txt
+      grep -q 'payload ran at' solve.txt
+      frames=$(ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 solve.mp4)
+      expected=$(jq '([.recording[][1]] | add) + 64 + 120' ${ace.overrun-solution})
+      test "$frames" -eq "$expected"
+      test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
+
+      jq '.encoder = [{}]' ${ace.overrun-solution} > broken.json
+      acekit render ${ace.overrun} broken.json broken.mp4 | grep 'never ran'
+      touch $out
+    '';
+
   # Proxy rules, against a fake upstream. The full setup needs real network
   # access, so it is tested by `nix run .#isolation-test` instead.
   cache-proxy = pkgs.runCommand "check-cache-proxy" { nativeBuildInputs = [ pkgs.python3 ]; } ''

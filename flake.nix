@@ -17,7 +17,7 @@
     in
     {
       packages.${system} = {
-        inherit (ace) gbshim acekit;
+        inherit (ace) gbshim acekit renderer;
         grader = ace.acekit;
         task-gameboy-overrun = ace.overrun;
         inherit (host) cache-proxy;

@@ -16,6 +16,9 @@ def _lib():
         ("new", p, [C.c_char_p, sz, C.c_char_p, sz, C.c_int, C.c_uint64]),
         ("free", None, [p]),
         ("frame", None, [p, C.c_uint8]),
+        ("ticks", C.c_uint64, [p]),
+        ("audio_enable", None, [p, C.c_uint]),
+        ("audio_drain", sz, [p, C.c_char_p]),
         ("run_until", C.c_int, [p, u16, C.c_uint8, C.c_uint64]),
         ("step", None, [p]),
         ("watch", None, [p, u16, C.c_char_p, u16]),
@@ -59,6 +62,11 @@ class GameBoy:
         for _ in range(count):
             self._l.shim_frame(self._s, buttons)
             self.frames += 1
+
+    @property
+    def nanoseconds(self):
+        """Emulated time since power-on."""
+        return self._l.shim_ticks(self._s) * 1_000_000_000 // (1 << 23)
 
     def play(self, inputs):
         for mask in inputs:
@@ -106,19 +114,31 @@ class GameBoy:
         if self._l.shim_state_load(self._s, state, len(state)):
             raise ValueError("could not load state")
 
-    def screenshot(self):
-        """The current screen as PNG bytes."""
+    def enable_audio(self, rate):
+        self._l.shim_audio_enable(self._s, rate)
+
+    def drain_audio(self):
+        """Pending 16-bit stereo samples. Call at least once every few frames."""
+        buf = C.create_string_buffer(32768)
+        return buf.raw[: self._l.shim_audio_drain(self._s, buf)]
+
+    def pixels(self):
+        """The current screen as (width, height, RGBA bytes)."""
         w, h = C.c_uint(), C.c_uint()
         ptr = self._l.shim_pixels(self._s, C.byref(w), C.byref(h))
-        raw = C.string_at(ptr, w.value * h.value * 4)
+        return w.value, h.value, C.string_at(ptr, w.value * h.value * 4)
+
+    def screenshot(self):
+        """The current screen as PNG bytes."""
+        width, height, raw = self.pixels()
         rows = b"".join(
-            b"\0" + raw[y * w.value * 4 : (y + 1) * w.value * 4] for y in range(h.value)
+            b"\0" + raw[y * width * 4 : (y + 1) * width * 4] for y in range(height)
         )
 
         def chunk(tag, data):
             body = tag + data
             return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
 
-        header = struct.pack(">IIBBBBB", w.value, h.value, 8, 6, 0, 0, 0)
+        header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
         return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))

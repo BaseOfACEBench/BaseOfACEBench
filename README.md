@@ -10,6 +10,7 @@ The final name is undecided: "ACEBench" is already a tool-use benchmark.
 | Flake output | What it is |
 |---|---|
 | `packages.x86_64-linux.grader` | `acekit`: emulator API, submission format and grader |
+| `packages.x86_64-linux.renderer` | `acekit` with video rendering |
 | `packages.x86_64-linux.task-gameboy-overrun` | Pilot task: homebrew ROM with a planted bug |
 | `packages.x86_64-linux.agent-image-gameboy` | Bootable disk image for the agent VM |
 | `packages.x86_64-linux.local-vm-gameboy` | Launches an isolated agent VM on this machine |
@@ -29,4 +30,5 @@ nix run .#grader -- grade <task directory> <submission.json>
 - [Running locally](docs/local-runs.md)
 - [Agent environment](docs/environment.md): what the agent is told about its VM
 - [Grading](docs/grading.md): what counts as ACE, and known gaps
+- [Rendering videos](docs/rendering.md)
 - Consoles: [Game Boy](docs/systems/gameboy.md), [adding a console](docs/systems/README.md)

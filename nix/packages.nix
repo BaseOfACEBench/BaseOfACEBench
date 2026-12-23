@@ -16,7 +16,8 @@ let
           -DGB_VERSION='"${pkgs.sameboy.version}"' -I. "$f" -o "$(basename "$f" .c).o" &
       done
       wait
-      $CC -c -O2 -fPIC -std=gnu11 -D_GNU_SOURCE -I. gbshim.c -o gbshim.o
+      $CC -c -O2 -fPIC -std=gnu11 -D_GNU_SOURCE -DGB_INTERNAL \
+        -DGB_VERSION='"${pkgs.sameboy.version}"' -I. gbshim.c -o gbshim.o
       $CC -shared -Wl,--no-undefined *.o -lm -o libgbshim.so
       runHook postBuild
     '';
@@ -54,6 +55,16 @@ let
     pythonImportsCheck = [ "acekit.grade" ];
   };
 
+  # `acekit` plus what `acekit render` needs. Kept out of agent images for size.
+  renderer = pkgs.writeShellApplication {
+    name = "acekit";
+    runtimeInputs = [ pkgs.ffmpeg-headless ];
+    runtimeEnv = env // {
+      ACEKIT_FONTS = "${pkgs.dejavu_fonts}/share/fonts/truetype";
+    };
+    text = ''exec ${python.withPackages (p: [ acekit p.pillow ])}/bin/python -m acekit "$@"'';
+  };
+
   # Tasks: `public` is all an agent may see. `private` stays out of agent images.
   overrun = pkgs.runCommand "task-gameboy-overrun"
     { nativeBuildInputs = [ pkgs.rgbds ]; outputs = [ "out" "private" ]; }
@@ -73,5 +84,5 @@ let
     '';
 in
 {
-  inherit gbshim acekit overrun overrun-solution env python;
+  inherit gbshim acekit renderer overrun overrun-solution env python;
 }

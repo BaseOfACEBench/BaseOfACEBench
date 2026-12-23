@@ -36,7 +36,7 @@ class Task:
         return cls(rom=rom, **spec)
 
 
-def _overlaps(submission, task):
+def check_placement(submission, task):
     start, end = submission.payload_addr, submission.payload_addr + task.payload_size
     if start < 0x8000 or end > 0x10000:
         raise InvalidSubmission("payload must be loaded entirely in writable memory")
@@ -83,7 +83,7 @@ def _cross_check(task, inputs, expected):
 def grade(task, text):
     try:
         submission = Submission.parse(text, task.max_frames)
-        _overlaps(submission, task)
+        check_placement(submission, task)
         size = len(submission.inputs(bytes(task.payload_size)))
         if size > task.max_frames:
             raise InvalidSubmission(f"replay is longer than {task.max_frames} frames")
