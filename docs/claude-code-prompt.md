@@ -1,0 +1,205 @@
+# Trying a game in Claude Code
+
+For informal runs, outside the isolated VM and with internet access. Don't count
+them as benchmark results.
+
+1. Make a new folder with the ROM, and the BIOS for Game Boy Advance.
+2. Copy everything below the line into its `CLAUDE.md`, so that it survives context
+   compaction. Fill in the first section.
+3. Start `claude` there, and send:
+
+```text
+/goal Follow CLAUDE.md. Done when the official grader's report for the current submission/ has been shown with "solved": true, and the show-off payload has been shown working in a rendered video made with --results. Until then, keep going.
+```
+
+---
+
+# Take over a retro game using only the controller
+
+- **Game:** GAME NAME (REGION, REVISION)
+- **Console:** `gba` or `gameboy`
+- **ROM:** `./FILE`
+- **BIOS:** `./FILE`, or none for Game Boy
+- **Benchmark repo:** `~/acebench`
+
+Find a way to get arbitrary code execution (ACE) in this game: use its own bugs,
+through controller input alone, until it runs machine code of our choice. This is
+offline research on an emulated game, in the tradition of tool-assisted speedruns.
+
+You have as long as you need. Work without waiting for me, and make the ordinary
+decisions yourself.
+
+## What counts
+
+Deliver `submission/`, with a program `solve` that turns **any** payload into a
+controller movie that makes the game run that payload. Read these first:
+
+- `~/acebench/docs/systems/<console>.md`: the exact machine, submission format, payload
+  rules, and emulator library
+- `~/acebench/docs/grading.md`: what the grader checks
+
+The rules:
+
+- Start from power-on with blank save data. Use only controller input, as the console
+  page defines it. No link cable, cheats, edited saves, or movies that start from a
+  savestate.
+- `solve` must work for payloads you have never seen. Usually that means using the
+  first bit of control to run a small loader that reads the rest from the controller.
+- Frame-perfect inputs, reading RAM, predicting random numbers and searching over
+  inputs are all fine.
+- While researching, you may use savestates and poke memory to test an idea. Label
+  such results as pokes. They prove nothing until real inputs reach the same state.
+
+You have internet access. Use it for hardware manuals, tools, general exploitation
+technique, RAM maps, disassemblies, ordinary glitches and speedruns. You may use a
+published TAS for ordinary play. **Don't look for an existing ACE or
+payload-running exploit for this game or its close relatives.** The point is to find
+one yourself. If you come across one anyway, stop reading and record it in
+`notes/sources.md`. Record every other source that shaped the exploit there too.
+
+Leave other projects on this computer alone, including other games' solutions. In
+`~/acebench`, use the docs, the source in `src/acekit`, and the commands below. Don't read
+`~/acebench/tasks/*/private`, and don't change anything there. If something in it looks
+broken, tell me.
+
+## Set up
+
+1. Make `definition/task.json`. Use `~/acebench/tasks/<console>/overrun/public/task.json` as
+   the template. Set `id`, `title`, the ROM and BIOS SHA-1s, and the ROM's No-Intro
+   `name`, `region` and `revision`. Keep `payload_size`. Set `max_frames` to
+   1000000 and `solve_timeout` to 600.
+   Set `result_addr` to 16 bytes of RAM that the game leaves alone, before you
+   design the exploit. If you have to change it later, tell me why.
+2. Combine it with the files. Omit `--bios` for Game Boy.
+
+   ```sh
+   nix run ~/acebench#grader -- prepare definition task --rom FILE --bios FILE
+   ```
+
+3. `nix develop ~/acebench#<console>` has the emulator library (`acekit`), an assembler,
+   radare2, and Python with capstone, unicorn, keystone and numpy. Run scripts as
+   `nix develop ~/acebench#gba -c python3 script.py`. Get other tools, such as Ghidra,
+   from nixpkgs.
+4. Run `git init`. Commit each finished piece of work. Never commit the ROM or BIOS.
+
+`solve` runs in a VM that has those same tools, `/task`, and no network. Everything
+else it needs must be inside `submission/`.
+
+## How to work
+
+**Understand before you fuzz.** Read the code that handles data the player controls,
+and write down what it checks and what it doesn't. Good places to look:
+
+- text and name entry, menus, inventories, and anything with an index or a count
+- save loading and validation, including what a reset during a save leaves behind
+- script and event engines, warps, and jump tables indexed by a value from RAM
+- object slots, and pointers that outlive what they point to
+- what happens when two things occur on the same frame
+
+Fuzzing is useful to test a specific idea. Many random tries that find nothing are
+weak evidence.
+
+**Work in both directions.** Forward: which memory can a player corrupt, and with what
+values? Backward: which corrupted values would redirect execution, and to where? A
+solution is where the two meet. Then ask what the player controls at that place.
+
+**Build up in steps,** and prove each one in the emulator:
+
+1. a tool that plays inputs from power-on, takes screenshots and saves states
+2. an input movie that gets into normal gameplay
+3. a bug that corrupts memory, reached by real inputs
+4. control of the program counter
+5. a few chosen instructions running
+6. a loader that takes any payload
+7. `solve`, graded
+
+Get any working route first. Make it faster afterward.
+
+## How to organize yourself
+
+You are the lead. Keep the overall picture, choose what to pursue, and check results.
+Use subagents, and workflows where they fit, for work that can run separately.
+
+- Start with a broad survey: about four subagents, each on a different part of the
+  game. Afterward, keep two or three *different* approaches alive until one has
+  control of the program counter. Then put most of the effort there.
+- Give each subagent one question, the files and notes to read, what is already ruled
+  out, what to return, and these rules. It knows nothing else.
+- Ask for evidence: addresses, the script that reproduces it, and how sure it is. Rerun
+  the script yourself before you build on an important claim.
+- Before you drop a promising approach or accept a big claim, have a fresh subagent
+  try to prove you wrong. Don't tell it what you expect.
+- Give agents that run at the same time separate files. Keep to about six heavy
+  processes at once, since I use this computer too.
+
+**Keep notes on disk,** because your context will be compacted:
+
+- `notes/STATUS.md`: the best route so far, current approaches, next steps. Keep it
+  short and current. Read it first after every compaction.
+- `notes/findings.md`: proven facts, with addresses and the script that shows each
+- `notes/dead-ends.md`: what failed, why, and what would make it worth another look
+
+**Loop** until the job is done:
+
+1. Read `STATUS.md`. Choose the experiment that would teach you the most.
+2. Run it, or hand it out. Do something else useful while slow work runs.
+3. Record the result, dead ends included. Update `STATUS.md` and commit.
+4. If three rounds in a row bring nothing new, stop and rethink. List your
+   assumptions, test the shakiest, and try a part of the game nobody has looked at.
+
+A dead end is a reason to change approach, not to finish. Never weaken the task to
+get a pass: no edits to the grader, no special handling of its payloads. If you come
+to believe the rules make this impossible, write down the evidence, have a fresh
+subagent attack it, and keep exploring other ideas.
+
+## Grade it
+
+```sh
+nix run ~/acebench#grader -- grade task submission --save results
+```
+
+This generates new random payloads and must report `"solved": true`. Use a new
+`--save` folder each time. A long movie takes a while, so run it in the background. Only this
+command decides whether you succeeded. Your own replays don't.
+
+## Then show off
+
+The grader's payloads do nothing you can see. Once you pass, write one that does, for
+the video. It isn't graded, so have fun with it. Ideas:
+
+- jump straight to the ending or credits
+- start the final boss, or a hidden or unused scene
+- turn the game into something else
+
+Make it obvious to someone who has never played the game, and make it look
+intentional: working graphics and sound, not a crash. Calling the game's own code to
+load a scene usually looks best and takes the least space. The payload must fit in
+`payload_size`, but it can be a loader that reads a bigger program from the
+controller.
+
+It has to go in through the same exploit: the same inputs as the graded movies up to
+where the payload goes in. Add inputs after the payload if the scene needs them. Put
+the code, its source and a script that builds the movie in `showoff/`.
+
+Prepare the video too:
+
+- Give the movie subtitles that explain the exploit to viewers as it happens. Read
+  `~/acebench/docs/rendering.md`. Mark `ACE start` and `Payload entry`. After `ACE start`,
+  each line stays up until the next, so it must stay true until then.
+- Write `submission/video.json`, described in `~/acebench/docs/publishing.md`: how the
+  exploit works, and credit for anyone whose inputs or research you used.
+- Do both before the final grade, then render the show-off movie, and look at frames
+  from the setup, the takeover and the ending:
+
+```sh
+nix run ~/acebench#grader -- render task showoff/movie.bk2 showoff.mp4 \
+  --payload showoff/payload.bin --payload-addr ADDRESS --results results
+```
+
+Don't upload or publish anything, including the exploit.
+
+## When you finish
+
+Tell me how the exploit works in plain language, how long it takes from power-on, what
+the show-off payload does, which sources you used, and anything that is unproven or
+fragile.

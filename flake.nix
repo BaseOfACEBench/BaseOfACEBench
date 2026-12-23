@@ -50,6 +50,11 @@
         modules = [ self.nixosModules.agent ./nix/systems/${c}.nix ];
       });
 
+      # The agent VM's tools, for working on a game without the VM.
+      devShells.${system} = lib.genAttrs consoles (c: pkgs.mkShellNoCC (ace.env // {
+        packages = [ self.nixosConfigurations."agent-${c}".config.system.path ];
+      }));
+
       checks.${system} = import ./nix/checks.nix { inherit self pkgs ace consoles; };
     };
 }
