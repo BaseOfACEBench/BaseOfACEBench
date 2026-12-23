@@ -32,12 +32,24 @@ can open a movie in BizHawk or [render a video](rendering.md).
 - **Movies that start from a savestate or save RAM are rejected,** since those
   could contain the exploit.
 
-A replay on Gambatte, a separate emulator, is reported as
+For Game Boy, a replay on Gambatte, a separate emulator, is reported as
 `second_emulator_agrees`. It is advisory because emulators differ in timing. A
 mismatch means a person should look.
 
+## Long movies
+
+Until the test movies first differ, the game can't know which payload it will
+get, so that part is replayed only once. The emulator process is then copied, and
+each copy plays the rest of one movie. Only this last part is followed
+instruction by instruction, which is slow.
+
+The real BizHawk application is several times slower than its library. Tasks with
+long movies can raise `solve_timeout` and `bizhawk_timeout`, in seconds, in
+`task.json`.
+
 ## Known gaps
 
+- Game Boy Advance has no second emulator to compare with.
 - Partial credit (memory corruption, program counter control) is not automated.
 - Exploits that cannot load a full payload need manual review.
 - BizHawk always uses the same power-on RAM. A solve may depend on it.

@@ -10,6 +10,11 @@ let
     $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbshim.c} -o $out/lib/libgbshim.so -ldl -lm
   '';
 
+  gbashim = pkgs.runCommandCC "acekit-gbashim" { } ''
+    mkdir -p $out/lib
+    $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbashim.c} -o $out/lib/libgbashim.so -ldl
+  '';
+
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
 
   env = {
@@ -17,6 +22,8 @@ let
     ACEKIT_SAMEBOY = "${bizhawk.sameboy}/lib/libsameboy.so";
     ACEKIT_GB_BOOTROMS = "${bizhawk.sameboy}/bootroms";
     ACEKIT_GAMBATTE = gambatte;
+    ACEKIT_GBASHIM = "${gbashim}/lib/libgbashim.so";
+    ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
   };
 
   # Library only. Python's usual script wrapper would put a bare python3 first on
@@ -62,16 +69,21 @@ let
     text = ''exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "$@"'';
   };
 
+  # ROMs built here get their hash filled in. Commercial games have it in task.json.
+  addHash = pkgs.writeShellScript "add-hash" ''
+    ${lib.getExe pkgs.jq} --arg sha1 "$(sha1sum < "$2" | cut -c1-40)" '.rom.sha1 = $sha1' "$1"
+  '';
+
   # Tasks: `public` is all an agent may see. `private` stays out of agent images.
   overrun = pkgs.runCommand "task-gameboy-overrun"
-    { nativeBuildInputs = [ pkgs.rgbds ]; outputs = [ "out" "private" ]; }
+    { nativeBuildInputs = [ pkgs.rgbds pkgs.jq ]; outputs = [ "out" "private" ]; }
     ''
       mkdir $out $private
       rgbasm -o game.o ${../tasks/gameboy/overrun/private/overrun.asm}
       rgblink -n $private/game.sym -o game.gb game.o
       rgbfix -v -p 0xFF -t OVERRUN game.gb
       cp game.gb $out/game.gb
-      cp ${../tasks/gameboy/overrun/public/task.json} $out/task.json
+      ${addHash} ${../tasks/gameboy/overrun/public/task.json} $out/game.gb > $out/task.json
     '';
 
   overrun-solution = pkgs.runCommand "solution-gameboy-overrun" { } ''
@@ -80,7 +92,35 @@ let
     substituteInPlace $out/solve --replace-fail @WaitFrame@ "$addr"
     chmod +x $out/solve
   '';
+  # An open replacement BIOS (MIT licence), so this task needs no Nintendo files.
+  openGbaBios = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/Cult-of-GBA/BIOS/61158c3ca38e5742425c65ae3d7080c02f59df57/bios.bin";
+    hash = "sha256-W1F4y4vBDCqVVGyacs1ZV1Eg0qMDTpAPx3LDjEj8Ldk=";
+  };
+
+  armBinutils = pkgs.pkgsCross.arm-embedded.buildPackages.binutils;
+
+  overrun-gba = pkgs.runCommand "task-gba-overrun"
+    { nativeBuildInputs = [ armBinutils ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/gba/build.sh} ${../tasks/gba/overrun/private/overrun.s} $out/game.gba $private/game.sym
+      cp ${openGbaBios} $out/bios.bin
+      ${addHash} ${../tasks/gba/overrun/public/task.json} $out/game.gba > $out/task.json
+    '';
+
+  overrun-gba-solution = pkgs.runCommand "solution-gba-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/gba/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-gba.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
 in
 {
-  inherit gbshim bizhawk acekit acekit-lib acekitCommand renderer overrun overrun-solution env python;
+  inherit gbshim gbashim bizhawk acekit acekit-lib acekitCommand renderer env python armBinutils;
+  # Homebrew test tasks, by system.
+  tasks = {
+    gameboy = { task = overrun; solution = overrun-solution; };
+    gba = { task = overrun-gba; solution = overrun-gba-solution; };
+  };
 }

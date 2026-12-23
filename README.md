@@ -12,13 +12,15 @@ The final name is undecided: "ACEBench" is already a tool-use benchmark.
 | `packages.x86_64-linux.grader` | `acekit`: grades submissions in a VM, and renders videos |
 | `packages.x86_64-linux.acekit` | The same tool without the VM, as installed in agent images |
 | `packages.x86_64-linux.bizhawk-check` | Plays a movie in headless BizHawk and dumps memory |
-| `packages.x86_64-linux.task-gameboy-overrun` | Pilot task: homebrew ROM with a planted bug |
-| `packages.x86_64-linux.agent-image-gameboy` | Bootable disk image for the agent VM |
-| `packages.x86_64-linux.local-vm-gameboy` | Launches an isolated agent VM on this machine |
+| `packages.x86_64-linux.task-<console>-overrun` | Pilot tasks: homebrew ROMs with a planted bug |
+| `packages.x86_64-linux.agent-image-<console>` | Bootable disk image for the agent VM |
+| `packages.x86_64-linux.local-vm-<console>` | Launches an isolated agent VM on this machine |
 | `packages.x86_64-linux.cache-proxy` | The VM's only network route: an allowlisted package proxy |
 | `packages.x86_64-linux.isolation-test` | Attacks a real VM's isolation from inside |
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
+
+`<console>` is `gameboy` or `gba`.
 
 ```sh
 nix flake check -L
@@ -28,8 +30,10 @@ nix run .#grader -- grade <task directory> <submission>
 ## Documentation
 
 - [Architecture](docs/architecture.md): trust boundaries, tracks and open decisions
+- [What defines a run](docs/runs.md), including the ROM and BIOS you supply
 - [Running locally](docs/local-runs.md)
 - [Agent environment](docs/environment.md): what the agent is told about its VM
 - [Grading](docs/grading.md): what counts as ACE, and known gaps
 - [Rendering videos](docs/rendering.md)
-- Consoles: [Game Boy](docs/systems/gameboy.md), [adding a console](docs/systems/README.md)
+- Consoles: [Game Boy](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
+  [adding a console](docs/systems/README.md)

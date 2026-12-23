@@ -1,0 +1,41 @@
+# What defines a run
+
+Two runs with the same definition play out identically, frame by frame.
+
+| Part | Recorded as |
+|---|---|
+| Emulator | BizHawk version and core, such as `BizHawk 2.11.1`, `mGBA` |
+| Console model | Such as `DMG_B` or `AGB` |
+| Emulator settings | BizHawk's sync settings |
+| Game | SHA-1 of the ROM |
+| BIOS | SHA-1 of the file, or null when BizHawk's built-in replacement is used |
+| Starting state | Always power-on with blank save data |
+| Input | SHA-1 of the movie |
+
+The grader writes this to `report.json`, along with each payload's SHA-1. The
+movie also names its ROM and BIOS, using BizHawk's own `SHA1` and `FirmwareSHA1`
+headers. The grader rejects a movie that names a different one.
+
+For an agent's run, `run.json` in the run directory also records the VM image,
+its resources, whether it had the package proxy, and the command.
+
+## Supplying a ROM and BIOS
+
+`task.json` names the files and their hashes. The files are never in this repo:
+
+```json
+"rom":  {"file": "game.gba", "sha1": "..."},
+"bios": {"file": "bios.bin", "sha1": "..."}
+```
+
+Use `null` for `bios` on the Game Boy, which uses the replacement built into
+BizHawk. Combine a definition with your own files like this:
+
+```sh
+nix run .#grader -- prepare <definition directory> <new task directory> --rom game.gba --bios bios.bin
+```
+
+The result is a complete task directory. A wrong file is refused here, and again
+before every run. The agent and `solve` can read both files in `/task`.
+
+Keep these directories out of the repo. `runs/` is ignored by git.

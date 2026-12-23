@@ -1,5 +1,6 @@
 # Host-side tooling: the package proxy and the local VM launcher.
-{ pkgs, ace, nixpkgsRev, image }:
+# `images` holds one agent image per system.
+{ pkgs, ace, nixpkgsRev, images }:
 let
   inherit (pkgs) lib;
 
@@ -18,7 +19,7 @@ assert lib.assertMsg (lib.hasInfix ".${lib.substring 0 12 nixpkgsRev}" release)
 rec {
   cache-proxy = script "ace-cache-proxy" ../host/cache_proxy.py;
 
-  local-vm = pkgs.writeShellApplication {
+  local-vms = lib.mapAttrs (system: image: pkgs.writeShellApplication {
     name = "ace-local-vm";
     runtimeInputs = [ cache-proxy pkgs.qemu_kvm pkgs.openssh pkgs.util-linux ];
     runtimeEnv = {
@@ -29,13 +30,14 @@ rec {
       ACE_STORE_PATHS = storePaths;
     };
     text = ''exec ${lib.getExe (script "ace-local-vm-main" ../host/local_vm.py)} "$@"'';
-  };
+  }) images;
 
   # The official grader: runs `solve` in a VM and confirms solves in BizHawk.
   grader = pkgs.writeShellApplication {
     name = "acekit";
     runtimeEnv = {
-      ACE_LOCAL_VM = lib.getExe local-vm;
+      # Each system's launcher, found by the task's `system`.
+      ACE_LOCAL_VMS = "${pkgs.linkFarm "ace-local-vms" (lib.mapAttrs (_: lib.getExe) local-vms)}";
       ACE_BIZHAWK = lib.getExe ace.bizhawk.check;
     };
     text = ''exec ${ace.renderer}/bin/acekit "$@"'';

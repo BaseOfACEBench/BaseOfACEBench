@@ -5,6 +5,8 @@ and a connection to the package proxy. Nothing else.
 """
 
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import signal
@@ -36,6 +38,18 @@ def wait_for(what, ready, procs, timeout):
         time.sleep(0.25)
 
 
+def describe(task, args, env):
+    """Everything that defines this run. Refuses a task whose files are not the right ones."""
+    spec = json.loads((task / "task.json").read_text())
+    files = {f.name: hashlib.sha1(f.read_bytes()).hexdigest() for f in sorted(task.iterdir())}
+    for name in ("rom", "bios"):
+        if spec[name] and files.get(spec[name]["file"]) != spec[name]["sha1"].lower():
+            sys.exit(f"{name} is missing or is not the file that task.json names")
+    return {"task": spec, "files_sha1": files, "image": env["ACE_IMAGE"], "memory_mib": args.memory,
+            "cores": args.cores, "disk": args.disk, "package_proxy": not args.no_network,
+            "command": args.command}
+
+
 def main():
     env = os.environ
     p = argparse.ArgumentParser(description=__doc__)
@@ -53,8 +67,10 @@ def main():
         sys.exit(f"{task} has no task.json")
     if "," in str(task):
         sys.exit("task path must not contain a comma")
+    definition = describe(task, args, env)
     args.run_dir.mkdir(parents=True)  # Fails if it exists: runs are never overwritten.
     run = args.run_dir.resolve()
+    (run / "run.json").write_text(json.dumps(definition, indent=2) + "\n")
 
     # Short path: Unix socket names are limited to about 100 bytes.
     tmp = Path(tempfile.mkdtemp(prefix="ace-"))

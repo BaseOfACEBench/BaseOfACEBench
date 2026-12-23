@@ -138,7 +138,7 @@ void shim_frame(shim_t *s, uint32_t keys, int power)
 // Emulated time since power-on, in units of 2^21 Hz.
 uint64_t shim_cycles(shim_t *s) { return lib.getcyclecount(s->biz); }
 
-void shim_watch_payload(shim_t *s, uint16_t addr, const uint8_t *data, uint16_t len)
+void shim_watch_payload(shim_t *s, uint32_t addr, const uint8_t *data, uint32_t len)
 {
     if (len > sizeof(s->expect)) len = sizeof(s->expect);
     memcpy(s->expect, data, len);
@@ -146,7 +146,7 @@ void shim_watch_payload(shim_t *s, uint16_t addr, const uint8_t *data, uint16_t 
 }
 int shim_entered(shim_t *s) { return s->entered; }
 
-int shim_watch(shim_t *s, uint16_t addr, int is_write)
+int shim_watch(shim_t *s, uint32_t addr, int is_write)
 {
     int *n = is_write ? &s->n_write : &s->n_exec;
     if (*n >= MAX_WATCH) return -1;
@@ -163,16 +163,16 @@ uint32_t shim_hits(shim_t *s, hit_t *out)
     return n;
 }
 
-void shim_read(shim_t *s, uint16_t addr, uint8_t *out, uint32_t len)
+void shim_read(shim_t *s, uint32_t addr, uint8_t *out, uint32_t len)
 {
     for (uint32_t i = 0; i < len; i++) out[i] = lib.cpuread(s->biz, addr + i);
 }
 // Research only: the grader never calls this.
-void shim_write(shim_t *s, uint16_t addr, uint8_t v) { lib.cpuwrite(s->biz, addr, v); }
+void shim_write(shim_t *s, uint32_t addr, uint8_t v) { lib.cpuwrite(s->biz, addr, v); }
 
 void shim_regs(shim_t *s, uint32_t out[10]) { lib.getregs(s->biz, out); }
 
-uint32_t shim_trace(shim_t *s, uint16_t *out, uint32_t n)
+uint32_t shim_trace(shim_t *s, uint32_t *out, uint32_t n)
 {
     if (n > TRACE_LEN) n = TRACE_LEN;
     if (n > s->executed) n = s->executed;

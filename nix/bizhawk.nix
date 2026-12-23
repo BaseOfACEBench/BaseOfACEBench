@@ -1,4 +1,4 @@
-# BizHawk, pinned: its SameBoy library for fast replays, and the real application
+# BizHawk, pinned: its emulator libraries for fast replays, and the real application
 # for confirming solves.
 { pkgs }:
 let
@@ -31,28 +31,54 @@ in
     zstd -dq ${bootrom "cgb" "sha256-0mNam1+nyqSyt51meBLRN1xD1bX++BCk5y8A/ewlyeU="} -o $out/bootroms/cgb_boot.bin
   '';
 
-  # check <rom> <movie> <address> <length> <settle frames>: prints memory as hex.
+  mgba = pkgs.runCommand "bizhawk-mgba-${version}" { } ''
+    install -Dm755 ${release}/dll/libmgba.dll.so $out/lib/libmgba.dll.so
+  '';
+
+  # check <rom> <movie> <address> <length> <settle frames> <timeout> [<firmware id> <file>]
+  # Prints memory as hex.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
-    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils ];
+    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq ];
     text = ''
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
       # BizHawk writes next to its own files, so give it a private copy.
       cp -r --no-preserve=mode ${release} "$tmp/app"
-      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
+      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_ALIVE="$tmp/alive"
+      export ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
       export LD_LIBRARY_PATH="$tmp/app/dll:$tmp/app:${libs}/lib"
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
       rom=$(realpath "$1") movie=$(realpath "$2")
-      cd "$tmp/app"
-      if ! timeout -k 5 300 xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
-          --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
-          --movie="$movie" "$rom" > "$tmp/log" 2>&1 || ! [ -s "$ACE_OUT" ]; then
-        tail -n 40 "$tmp/log" >&2
-        exit 1
+      # Without the version, BizHawk waits forever on a dialog nobody can see.
+      config='{"LastWrittenFrom": "${version}"}'
+      if [ $# -ge 8 ]; then
+        config=$(jq --arg id "$7" --arg file "$(realpath "$8")" \
+          '.FirmwareUserSpecifications = {($id): $file}' <<< "$config")
       fi
-      cat "$ACE_OUT"
+      cd "$tmp/app"
+      # BizHawk sometimes hangs before the first frame. Retry that, and only that.
+      for attempt in 1 2 3; do
+        echo "$config" > "$tmp/config.ini"
+        timeout -k 5 "$6" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+          --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
+          --movie="$movie" "$rom" > "$tmp/log" 2>&1 &
+        pid=$!
+        for _ in $(seq 60); do
+          if [ -e "$ACE_ALIVE" ] || ! kill -0 $pid 2>/dev/null; then break; fi
+          sleep 1
+        done
+        if [ -e "$ACE_ALIVE" ]; then
+          if wait $pid && [ -s "$ACE_OUT" ]; then cat "$ACE_OUT"; exit 0; fi
+          break
+        fi
+        echo "BizHawk did not start (attempt $attempt)" >&2
+        kill $pid 2>/dev/null || true
+        wait $pid || true
+      done
+      tail -n 40 "$tmp/log" >&2
+      exit 1
     '';
   };
 }

@@ -13,6 +13,7 @@ command ends, the VM is destroyed. The run directory keeps:
 
 | File | Contents |
 |---|---|
+| `run.json` | [What defines this run](runs.md): ROM and BIOS hashes, VM image, resources, command |
 | `submission.tar` | The agent's `~/submission`, if it made one |
 | `network.jsonl` | Every request to the package proxy |
 | `console.log`, `qemu.log`, `proxy.log` | Diagnostics |

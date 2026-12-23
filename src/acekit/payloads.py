@@ -1,6 +1,7 @@
 """Random payloads whose effect can only be predicted by running them."""
 
 import secrets
+import struct
 from dataclasses import dataclass
 
 RESULT_LEN = 16
@@ -45,3 +46,38 @@ def sm83(size, payload_addr, result_addr, rng=secrets):
         a = (a + k) & 0xFF
         expected.append(a)
     return Payload(code, bytes(expected))
+
+
+def arm(size, payload_addr, result_addr, rng=secrets):
+    """The same for the Game Boy Advance: position-independent ARM (not Thumb) code."""
+    key = rng.token_bytes(RESULT_LEN)
+    seed = int.from_bytes(rng.token_bytes(4), "little")
+    code = struct.pack(
+        "<16I",
+        0xE3A00404,              # mov r0, #0x04000000
+        0xE3A01000,              # mov r1, #0
+        0xE5801208,              # str r1, [r0, #0x208]   (interrupts off)
+        0xE28F202C,              # adr r2, key
+        0xE59F3020,              # ldr r3, =result_addr
+        0xE59F4020,              # ldr r4, =seed
+        0xE3A05004,              # mov r5, #4
+        0xE4926004,              # loop: ldr r6, [r2], #4
+        0xE0244006,              # eor r4, r4, r6
+        0xE0864DE4,              # add r4, r6, r4, ror #27
+        0xE4834004,              # str r4, [r3], #4
+        0xE2555001,              # subs r5, r5, #1
+        0x1AFFFFF9,              # bne loop
+        0xEAFFFFFE,              # b .
+        result_addr, seed,
+    ) + key
+    if len(code) > size:
+        raise ValueError("payload size too small")
+    code += rng.token_bytes(size - len(code))
+
+    a, expected = seed, b""
+    for k in struct.unpack("<4I", key):
+        a ^= k
+        a = (a << 5 | a >> 27) & 0xFFFFFFFF
+        a = (a + k) & 0xFFFFFFFF
+        expected += struct.pack("<I", a)
+    return Payload(code, expected)

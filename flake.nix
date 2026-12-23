@@ -8,43 +8,47 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      inherit (pkgs) lib;
       ace = import ./nix/packages.nix { inherit pkgs; };
+
+      # Consoles. Each has a module in nix/systems, an agent image and a VM launcher.
+      consoles = [ "gameboy" "gba" ];
+      perConsole = prefix: f: lib.listToAttrs (map (c: lib.nameValuePair "${prefix}${c}" (f c)) consoles);
+
       host = import ./nix/host.nix {
         inherit pkgs ace;
         nixpkgsRev = nixpkgs.rev;
-        image = self.packages.${system}.agent-image-gameboy;
+        images = lib.genAttrs consoles (c: self.packages.${system}."agent-image-${c}");
       };
     in
     {
       packages.${system} = {
         inherit (ace) acekit;
         bizhawk-check = ace.bizhawk.check;
-        task-gameboy-overrun = ace.overrun;
         inherit (host) cache-proxy grader;
-        local-vm-gameboy = host.local-vm;
         isolation-test = pkgs.writeShellApplication {
           name = "ace-isolation-test";
           text = ''
             dir=$(mktemp -d)
             echo "logs: $dir/run"
-            ${host.local-vm}/bin/ace-local-vm --task ${ace.overrun} --run-dir "$dir/run" \
+            ${lib.getExe host.local-vms.gameboy} --task ${ace.tasks.gameboy.task} --run-dir "$dir/run" \
               -- bash -s < ${./host/isolation_probe.sh}
           '';
         };
-        agent-image-gameboy = self.nixosConfigurations.agent-gameboy.config.system.build.images.raw-efi;
-      };
+      }
+      // perConsole "local-vm-" (c: host.local-vms.${c})
+      // lib.mapAttrs' (c: t: lib.nameValuePair "task-${c}-overrun" t.task) ace.tasks
+      // perConsole "agent-image-" (c:
+        self.nixosConfigurations."agent-${c}".config.system.build.images.raw-efi);
 
       nixosModules.agent = import ./nix/agent.nix { inherit ace; };
 
       # One configuration per console. The task is attached at launch, not baked in.
-      nixosConfigurations.agent-gameboy = nixpkgs.lib.nixosSystem {
+      nixosConfigurations = perConsole "agent-" (c: nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [
-          self.nixosModules.agent
-          ./nix/systems/gameboy.nix
-        ];
-      };
+        modules = [ self.nixosModules.agent ./nix/systems/${c}.nix ];
+      });
 
-      checks.${system} = import ./nix/checks.nix { inherit self pkgs ace; };
+      checks.${system} = import ./nix/checks.nix { inherit self pkgs ace consoles; };
     };
 }

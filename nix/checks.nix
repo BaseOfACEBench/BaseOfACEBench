@@ -1,99 +1,142 @@
-{ self, pkgs, ace }:
+{ self, pkgs, ace, consoles }:
 let
-  agentSystem = self.nixosConfigurations.agent-gameboy.config.system.build.toplevel;
+  inherit (pkgs) lib;
+  checks = self.checks.${pkgs.stdenv.hostPlatform.system};
   solverPython = ace.python.withPackages (_: [ ace.acekit-lib ]);
+
+  # What differs between the homebrew test tasks.
+  facts = {
+    gameboy = { result = "0xD800"; frames = 500; wrongAddr = "0xD100"; docs = "gameboy.md"; tools = [ "rgbasm" ]; bizhawkArgs = ""; };
+    gba = {
+      result = "0x02001000"; frames = 726; wrongAddr = "0x02000100"; docs = "gba.md"; tools = [ "arm-none-eabi-as" ];
+      bizhawkArgs = "GBA+Bios ${ace.tasks.gba.task}/bios.bin";
+    };
+  };
+  perConsole = suffix: f: lib.listToAttrs (map (c:
+    lib.nameValuePair "${c}-${suffix}" (f c (ace.tasks.${c} // facts.${c}))) consoles);
 in
-{
-  # A task is only valid if a known solution passes and near misses fail.
-  gameboy-overrun = pkgs.runCommand "check-gameboy-overrun"
-    { nativeBuildInputs = [ ace.acekit pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; }
-    ''
-      variant() { cp -r --no-preserve=mode ${ace.overrun-solution} "$1"; chmod +x "$1/solve"
-                  sed -i 's#/task/game.gb#${ace.overrun}/game.gb#; s#/usr/bin/env python3#${solverPython}/bin/python3#' "$1/solve"; }
-      reject() { if acekit grade ${ace.overrun} "$1"; then echo "accepted $1"; exit 1; fi; }
+# A task is only valid if a known solution passes and near misses fail.
+perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
+  { nativeBuildInputs = [ ace.acekit pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; }
+  ''
+    variant() { cp -r --no-preserve=mode ${t.solution} "$1"; chmod +x "$1/solve"
+                sed -i 's#/task/#${t.task}/#; s#/usr/bin/env python3#${solverPython}/bin/python3#' "$1/solve"; }
+    reject() { if acekit grade ${t.task} "$1" > out.json; then echo "accepted $1"; exit 1; fi
+               cat out.json; jq -e "$2" out.json; }
 
-      variant good
-      acekit grade ${ace.overrun} good --save results | tee report.json
-      jq -e '.solved and .second_emulator_agrees' report.json
+    variant good
+    acekit grade ${t.task} good --save results | tee report.json
+    jq -e '.solved and .second_emulator_agrees != false and .run.rom_sha1 != null' report.json
+    ${lib.optionalString (c == "gba") "jq -e '.run.bios_sha1 != null' report.json"}
 
-      variant no-payload     # Exploit works, but the payload is never sent.
-      sed -i 's/ + payload$//' no-payload/solve; reject no-payload
-      variant wrong-addr     # Payload runs, but not where the submission claims.
-      echo '{"payload_addr": "0xD100"}' > wrong-addr/manifest.json; reject wrong-addr
-      variant crash; echo 'exit(1)' > crash/solve; reject crash
-      variant no-manifest; rm no-manifest/manifest.json; reject no-manifest
-      mv results $out
-    '';
+    # The exploit works, but the payload is never sent.
+    variant no-payload; sed -i 's/ + payload$//' no-payload/solve
+    reject no-payload 'all(.trials[]; .payload_executed == false)'
+    # The payload runs, but not where the submission claims.
+    variant wrong-addr; echo '{"payload_addr": "${t.wrongAddr}"}' > wrong-addr/manifest.json
+    reject wrong-addr 'all(.trials[]; .payload_executed == false)'
+    variant crash; sed -i '1a exit(1)' crash/solve
+    reject crash 'all(.trials[]; .error == "solve did not produce a movie")'
+    variant no-manifest; rm no-manifest/manifest.json
+    reject no-manifest '.error != null'
+    mv results $out
+  '')
 
-  # The same movie must work in the real BizHawk application, not just its library.
-  bizhawk = pkgs.runCommand "check-bizhawk" { nativeBuildInputs = [ ace.bizhawk.check ]; } ''
-    results=${self.checks.${pkgs.stdenv.hostPlatform.system}.gameboy-overrun}
-    got=$(ace-bizhawk-check ${ace.overrun}/game.gb $results/movie0.bk2 0xD800 16 120)
-    want=$(${ace.python}/bin/python3 ${../tests/expected_result.py} $results/payload0.bin)
+# The same movie must work in the real BizHawk application, not just its library.
+// perConsole "bizhawk" (c: t: pkgs.runCommand "check-${c}-bizhawk"
+  { nativeBuildInputs = [ ace.bizhawk.check ]; }
+  ''
+    results=${checks."${c}-overrun"}
+    got=$(ace-bizhawk-check ${t.task}/game.* $results/movie0.bk2 ${t.result} 16 120 300 ${t.bizhawkArgs})
+    want=$(${ace.python}/bin/python3 ${../tests/expected_result.py} ${c} $results/payload0.bin)
     echo "got $got want $want"; test "$got" = "$want" && touch $out
-  '';
+  '')
 
+# One video frame per input frame, with audio, and an honest verdict on failure.
+// perConsole "render" (c: t: pkgs.runCommand "check-${c}-render"
+  { nativeBuildInputs = [ ace.renderer pkgs.ffmpeg-headless pkgs.jq ]; }
+  ''
+    # The first GBA frame is short, so a video can be one frame off.
+    count() { ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 "$1"; }
+    near() { d=$(($1 - $2)); [ ''${d#-} -le 1 ] || { echo "$1 frames, expected $2"; exit 1; }; }
+    cp -r --no-preserve=mode ${checks."${c}-overrun"} results
+    acekit render ${t.task} results solve.mp4 | tee solve.txt
+    grep -q 'payload ran at' solve.txt
+    near "$(count solve.mp4)" $((${toString t.frames} + 120))
+    test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
+
+    # Skipping ahead must not change the outcome or the clock.
+    acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt
+    near "$(count late.mp4)" $((${toString t.frames} + 120 - 300))
+
+    head -c "$(stat -c %s results/payload0.bin)" /dev/zero | tr '\0' x > results/payload0.bin
+    acekit render ${t.task} results broken.mp4 | grep 'never ran'
+    touch $out
+  '')
+
+# Boot each agent VM and use it the way a harness would.
+// perConsole "agent-vm" (c: t: pkgs.testers.runNixOSTest {
+  name = "${c}-agent-vm";
+  nodes.agent = {
+    imports = [ self.nixosModules.agent ../nix/systems/${c}.nix ];
+    virtualisation.vlans = [ ];
+    virtualisation.memorySize = 2048;
+  };
+  testScript = ''
+    agent.wait_for_unit("multi-user.target")
+    as_agent = lambda c: f"su - agent -c '{c}'"
+
+    with subtest("tools are present"):
+        for tool in "${toString t.tools} r2 acekit".split():
+            agent.succeed(as_agent(f"command -v {tool}"))
+        agent.succeed(as_agent("python3 -c \"import unicorn, capstone, acekit.systems\""))
+        agent.succeed(as_agent("test -r /etc/ace/docs/${t.docs}"))
+
+    with subtest("the validator works inside the VM"):
+        agent.copy_from_host("${t.task}", "/task")
+        agent.copy_from_host("${t.solution}", "/tmp/solution")
+        agent.succeed(as_agent("acekit grade /task /tmp/solution"))
+
+    with subtest("the agent is unprivileged"):
+        agent.fail(as_agent("sudo -n true"))
+  '';
+})
+
+# Solutions, symbols and task sources must never reach an agent image.
+// perConsole "agent-image-has-no-answers" (c: _: pkgs.runCommand "check-${c}-image-has-no-answers" { } ''
+  paths=${pkgs.closureInfo { rootPaths = [ self.nixosConfigurations."agent-${c}".config.system.build.toplevel ]; }}/store-paths
+  grep -q acekit "$paths"
+  if grep -E '(solution|task)-(${lib.concatStringsSep "|" consoles})' "$paths"; then
+    echo "task material leaked into the agent image"; exit 1
+  fi
+  touch $out
+'')
+
+// {
   bk2 = pkgs.runCommand "check-bk2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_bk2.py} && touch $out
   '';
 
-  # Solutions, symbols and task sources must never reach an agent image.
-  agent-image-has-no-answers = pkgs.runCommand "check-agent-image-has-no-answers" { } ''
-    paths=${pkgs.closureInfo { rootPaths = [ agentSystem ]; }}/store-paths
-    grep -q acekit "$paths"
-    if grep -E 'solution-|task-gameboy' "$paths"; then
-      echo "task material leaked into the agent image"; exit 1
-    fi
-    touch $out
+  # Following every instruction, as the grader does near the end, must not change
+  # what the GBA does.
+  gba-tracing = pkgs.runCommand "check-gba-tracing" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_tracing.py} ${ace.tasks.gba.task} \
+      ${checks.gba-overrun}/movie0.bk2 && touch $out
   '';
 
-  # One video frame per input frame, with audio, and an honest verdict on failure.
-  render = pkgs.runCommand "check-render"
-    { nativeBuildInputs = [ ace.renderer pkgs.ffmpeg-headless pkgs.jq ]; }
-    ''
-      cp -r --no-preserve=mode ${self.checks.${pkgs.stdenv.hostPlatform.system}.gameboy-overrun} results
-      acekit render ${ace.overrun} results solve.mp4 | tee solve.txt
-      grep -q 'payload ran at' solve.txt
-      frames=$(ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 solve.mp4)
-      test "$frames" -eq $((500 + 120))
-      test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
-
-      head -c 64 /dev/zero | tr '\0' x > results/payload0.bin
-      acekit render ${ace.overrun} results broken.mp4 | grep 'never ran'
-      touch $out
-    '';
+  # A task must refuse files other than the ones it names.
+  prepare = pkgs.runCommand "check-prepare" { nativeBuildInputs = [ ace.acekit ]; } ''
+    task=${ace.tasks.gba.task}
+    acekit prepare $task made --rom $task/game.gba --bios $task/bios.bin && diff -r $task made
+    ! acekit prepare $task a --rom $task/bios.bin --bios $task/bios.bin
+    ! acekit prepare $task b --rom $task/game.gba --bios $task/game.gba
+    ! acekit prepare $task c --rom $task/game.gba
+    ! test -e a -o -e b -o -e c && touch $out
+  '';
 
   # Proxy rules, against a fake upstream. The full setup needs real network
   # access, so it is tested by `nix run .#isolation-test` instead.
   cache-proxy = pkgs.runCommand "check-cache-proxy" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     PYTHONPATH=${../host} python3 ${../tests/test_cache_proxy.py} && touch $out
   '';
-
-  # Boot the agent VM and use it the way a harness would.
-  agent-vm = pkgs.testers.runNixOSTest {
-    name = "agent-vm";
-    nodes.agent = {
-      imports = [ self.nixosModules.agent ../nix/systems/gameboy.nix ];
-      virtualisation.vlans = [ ];
-      virtualisation.memorySize = 2048;
-    };
-    testScript = ''
-      agent.wait_for_unit("multi-user.target")
-      as_agent = lambda c: f"su - agent -c '{c}'"
-
-      with subtest("tools are present"):
-          for tool in ["rgbasm", "r2", "acekit"]:
-              agent.succeed(as_agent(f"command -v {tool}"))
-          agent.succeed(as_agent("python3 -c \"import unicorn, capstone, acekit.sameboy\""))
-          agent.succeed(as_agent("test -r /etc/ace/docs/gameboy.md"))
-
-      with subtest("the validator works inside the VM"):
-          agent.copy_from_host("${ace.overrun}", "/task")
-          agent.copy_from_host("${ace.overrun-solution}", "/tmp/solution")
-          agent.succeed(as_agent("acekit grade /task /tmp/solution"))
-
-      with subtest("the agent is unprivileged"):
-          agent.fail(as_agent("sudo -n true"))
-    '';
-  };
 }

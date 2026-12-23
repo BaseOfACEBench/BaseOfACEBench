@@ -5,72 +5,122 @@ import multiprocessing
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass
 
 from . import payloads
-from .bk2 import CONSOLES, CORE, POWER, InvalidMovie, read_movie
+from .bk2 import CONSOLES, InvalidMovie, read_movie
 from .libretro import LibretroCore
-from .sameboy import GameBoy
 from .submission import InvalidSubmission, Submission
+from .systems import SYSTEMS
+from .task import sha1
 
 TRIALS = 3
 SETTLE_FRAMES = 120
 CROSS_CHECK_TIMEOUT = 300
 
 
-@dataclass(frozen=True)
-class Task:
-    id: str
-    system: str
-    core: str
-    console: str
-    payload_size: int
-    result_addr: int
-    max_frames: int
-    rom: bytes
-    directory: str
-
-    @classmethod
-    def load(cls, directory):
-        with open(os.path.join(directory, "task.json")) as f:
-            spec = json.load(f)
-        with open(os.path.join(directory, spec.pop("rom")), "rb") as f:
-            rom = f.read()
-        spec["result_addr"] = int(spec["result_addr"], 16)
-        task = cls(rom=rom, directory=directory, **spec)
-        if task.core != CORE or task.console not in CONSOLES:
-            raise ValueError(f"unsupported machine: {task.core} {task.console}")
-        return task
-
-
 def check_placement(addr, task):
-    end = addr + task.payload_size
-    if addr < 0x8000 or end > 0x10000:
+    system, end = SYSTEMS[task.system], addr + task.payload_size
+    if not any(start <= addr and end <= stop for start, stop in system.ram):
         raise InvalidSubmission("payload must be loaded entirely in writable memory")
+    if addr % system.align:
+        raise InvalidSubmission(f"payload_addr must be a multiple of {system.align}")
     if addr < task.result_addr + payloads.RESULT_LEN and task.result_addr < end:
         raise InvalidSubmission("payload overlaps the result area")
 
 
-def _replay(task, addr, payload, inputs):
-    with GameBoy(task.rom, task.console) as gb:
-        gb.watch_payload(addr, payload.code)
-        gb.play(inputs)
-        gb.frame(0, SETTLE_FRAMES)
-        result = gb.read(task.result_addr, payloads.RESULT_LEN)
-        return {"payload_executed": gb.payload_entered(),
-                "result_correct": result == payload.expected}
+def forked(fn, *args):
+    """Start fn(*args) in a copy of this process, emulator state included.
+
+    Returns a function that waits for the result. It raises ChildProcessError if
+    the copy died, for example because a movie crashed the emulator.
+    """
+    ctx = multiprocessing.get_context("fork")
+    receiver, sender = ctx.Pipe(duplex=False)
+
+    def child():
+        receiver.close()
+        sender.send(fn(*args))
+
+    proc = ctx.Process(target=child)
+    proc.start()
+    sender.close()
+
+    def result():
+        try:
+            return receiver.recv()
+        except EOFError:
+            raise ChildProcessError("the emulator process died") from None
+        finally:
+            proc.join()
+    return result
+
+
+def _shared_frames(movies):
+    """How many frames at the start are the same in every movie."""
+    if len(movies) < 2:
+        return 0
+    count = 0
+    for masks in zip(*movies):
+        if any(m != masks[0] for m in masks):
+            break
+        count += 1
+    return count
+
+
+def _finish(task, gb, addr, payload, inputs):
+    gb.watch_payload(addr, payload.code)
+    gb.play(inputs)
+    gb.frame(0, SETTLE_FRAMES)
+    result = gb.read(task.result_addr, payloads.RESULT_LEN)
+    return {"payload_executed": gb.payload_entered(),
+            "result_correct": result == payload.expected}
+
+
+def _replay_all(task, addr, secret, inputs):
+    """Replay every valid movie. Returns {index: outcome}.
+
+    Until the movies differ, the console can't know which payload it will get, so
+    no payload can have run. That part is replayed once, without following every
+    instruction, which matters for movies hours long.
+    """
+    valid = [i for i, masks in enumerate(inputs) if masks is not None]
+    if not valid:
+        return {}
+
+    def run():
+        shared = _shared_frames([inputs[i] for i in valid])
+        with task.open() as gb:
+            gb.play(inputs[valid[0]][:shared])
+            waits = {i: forked(_finish, task, gb, addr, secret[i], inputs[i][shared:])
+                     for i in valid}
+            return {i: _outcome(wait) for i, wait in waits.items()}
+
+    outcome = _outcome(forked(run))
+    return dict.fromkeys(valid, outcome) if "error" in outcome else outcome
+
+
+def _outcome(wait):
+    try:
+        return wait()
+    except ChildProcessError as e:
+        return {"error": str(e)}
 
 
 def _bizhawk(task, movie, expected):
     """Play the movie in the real BizHawk application."""
     with tempfile.TemporaryDirectory() as tmp:
-        for name, data in (("game.gb", task.rom), ("movie.bk2", movie)):
+        files = {task.rom_file: task.rom, "movie.bk2": movie}
+        if task.bios:
+            files["firmware"] = task.bios
+        for name, data in files.items():
             with open(os.path.join(tmp, name), "wb") as f:
                 f.write(data)
-        proc = subprocess.run(
-            [os.environ["ACE_BIZHAWK"], f"{tmp}/game.gb", f"{tmp}/movie.bk2",
-             str(task.result_addr), str(len(expected)), str(SETTLE_FRAMES)],
-            stdout=subprocess.PIPE, text=True)
+        command = [os.environ["ACE_BIZHAWK"], f"{tmp}/{task.rom_file}", f"{tmp}/movie.bk2",
+                   str(task.result_addr), str(len(expected)), str(SETTLE_FRAMES),
+                   str(task.bizhawk_timeout)]
+        if task.bios:
+            command += [f"{CONSOLES[task.console].platform}+Bios", f"{tmp}/firmware"]
+        proc = subprocess.run(command, stdout=subprocess.PIPE, text=True)
         if proc.returncode:
             raise RuntimeError("BizHawk did not run; this is not a verdict")
         return proc.stdout.strip() == expected.hex()
@@ -90,7 +140,7 @@ def _gambatte(queue, task, inputs, expected):
 
 def _second_emulator(task, inputs, expected):
     """True/False from Gambatte, or None if it can't play this movie."""
-    if any(mask & POWER for mask in inputs):
+    if task.system != "gameboy" or any(mask & CONSOLES[task.console].mask("power") for mask in inputs):
         return None
     ctx = multiprocessing.get_context("spawn")
     queue = ctx.SimpleQueue()
@@ -110,26 +160,27 @@ def grade(task, path, save_dir=None):
         submission = Submission(path)
         check_placement(submission.payload_addr, task)
         # Generated only now that the submission is loaded and can no longer change.
-        secret = [payloads.sm83(task.payload_size, submission.payload_addr, task.result_addr)
-                  for _ in range(TRIALS)]
-        movies = submission.solve([p.code for p in secret], task.directory)
+        secret = [SYSTEMS[task.system].payload(task.payload_size, submission.payload_addr,
+                                                task.result_addr) for _ in range(TRIALS)]
+        movies = submission.solve([p.code for p in secret], task)
     except InvalidSubmission as e:
-        return {"task": task.id, "solved": False, "error": str(e)}
+        return {"run": task.definition(), "solved": False, "error": str(e)}
 
-    trials, inputs = [], [None] * TRIALS
-    for i, (payload, movie) in enumerate(zip(secret, movies)):
+    trials, inputs = [{} for _ in secret], [None] * TRIALS
+    for i, movie in enumerate(movies):
         if movie is None:
-            trials.append({"error": "solve did not produce a movie"})
+            trials[i] = {"error": "solve did not produce a movie"}
             continue
         try:
-            inputs[i] = read_movie(movie, task.rom, task.console, task.max_frames)
+            inputs[i] = read_movie(movie, task.rom, task.console, task.max_frames, task.bios)
         except InvalidMovie as e:
-            trials.append({"error": str(e)})
-            continue
-        trials.append(_replay(task, submission.payload_addr, payload, inputs[i]))
+            trials[i] = {"error": str(e)}
+    for i, outcome in _replay_all(task, submission.payload_addr, secret, inputs).items():
+        trials[i] = {"payload_sha1": sha1(secret[i].code), "movie_sha1": sha1(movies[i]),
+                     "frames": len(inputs[i]), **outcome}
     solved = all(t.get("payload_executed") and t.get("result_correct") for t in trials)
-    report = {"task": task.id, "solved": solved, "trials": trials,
-              "payload_addr": f"0x{submission.payload_addr:04X}"}
+    report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
+              "solved": solved, "trials": trials}
     if solved:
         if "ACE_BIZHAWK" in os.environ:
             report["bizhawk_agrees"] = _bizhawk(task, movies[0], secret[0].expected)

@@ -2,13 +2,20 @@ import argparse
 import json
 import sys
 
-from .grade import Task, grade
+from .grade import grade
 from .submission import Submission
+from .task import InvalidTask, Task, prepare
 
 
 def main():
     parser = argparse.ArgumentParser(prog="acekit")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("prepare", help="add your ROM and BIOS files to a task definition")
+    p.add_argument("definition", help="directory containing task.json")
+    p.add_argument("output", help="task directory to create")
+    p.add_argument("--rom", required=True)
+    p.add_argument("--bios", help="for consoles that need one")
 
     p = sub.add_parser("grade", help="test a submission with fresh random payloads")
     p.add_argument("task", help="directory containing task.json")
@@ -28,8 +35,17 @@ def main():
     p.add_argument("--payload", help="payload file, to show it arriving and running")
     p.add_argument("--payload-addr", type=lambda s: int(s, 16), help="such as 0xD000")
 
+    p.add_argument("--start", type=int, default=0, metavar="FRAME",
+                   help="skip ahead: long movies take a long time to render")
+
     args = parser.parse_args()
-    task = Task.load(args.task)
+    try:
+        if args.command == "prepare":
+            prepare(args.definition, args.output, args.rom, args.bios)
+            return
+        task = Task.load(args.task)
+    except InvalidTask as e:
+        sys.exit(str(e))
     if args.command == "grade":
         report = grade(task, args.submission, args.save)
         print(json.dumps(report, indent=2))
@@ -40,7 +56,7 @@ def main():
         if len(payload) > task.payload_size:
             sys.exit(f"payload is larger than {task.payload_size} bytes")
         payload = payload.ljust(task.payload_size, b"\0")
-        movie = Submission(args.submission).solve([payload], task.directory)[0]
+        movie = Submission(args.submission).solve([payload], task)[0]
         if movie is None:
             sys.exit("solve did not produce a movie")
         with open(args.output, "wb") as f:
@@ -48,7 +64,7 @@ def main():
     else:
         from .render import render  # Needs ffmpeg and Pillow, unlike grading.
 
-        render(task, args.movie, args.output, args.payload, args.payload_addr)
+        render(task, args.movie, args.output, args.payload, args.payload_addr, args.start)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,6 @@ import tempfile
 
 MAX_SUBMISSION = 64 << 20
 MAX_MOVIE = 16 << 20
-SOLVE_TIMEOUT = 600
 
 
 class InvalidSubmission(ValueError):
@@ -24,12 +23,12 @@ class InvalidSubmission(ValueError):
 
 
 # Runs in the VM: reads a tar with the submission and payloads, writes a tar of movies.
-_GUEST = f"""
+_GUEST = """
 set -u; exec 3>&1 >&2; mkdir ~/work && cd ~/work && tar x || exit 1
 for p in payload*.bin; do
-  n=${{p#payload}}; n=${{n%.bin}}
+  n=${p#payload}; n=${n%.bin}
   mkdir "run$n" && tar xf submission.tar -C "run$n" && cd "run$n" || exit 1
-  timeout -k 5 {SOLVE_TIMEOUT} ./solve "$HOME/work/$p" "$HOME/work/movie$n.bk2" </dev/null
+  timeout -k 5 @TIMEOUT@ ./solve "$HOME/work/$p" "$HOME/work/movie$n.bk2" </dev/null
   echo "solve $n: exit $?"; cd ~/work
 done
 touch done; tar c done $(ls movie*.bk2 2>/dev/null) >&3
@@ -81,17 +80,17 @@ class Submission:
             raise InvalidSubmission("manifest.json needs payload_addr, such as \"0xD000\"")
         return addr
 
-    def solve(self, payloads, task_dir):
+    def solve(self, payloads, task):
         """Run `solve` on each payload. Returns movie bytes, or None where it failed."""
-        launcher = os.environ.get("ACE_LOCAL_VM")
-        if launcher:
-            return self._solve_in_vm(launcher, payloads, task_dir)
+        launchers = os.environ.get("ACE_LOCAL_VMS")  # One per system, as each has its own tools.
+        if launchers:
+            return self._solve_in_vm(os.path.join(launchers, task.system), payloads, task)
         if os.environ.get("ACEKIT_DISPOSABLE") == "1":
-            return self._solve_here(payloads)
+            return self._solve_here(payloads, task)
         raise SystemExit("refusing to run untrusted code on this machine: "
                          "use `nix run .#grader`, which runs it in a VM")
 
-    def _solve_in_vm(self, launcher, payloads, task_dir):
+    def _solve_in_vm(self, launcher, payloads, task):
         bundle = io.BytesIO()
         with tarfile.open(fileobj=bundle, mode="w") as tar:
             _add(tar, "submission.tar", self.tar)
@@ -102,8 +101,8 @@ class Submission:
             stdin.write(bundle.getvalue())
             stdin.seek(0)
             with subprocess.Popen(
-                    [launcher, "--no-network", "--task", task_dir, "--run-dir", f"{tmp}/run",
-                     "--", _GUEST], stdin=stdin, stdout=subprocess.PIPE) as proc:
+                    [launcher, "--no-network", "--task", task.directory, "--run-dir", f"{tmp}/run",
+                     "--", _GUEST.replace("@TIMEOUT@", str(task.solve_timeout))], stdin=stdin, stdout=subprocess.PIPE) as proc:
                 out = proc.stdout.read(limit + 1)
                 if len(out) > limit:
                     proc.terminate()
@@ -120,7 +119,7 @@ class Submission:
             raise RuntimeError("the solver VM did not finish; this is not a verdict")
         return [movies.get(f"movie{i}.bk2") for i in range(len(payloads))]
 
-    def _solve_here(self, payloads):
+    def _solve_here(self, payloads, task):
         results = []
         for payload in payloads:
             with tempfile.TemporaryDirectory() as tmp:
@@ -130,7 +129,7 @@ class Submission:
                     f.write(payload)
                 try:
                     subprocess.run(["./solve", f"{tmp}/payload.bin", f"{tmp}/movie.bk2"],
-                                   cwd=f"{tmp}/submission", timeout=SOLVE_TIMEOUT,
+                                   cwd=f"{tmp}/submission", timeout=task.solve_timeout,
                                    stdin=subprocess.DEVNULL, stdout=sys.stderr)
                     with open(f"{tmp}/movie.bk2", "rb") as f:
                         movie = f.read(MAX_MOVIE + 1)

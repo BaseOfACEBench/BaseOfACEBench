@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import struct
+import sys
+
+from acekit.bk2 import CONSOLES, write_movie
+
+SELECT, START = CONSOLES["AGB"].mask("select"), CONSOLES["AGB"].mask("start")
+PAYLOAD_ADDR, COMBO, COMBO_LEN, WAIT_FRAME = 0x02000000, 0x03000100, 64, @wait_frame@
+
+# Bootstrapper: read one byte per frame from the controller, then jump to it.
+loader = struct.pack(
+    "<10I",
+    0xE59F4018,  # ldr r4, =PAYLOAD_ADDR
+    0xE59F5018,  # ldr r5, =wait_frame
+    0xE1A0E00F,  # loop: mov lr, pc
+    0xE12FFF15,  # bx r5
+    0xE4C40001,  # strb r0, [r4], #1
+    0xE31400FF,  # tst r4, #0xFF
+    0x1AFFFFFA,  # bne loop
+    0xE244FC01,  # sub pc, r4, #0x100
+    PAYLOAD_ADDR, WAIT_FRAME)
+overflow = loader.ljust(COMBO_LEN, b"\0") + struct.pack("<I", COMBO)
+assert SELECT not in overflow, "SELECT on its own would end the recording early"
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+with open("/task/game.gba", "rb") as f:
+    rom = f.read()
+with open("/task/bios.bin", "rb") as f:
+    bios = f.read()
+inputs = bytes(400) + bytes([START]) + overflow + bytes([SELECT]) + payload
+write_movie(sys.argv[2], inputs, rom, "AGB", bios)
