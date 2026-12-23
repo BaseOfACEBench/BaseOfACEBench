@@ -3,11 +3,18 @@
 ```sh
 nix run .#grader -- grade <task> <submission> --save results/
 nix run .#grader -- render <task> results/ out.mp4 --by "Claude Opus 5.5 / 5.6 + limited human guidance"
-nix run .#upload -- out.mp4 --solve-url https://...
+nix run .#upload -- out.mp4
 ```
 
 The last command only prints the title and description. Add `--upload` to upload
 the video. It is private unless you pass `--privacy unlisted` or `--privacy public`.
+
+**The solve must be public first.** Between the second and third command, add it to
+[the solves repo](https://github.com/BaseOfACEBench/solves) with its `solves.py add`,
+giving it `out.json`, and push. The uploader looks there for the solve with the
+video's ROM and exact time, and links to it in the description. Without exactly one
+match it refuses to upload, even as private. If you render the video again with
+another payload, the time can change, so add the solve after the final render.
 
 - **Title:** `Game (Platform, Region) Any% / ACE TAS in 2:41:44.201`, with the revision
   if there is one. These come from [the task](runs.md). The time runs from power-on until the payload first runs.

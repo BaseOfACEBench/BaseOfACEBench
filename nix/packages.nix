@@ -79,7 +79,7 @@ let
   # Publishing. Separate, so that nothing else here has access to accounts.
   uploader = pkgs.writeShellApplication {
     name = "ace-upload";
-    text = ''exec ${python.withPackages (p: [ acekit-lib p.google-api-python-client p.google-auth-oauthlib ])}/bin/python -m acekit.upload "$@"'';
+    text = ''exec ${python.withPackages (p: [ acekit-lib p.google-api-python-client p.google-auth-oauthlib p.requests ])}/bin/python -m acekit.upload "$@"'';
   };
 
   # ROMs built here get their hash filled in. Commercial games have it in task.json.

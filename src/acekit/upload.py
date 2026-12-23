@@ -1,19 +1,23 @@
 """Upload a rendered solve to YouTube.
 
 Without --upload this only shows what would be published. Uploads are private
-unless you say otherwise.
+unless you say otherwise. The solve must already be in the public solves repo,
+and the description links to it.
 """
 
 import argparse
+import io
 import json
 import os
 import sys
+import tarfile
 
 from .video import chapters, compose
 
 SCOPE = "https://www.googleapis.com/auth/youtube.upload"  # Can upload, but not read or delete.
 GAMING = "20"
 CHUNK = 32 << 20
+SOLVES = "https://github.com/BaseOfACEBench/solves"
 
 
 def _config():
@@ -64,6 +68,36 @@ def _upload(path, body):
     return response
 
 
+def find_solve(archive, sidecar):
+    """The folder of the video's solve in a .tar.gz of the solves repo. Raises ValueError."""
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        for member in tar:
+            folder, _, name = member.name.partition("/")[2].rpartition("/")  # Without the archive's own folder.
+            if folder.count("/") == 2 and name in ("solve.json", "task.json"):
+                files[folder, name] = json.load(tar.extractfile(member))
+    found = [folder for folder, name in sorted(files)
+             if name == "solve.json" and (folder, "task.json") in files
+             and files[folder, "task.json"]["rom"]["sha1"].lower() == sidecar["rom_sha1"].lower()
+             and files[folder, name]["ace_seconds"] == sidecar["ace_seconds"]]
+    if len(found) != 1:
+        raise ValueError(f"{SOLVES} has {len(found) or 'no'} solve{'s' * (len(found) != 1)} with this video's ROM "
+                         f"and time{': ' + ', '.join(found) if found else '. Add it there and push it first'}")
+    return found[0]
+
+
+def _solve_folder(sidecar):
+    import requests
+
+    try:
+        # Without signing in, so that a private repo doesn't count.
+        reply = requests.get(f"{SOLVES}/archive/refs/heads/main.tar.gz", timeout=60, auth=lambda r: r)
+        reply.raise_for_status()
+    except requests.RequestException as e:
+        raise ValueError(f"could not read {SOLVES}: {e}") from None
+    return find_solve(reply.content, sidecar)
+
+
 def request_body(title, description, sidecar, privacy):
     return {
         "snippet": {
@@ -81,7 +115,6 @@ def main():
     p.add_argument("video", help="made by `acekit render` from a results directory")
     p.add_argument("--by", help="who made the exploit; default: what the video says")
     p.add_argument("--solved-on", metavar="YYYY-MM-DD", help="default: the day it was graded (UTC)")
-    p.add_argument("--solve-url", help="where the solve is published")
     p.add_argument("--world-record", action="store_true", help="put [WR] at the start of the title")
     p.add_argument("--privacy", choices=("private", "unlisted", "public"), default="private")
     p.add_argument("--upload", action="store_true", help="really upload")
@@ -91,8 +124,16 @@ def main():
         sidecar = json.load(f)
     if os.path.getsize(args.video) != sidecar["video_bytes"]:
         sys.exit("the video does not match its .json file: render it again")
+    folder = problem = None
     try:
-        title, description = compose(sidecar, args.by, args.solve_url, args.solved_on, args.world_record)
+        folder = _solve_folder(sidecar)
+    except ValueError as e:
+        problem = str(e)
+        if args.upload:
+            sys.exit(f"not uploaded: {problem}")
+    solve_url = folder and f"{SOLVES}/tree/main/{folder}"
+    try:
+        title, description = compose(sidecar, args.by, solve_url, args.solved_on, args.world_record)
     except ValueError as e:
         sys.exit(str(e))
     print(f"{title}\n\n{description}\n")
@@ -105,11 +146,14 @@ def main():
         print("note: the task does not give the ROM's No-Intro name and region", file=sys.stderr)
     if sidecar["start_frame"]:
         print("note: this is a clip, not the whole run", file=sys.stderr)
+    if problem:
+        print(f"note: --upload will refuse this: {problem}", file=sys.stderr)
     if not args.upload:
         print(f"Not uploaded. Add --upload to upload it as {args.privacy}.", file=sys.stderr)
         return
     response = _upload(args.video, request_body(title, description, sidecar, args.privacy))
     print(f"https://youtu.be/{response['id']} ({response['status']['privacyStatus']})")
+    print(f"Now set video_url in {folder}/solve.json and run ./solves.py index there.", file=sys.stderr)
 
 
 if __name__ == "__main__":

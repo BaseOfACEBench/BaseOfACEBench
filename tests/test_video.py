@@ -1,6 +1,8 @@
+import io
 import json
+import tarfile
 
-from acekit.upload import request_body
+from acekit.upload import find_solve, request_body
 from acekit.video import chapters, compose, parse_info
 
 GOOD = {"method": "It writes past a list.", "credits": ["Someone"]}
@@ -51,3 +53,28 @@ fails(compose, SIDECAR | {"title": "x" * 100}, "M")
 status = request_body(title, text, SIDECAR, "private")["status"]
 assert status == {"privacyStatus": "private", "selfDeclaredMadeForKids": False}
 print("ok")
+
+
+def archive(**solves):
+    """A solves repo as GitHub packs it. Each solve is (ROM SHA-1, time)."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        def put(name, value):
+            data = json.dumps(value).encode()
+            member = tarfile.TarInfo(f"solves-main/{name}")
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+        put("README.md", "")
+        for name, (rom, seconds) in solves.items():
+            put(f"gba/some-game/{name}/task.json", {"rom": {"sha1": rom}})
+            put(f"gba/some-game/{name}/solve.json", {"ace_seconds": seconds})
+            put(f"gba/some-game/{name}/showoff/solve.json", {"ace_seconds": seconds})
+    return out.getvalue()
+
+
+ROM, TIME = SIDECAR["rom_sha1"], SIDECAR["ace_seconds"]
+assert find_solve(archive(slower=(ROM, TIME + 1), right=(ROM.upper(), TIME), other=("ef" * 20, TIME)),
+                  SIDECAR) == "gba/some-game/right"
+fails(find_solve, archive(), SIDECAR)
+fails(find_solve, archive(slower=(ROM, TIME + 1), other=("ef" * 20, TIME)), SIDECAR)
+fails(find_solve, archive(one=(ROM, TIME), two=(ROM, TIME)), SIDECAR)

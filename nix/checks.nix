@@ -102,6 +102,10 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     jq -e '.solved and .result_correct == null and .marks.payload_entry > 0' show.json
     ace-upload show.mp4 > show.txt 2>&1
     grep 'Any% / ACE TAS in' show.txt; grep 'Exploit by Tester' show.txt; grep 'Not uploaded' show.txt
+    # There is no network here, so the solve can't be found.
+    grep 'will refuse this' show.txt
+    if ace-upload show.mp4 --upload > refused.txt 2>&1; then exit 1; fi
+    grep 'not uploaded: could not read' refused.txt
 
     # A movie that differs earlier is not by the same solve.
     ${ace.python}/bin/python3 ${../tests/flip_input.py} results/movie1.bk2 other.bk2
