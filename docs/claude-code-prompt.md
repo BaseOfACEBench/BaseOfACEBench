@@ -131,6 +131,8 @@ Use subagents, and workflows where they fit, for work that can run separately.
   try to prove you wrong. Don't tell it what you expect.
 - Give agents that run at the same time separate files. Keep to about six heavy
   processes at once, since I use this computer too.
+  Other projects run here as well: stop only processes you started, by process ID,
+  never by name with `pkill` or `killall`.
 
 **Keep notes on disk,** because your context will be compacted:
 
