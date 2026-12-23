@@ -41,10 +41,14 @@ let
   };
   acekit = acekitCommand (python.withPackages (_: [ acekit-lib ]));
 
-  # One strip per console, named after the task's system, with a default.
+  # One strip per console, named after the task's system. Others get the default.
   branding = pkgs.runCommand "video-branding" { nativeBuildInputs = [ pkgs.resvg ]; } ''
     mkdir $out
-    resvg ${../assets/branding/strip-gba.svg} $out/default.png
+    for strip in ${../assets/branding}/strip-*.svg; do
+      name=$(basename "$strip" .svg)
+      resvg "$strip" "$out/''${name#strip-}.png"
+    done
+    cp $out/gba.png $out/default.png
   '';
 
   # `acekit` plus what `acekit render` needs. Kept out of agent images for size.
