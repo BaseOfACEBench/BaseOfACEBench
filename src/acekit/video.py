@@ -10,7 +10,8 @@ LEAD = 30  # Seconds of warning before the ACE starts.
 MIN_CHAPTER, MIN_CHAPTERS = 10, 3  # YouTube ignores all chapters otherwise.
 
 # Short and full names.
-PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advance")}
+PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advance"),
+             "genesis": ("Genesis", "Sega Genesis")}
 
 
 def _text(value, name, limit):

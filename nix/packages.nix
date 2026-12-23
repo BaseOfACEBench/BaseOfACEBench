@@ -15,6 +15,11 @@ let
     $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbashim.c} -o $out/lib/libgbashim.so -ldl
   '';
 
+  genshim = pkgs.runCommandCC "acekit-genshim" { } ''
+    mkdir -p $out/lib
+    $CC -O2 -Wall -Werror -shared -fPIC ${../native/genshim.c} -o $out/lib/libgenshim.so -ldl
+  '';
+
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
 
   env = {
@@ -24,6 +29,8 @@ let
     ACEKIT_GAMBATTE = gambatte;
     ACEKIT_GBASHIM = "${gbashim}/lib/libgbashim.so";
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
+    ACEKIT_GENSHIM = "${genshim}/lib/libgenshim.so";
+    ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
   };
 
   # Library only. Python's usual script wrapper would put a bare python3 first on
@@ -121,12 +128,30 @@ let
     substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
     chmod +x $out/solve
   '';
+
+  m68kBinutils = pkgs.pkgsCross.m68k.buildPackages.binutils-unwrapped;
+
+  overrun-genesis = pkgs.runCommand "task-genesis-overrun"
+    { nativeBuildInputs = [ m68kBinutils ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/genesis/build.sh} ${../tasks/genesis/overrun/private/overrun.s} $out/game.gen $private/game.sym
+      ${addHash} ${../tasks/genesis/overrun/public/task.json} $out/game.gen > $out/task.json
+    '';
+
+  overrun-genesis-solution = pkgs.runCommand "solution-genesis-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/genesis/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-genesis.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
 in
 {
-  inherit gbshim gbashim bizhawk acekit acekit-lib acekitCommand renderer uploader env python armBinutils;
+  inherit gbshim gbashim genshim bizhawk acekit acekit-lib acekitCommand renderer uploader env python armBinutils m68kBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
+    genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
   };
 }

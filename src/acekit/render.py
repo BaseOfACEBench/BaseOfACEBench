@@ -10,7 +10,6 @@ import os
 import subprocess
 import tempfile
 from dataclasses import dataclass, replace
-from fractions import Fraction
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,7 +18,6 @@ from .emulator import AUDIO_RATE
 from .grade import SETTLE_FRAMES, _shared_frames, forked
 from .video import PLATFORMS
 
-FPS = Fraction(4194304, 70224)  # About 59.73. Game Boy and Game Boy Advance share it.
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
 PAD = GAME_WIDTH + 32
 PANEL = WIDTH - PAD - 32  # Usable width.
@@ -41,6 +39,14 @@ _BUTTONS = {
     "select": ("pill", 144, 104, 56, 20, "SEL", "s"),
     "start": ("pill", 210, 104, 56, 20, "STA", "S"),
     "l": ("pill", 144, 12, 56, 20, "L", "L"), "r": ("pill", 210, 12, 56, 20, "R", "R"),
+}
+# Consoles whose buttons are elsewhere.
+_LAYOUTS = {
+    "genesis": {
+        **{n: _BUTTONS[n] for n in ("right", "left", "up", "down")},
+        "a": ("round", 236, 68, 52, 52, "A", "A"), "b": ("round", 300, 52, 52, 52, "B", "B"),
+        "c": ("round", 364, 36, 52, 52, "C", "C"), "start": ("pill", 270, 12, 64, 20, "START", "S"),
+    },
 }
 
 
@@ -79,7 +85,8 @@ class _Overlay:
         self.inputs, self.executed_at = inputs, executed_at
         # Bits of the mask that have a place on the pad, in display order.
         names = CONSOLES[task.console].buttons
-        self.buttons = [(1 << names.index(n), b) for n, b in _BUTTONS.items() if n in names]
+        self.buttons = [(1 << names.index(n), b) for n, b in _LAYOUTS.get(task.system, _BUTTONS).items()
+                        if n in names]
         self.history = _history(inputs[:start])
         self.fonts, self.status_lines = {}, {}
         self.brand = None
@@ -284,7 +291,7 @@ class _Watch:
     def due(self):
         # Emulated frames can run long or short (for example while the screen is
         # off), so follow emulated time to stay in sync with the audio.
-        return round((self.gb.nanoseconds - self.began) * FPS / 1_000_000_000)
+        return round((self.gb.nanoseconds - self.began) * self.gb.FPS / 1_000_000_000)
 
 
 def _draw_segment(task, payload, inputs, subtitles, by, first, last, watch, path):
@@ -293,7 +300,7 @@ def _draw_segment(task, payload, inputs, subtitles, by, first, last, watch, path
     encoder = subprocess.Popen([
         "ffmpeg", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
-        "-r", f"{FPS.numerator}/{FPS.denominator}", "-i", "-",
+        "-r", f"{gb.FPS.numerator}/{gb.FPS.denominator}", "-i", "-",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
         "-threads", "2", path,
     ], stdin=subprocess.PIPE)
@@ -414,7 +421,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
                     audio.write(gb.audio())
         frames += sum(wait() for wait in running)
         total, seconds = gb.nanoseconds, (gb.nanoseconds - watch.began) / 1e9
-        if not math.isclose(frames, seconds * FPS, abs_tol=2) or frames < (len(inputs) - start) // 2:
+        if not math.isclose(frames, seconds * gb.FPS, abs_tol=2) or frames < (len(inputs) - start) // 2:
             raise SystemExit(f"{frames} video frames for {seconds:.1f} seconds")
         with open(f"{tmp}/segments", "w") as f:
             f.writelines(f"file '{path}'\n" for path in segments)

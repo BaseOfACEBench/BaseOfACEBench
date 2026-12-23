@@ -12,7 +12,7 @@
       ace = import ./nix/packages.nix { inherit pkgs; };
 
       # Consoles. Each has a module in nix/systems, an agent image and a VM launcher.
-      consoles = [ "gameboy" "gba" ];
+      consoles = [ "gameboy" "gba" "genesis" ];
       perConsole = prefix: f: lib.listToAttrs (map (c: lib.nameValuePair "${prefix}${c}" (f c)) consoles);
 
       host = import ./nix/host.nix {

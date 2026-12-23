@@ -12,10 +12,12 @@ if sys.argv[1] == "gameboy":
         a = (a + k) & 0xFF
         out.append(a)
 else:
-    a, *key = struct.unpack("<5I", code[60:80])
+    # Where the seed and key are, and the byte order.
+    seed, first, order = (16, 38, ">") if sys.argv[1] == "genesis" else (60, 64, "<")
+    a, *key = struct.unpack(order + "5I", code[seed : seed + 4] + code[first : first + 16])
     for k in key:
         a ^= k
         a = (a << 5 | a >> 27) & 0xFFFFFFFF
         a = (a + k) & 0xFFFFFFFF
-        out += struct.pack("<I", a)
+        out += struct.pack(order + "I", a)
 print(out.hex())

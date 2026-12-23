@@ -1,10 +1,11 @@
-"""What every emulated console here can do. See sameboy.py and mgba.py."""
+"""What every emulated console here can do. See sameboy.py, mgba.py and genesis.py."""
 
 import ctypes as C
 import os
 import struct
 import zlib
 from collections import namedtuple
+from fractions import Fraction
 
 AUDIO_RATE = 44100
 
@@ -49,6 +50,7 @@ def _lib(shim_path, core_path, hit_type):
 class Emulator:
     # Set by each console:
     WIDTH = HEIGHT = CLOCK = 0
+    FPS = Fraction(4194304, 70224)  # About 59.73. Game Boy and Game Boy Advance share it.
     KEYS = POWER = 0  # Which bits of an input mask are buttons, and which is Power.
     SHIM = CORE = ""  # Environment variables with library paths.
     HIT = None  # The C layout of a watch hit.

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import struct
+import sys
+
+from acekit.bk2 import ACE_START, CONSOLES, PAYLOAD_ENTRY, write_movie
+
+A, START = CONSOLES["MD1_US"].mask("a"), CONSOLES["MD1_US"].mask("start")
+PAYLOAD_ADDR, COMBO, COMBO_LEN, WAIT_FRAME = 0xFF8000, 0xFF0100, 64, @wait_frame@
+
+# Bootstrapper: read one byte per frame from the controller, then jump to it.
+loader = struct.pack(
+    ">11H",
+    0x45F8, PAYLOAD_ADDR & 0xFFFF,  # lea PAYLOAD_ADDR.w, a2
+    0x4EB8, WAIT_FRAME,             # loop: jsr wait_frame.w
+    0x14C0,                         # move.b d0, (a2)+
+    0x220A,                         # move.l a2, d1
+    0x4A01,                         # tst.b d1
+    0x66F4,                         # bne.s loop
+    0x4EF8, PAYLOAD_ADDR & 0xFFFF,  # jmp PAYLOAD_ADDR.w
+    0)
+overflow = loader.ljust(COMBO_LEN, b"\0") + struct.pack(">I", COMBO)
+assert A not in overflow, "A on its own would end the recording early"
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+with open("/task/game.gen", "rb") as f:
+    rom = f.read()
+inputs = bytes(400) + bytes([START]) + overflow + bytes([A]) + payload
+write_movie(sys.argv[2], inputs, rom, "MD1_US", subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(inputs) - len(payload), len(payload), PAYLOAD_ENTRY),
+])

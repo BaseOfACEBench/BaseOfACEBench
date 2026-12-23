@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import payloads
+from .genesis import Genesis
 from .mgba import GameBoyAdvance
 from .sameboy import GameBoy
 
@@ -25,4 +26,7 @@ SYSTEMS = {
     "gba": System(
         ("AGB",), GameBoyAdvance, lambda rom, bios, console: GameBoyAdvance(rom, bios),
         payloads.arm, ((0x02000000, 0x02040000), (0x03000000, 0x03008000)), 4),
+    "genesis": System(
+        ("MD1_US",), Genesis, lambda rom, bios, console: Genesis(rom),
+        payloads.m68k, ((0xFF0000, 0x1000000),), 2),
 }

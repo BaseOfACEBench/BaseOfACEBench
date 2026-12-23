@@ -9,13 +9,19 @@ local function step()
 	emu.yield()
 end
 
+-- What each core calls the memory its main CPU sees.
+local domain = "System Bus"
+for _, name in pairs(memory.getmemorydomainlist()) do
+	if name == "M68K BUS" then domain = name end
+end
+
 emu.limitframerate(false)
 assert(movie.isloaded(), "no movie loaded")
 while movie.mode() == "PLAY" do step() end
 local settled = emu.framecount() + tonumber(os.getenv("ACE_SETTLE"))
 while emu.framecount() < settled do step() end
 for i = 0, tonumber(os.getenv("ACE_LEN")) - 1 do
-	out:write(string.format("%02x", memory.read_u8(addr + i, "System Bus")))
+	out:write(string.format("%02x", memory.read_u8(addr + i, domain)))
 end
 out:write("\n")
 out:close()

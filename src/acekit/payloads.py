@@ -48,6 +48,31 @@ def sm83(size, payload_addr, result_addr, rng=secrets):
     return Payload(code, bytes(expected))
 
 
+def m68k(size, payload_addr, result_addr, rng=secrets):
+    """The same for the Genesis: position-independent 68000 code."""
+    key = rng.token_bytes(RESULT_LEN)
+    seed = int.from_bytes(rng.token_bytes(4), "big")
+    code = struct.pack(
+        ">2H 2H HI HI H 5H 2H H",
+        0x46FC, 0x2700,          # move.w #0x2700, sr     (interrupts off)
+        0x41FA, 0x0020,          # lea key(pc), a0
+        0x43F9, result_addr,     # lea result_addr, a1
+        0x203C, seed,            # move.l #seed, d0
+        0x7203,                  # moveq #3, d1
+        0x2418,                  # loop: move.l (a0)+, d2
+        0xB580,                  # eor.l d2, d0
+        0xEB98,                  # rol.l #5, d0
+        0xD082,                  # add.l d2, d0
+        0x22C0,                  # move.l d0, (a1)+
+        0x51C9, 0xFFF4,          # dbra d1, loop
+        0x60FE,                  # bra.s .
+    ) + key
+    if len(code) > size:
+        raise ValueError("payload size too small")
+    code += rng.token_bytes(size - len(code))
+    return Payload(code, _mixed(seed, struct.unpack(">4I", key), ">I"))
+
+
 def arm(size, payload_addr, result_addr, rng=secrets):
     """The same for the Game Boy Advance: position-independent ARM (not Thumb) code."""
     key = rng.token_bytes(RESULT_LEN)
@@ -74,10 +99,14 @@ def arm(size, payload_addr, result_addr, rng=secrets):
         raise ValueError("payload size too small")
     code += rng.token_bytes(size - len(code))
 
-    a, expected = seed, b""
-    for k in struct.unpack("<4I", key):
+    return Payload(code, _mixed(seed, struct.unpack("<4I", key), "<I"))
+
+
+def _mixed(a, key, order):
+    expected = b""
+    for k in key:
         a ^= k
         a = (a << 5 | a >> 27) & 0xFFFFFFFF
         a = (a + k) & 0xFFFFFFFF
-        expected += struct.pack("<I", a)
-    return Payload(code, expected)
+        expected += struct.pack(order, a)
+    return expected

@@ -11,6 +11,10 @@ let
       result = "0x02001000"; frames = 726; wrongAddr = "0x02000100"; docs = "gba.md"; tools = [ "arm-none-eabi-as" ];
       bizhawkArgs = "GBA+Bios ${ace.tasks.gba.task}/bios.bin";
     };
+    genesis = {
+      result = "0xFF9000"; frames = 726; wrongAddr = "0xFF0100"; docs = "genesis.md";
+      tools = [ "m68k-unknown-linux-gnu-as" ]; bizhawkArgs = "";
+    };
   };
   perConsole = suffix: f: lib.listToAttrs (map (c:
     lib.nameValuePair "${c}-${suffix}" (f c (ace.tasks.${c} // facts.${c}))) consoles);
@@ -162,6 +166,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   gba-tracing = pkgs.runCommand "check-gba-tracing" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_tracing.py} ${ace.tasks.gba.task} \
       ${checks.gba-overrun}/movie0.bk2 && touch $out
+  '';
+
+  # The same for the Genesis. Also that a copy of the process gets its own console,
+  # which grading and rendering rely on.
+  genesis-library = pkgs.runCommand "check-genesis-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_genesis.py} ${ace.tasks.genesis.task} \
+      ${checks.genesis-overrun}/movie0.bk2 && touch $out
   '';
 
   # A task must refuse files other than the ones it names.

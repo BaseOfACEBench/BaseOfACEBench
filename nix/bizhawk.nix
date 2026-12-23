@@ -34,6 +34,12 @@ in
     install -Dm755 ${release}/dll/libmgba.dll.so $out/lib/libmgba.dll.so
   '';
 
+  # Genesis Plus GX runs inside Waterbox, BizHawk's host for emulator cores.
+  gpgx = pkgs.runCommand "bizhawk-gpgx-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
+    install -Dm755 ${release}/dll/libwaterboxhost.so $out/lib/libwaterboxhost.so
+    zstd -dq ${release}/dll/gpgx.wbx.zst -o $out/lib/gpgx.wbx
+  '';
+
   # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]
   # Plays a short movie in the desktop application and prints memory as hex. This
   # tests that our movies and library settings match BizHawk's. It is not part of
