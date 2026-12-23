@@ -68,6 +68,13 @@ said = texts(o, 1100, EMPTY)
 assert "The payload that ran" in said and said.count("01") == 16, said
 o.executed_at = None
 
+# Messages that don't fit on one line wrap instead of shrinking.
+for message in ("Jacking out with the cubes still alive", "Prism + VarSwrd: one swing hits him six times",
+                "The debris frees the wrong slots: cubes survive"):
+    size, lines = overlay([])._status_lines(message)
+    assert size >= 22 and len(lines) == 2, (size, lines)
+assert overlay([])._status_lines("Playing the game") == (26, ["Playing the game"])
+
 # A message of any length fits.
 for message in ("word " * 40, "x" * 200):
     size, lines = overlay([])._status_lines(message.strip())

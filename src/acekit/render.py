@@ -109,9 +109,9 @@ class _Overlay:
                 return None
         return out if len(out) <= lines else None
 
-    def _try_fit(self, text, sizes, lines, name="DejaVuSans"):
-        """The largest size that fits, on as few lines as possible."""
-        for count in range(1, lines + 1):
+    def _try_fit(self, text, sizes, lines, name="DejaVuSans", fewest=True):
+        """The largest size that fits, on as few lines as possible unless `fewest` is off."""
+        for count in range(1, lines + 1) if fewest else (lines,):
             for size in sizes:
                 if wrapped := self._wrap(text, self.font(size, name), count):
                     return size, wrapped
@@ -199,7 +199,9 @@ class _Overlay:
     def _status_lines(self, text):
         if text not in self.status_lines:
             shown = text
-            while (fitted := self._try_fit(shown, range(26, 15, -1), 2, "DejaVuSans-Bold")) is None:
+            # Two large lines read better than one small one.
+            while (fitted := self._try_fit(shown, (26, 25, 24), 1, "DejaVuSans-Bold")
+                   or self._try_fit(shown, range(23, 15, -1), 2, "DejaVuSans-Bold", fewest=False)) is None:
                 shown = shown.rstrip("\u2026")[:-1].rstrip() + "\u2026"
             self.status_lines[text] = fitted
         return self.status_lines[text]
