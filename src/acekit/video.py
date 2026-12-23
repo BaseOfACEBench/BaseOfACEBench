@@ -63,7 +63,7 @@ def chapters(sidecar):
 
 def compose(sidecar, model, solve_url=None, solved_on=None):
     """Returns (title, description)."""
-    if sidecar["ace_seconds"] is None or sidecar["result_correct"] is not True:
+    if sidecar["ace_seconds"] is None or sidecar["result_correct"] is False or not sidecar["solved"]:
         raise ValueError("this is not a video of a graded, successful solve")
     platform = PLATFORMS[sidecar["system"]]
     time = f"{clock(sidecar['ace_seconds'])}.{int(sidecar['ace_seconds'] * 1000) % 1000:03}"

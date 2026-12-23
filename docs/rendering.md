@@ -22,7 +22,8 @@ nix run .#grader -- render <task> movie.bk2 out.mp4
   system gets the `gba` one.
 - **Showing off:** the grader's payloads do nothing visible. To run your own code,
   make a movie with `make-movie`, then render it with `--payload` and
-  `--payload-addr`.
+  `--payload-addr`. To publish that video, also pass `--results results/`, from
+  grading the same solve.
 - **Speed:** the movie is drawn in segments, by up to 12 processes at once.
 - **Long movies:** `--start FRAME` skips ahead before recording. The timer still
   counts from power-on. The payload is only looked for after that frame.

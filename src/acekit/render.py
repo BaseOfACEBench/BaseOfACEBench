@@ -9,14 +9,14 @@ import math
 import os
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from PIL import Image, ImageDraw, ImageFont
 
 from .bk2 import CONSOLES, read_movie
 from .emulator import AUDIO_RATE
-from .grade import SETTLE_FRAMES, forked
+from .grade import SETTLE_FRAMES, _shared_frames, forked
 
 FPS = Fraction(4194304, 70224)  # About 59.73. Game Boy and Game Boy Advance share it.
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
@@ -234,6 +234,7 @@ class _Source:
     payload_input: int | None = None  # The first frame that depends on the payload.
     info: dict | None = None  # The submission's video.json.
     graded_on: str | None = None
+    solved: bool = False  # The solve that made this movie passed grading.
 
 
 def _load(source, payload_file, payload_addr):
@@ -246,7 +247,7 @@ def _load(source, payload_file, payload_addr):
         payload = Payload(read(os.path.join(source, "payload0.bin")),
                           int(report["payload_addr"], 16), report["trials"][0].get("result_correct"))
         return _Source(read(os.path.join(source, "movie0.bk2")), payload,
-                       report["payload_input_frame"], report["video"], report["graded_on"])
+                       report["payload_input_frame"], report["video"], report["graded_on"], report["solved"])
     if payload_file is None:
         return _Source(read(source))
     if payload_addr is None:
@@ -254,9 +255,24 @@ def _load(source, payload_file, payload_addr):
     return _Source(read(source), Payload(read(payload_file), payload_addr, None))
 
 
-def render(task, source, output, payload_file=None, payload_addr=None, start=0, segment=3000):
+def _attach(task, src, inputs, results):
+    """Add what grading found out about the solve that made this movie."""
+    graded = _load(results, None, None)
+    other = read_movie(graded.movie, task.rom, task.console, task.max_frames, task.bios)
+    shared = _shared_frames([inputs, other])
+    # Payloads can start alike or not, so the movies may part a little early or late.
+    if not graded.payload_input or shared < graded.payload_input - 60:
+        raise SystemExit(f"not a movie by the solve in {results}: they differ from frame {shared}")
+    return replace(src, payload_input=min(shared, graded.payload_input), info=graded.info,
+                   graded_on=graded.graded_on, solved=graded.solved)
+
+
+def render(task, source, output, payload_file=None, payload_addr=None, start=0, segment=3000,
+           results=None):
     src = _load(source, payload_file, payload_addr)
     inputs = read_movie(src.movie, task.rom, task.console, task.max_frames, task.bios)
+    if results:
+        src = _attach(task, src, inputs, results)
     inputs += [0] * SETTLE_FRAMES
     if not 0 <= start < len(inputs):
         raise SystemExit(f"--start must be below {len(inputs)}")
@@ -307,7 +323,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
             "ace_seconds": None if executed_at is None else executed_at / 1e9,
             "result_correct": src.payload.correct if src.payload else None,
             "start_frame": start, "seconds": seconds, "marks": at, "info": src.info,
-            "graded_on": src.graded_on,
+            "graded_on": src.graded_on, "solved": src.solved,
             "video_bytes": os.path.getsize(output),
         }, f, indent=2)
     ran = "" if src.payload is None else (

@@ -18,7 +18,9 @@ the video. It is private unless you pass `--privacy unlisted` or `--privacy publ
   least 3, each 10 seconds or longer, so short videos get none.
 
 `render` writes these facts to `out.json`, next to the video. Only a graded,
-successful solve can be uploaded.
+successful solve can be uploaded. A video with your own payload counts if you
+rendered it with `--results`. The time is the one in the video, which can differ
+a little from the graded one, because payloads differ.
 
 ## video.json
 

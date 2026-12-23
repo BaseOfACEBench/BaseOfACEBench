@@ -54,7 +54,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
 # One video frame per input frame, with audio, and an honest verdict on failure.
 // perConsole "render" (c: t: pkgs.runCommand "check-${c}-render"
-  { nativeBuildInputs = [ ace.renderer pkgs.ffmpeg-headless pkgs.jq ]; }
+  { nativeBuildInputs = [ ace.renderer ace.uploader pkgs.ffmpeg-headless pkgs.jq ]; }
   ''
     # The first GBA frame is short, so a video can be one frame off.
     count() { ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 "$1"; }
@@ -73,6 +73,14 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     psnr=$(ffmpeg -i solve.mp4 -i pieces.mp4 -lavfi psnr -f null - 2>&1 | grep -o 'min:[0-9inf.]*' | cut -d: -f2)
     echo "worst frame: $psnr dB"
     [ "$psnr" = inf ] || [ "''${psnr%.*}" -ge 35 ]
+
+    # A movie with another payload, published on the strength of the grading.
+    addr=$(jq -r .payload_addr results/report.json)
+    show() { acekit render ${t.task} "$1" show.mp4 --payload results/payload1.bin --payload-addr "$addr" --results results; }
+    show results/movie1.bk2
+    jq -e '.solved and .result_correct == null and .marks.payload_input > 0' show.json
+    ace-upload show.mp4 --model Test > show.txt 2>&1
+    grep 'Any% / ACE in' show.txt; grep 'Not uploaded' show.txt
 
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt

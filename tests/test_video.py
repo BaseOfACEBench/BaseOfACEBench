@@ -8,7 +8,7 @@ SIDECAR = {
     "task": "gba/x", "system": "gba", "title": "Some Game", "emulator": "BizHawk 2.11.1 (mGBA)",
     "rom_sha1": "ab" * 20, "bios_sha1": "cd" * 20, "ace_seconds": 9704.2019, "result_correct": True,
     "start_frame": 0, "seconds": 9706.2, "marks": {"ace_start": 7964.6, "payload_input": 9677.4},
-    "info": GOOD, "graded_on": "2026-12-23", "video_bytes": 1,
+    "info": GOOD, "graded_on": "2026-12-23", "solved": True, "video_bytes": 1,
 }
 
 
@@ -40,7 +40,8 @@ for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["metho
 assert "Solved on 2026-12-22." in compose(SIDECAR, "M", solved_on="2026-12-22")[1]
 fails(compose, SIDECAR, "M", solved_on="yesterday")
 fails(compose, SIDECAR | {"result_correct": False}, "M")
-fails(compose, SIDECAR | {"result_correct": None}, "M")
+compose(SIDECAR | {"result_correct": None}, "M")  # A show-off payload has no expected result.
+fails(compose, SIDECAR | {"solved": False}, "M")
 fails(compose, SIDECAR | {"ace_seconds": None}, "M")
 fails(compose, SIDECAR | {"title": "x" * 100}, "M")
 
