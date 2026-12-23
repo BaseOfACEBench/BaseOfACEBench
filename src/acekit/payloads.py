@@ -1,10 +1,13 @@
 """Random payloads whose effect can only be predicted by running them."""
 
+import random
 import secrets
 import struct
 from dataclasses import dataclass
 
 RESULT_LEN = 16
+MAX_SIZE = 4096  # What the emulator libraries can compare.
+MIN_TRIALS, MAX_TRIALS = 3, 8
 
 
 @dataclass(frozen=True)
@@ -110,3 +113,32 @@ def _mixed(a, key, order):
         a = (a + k) & 0xFFFFFFFF
         expected += struct.pack(order, a)
     return expected
+
+
+class _Unused:
+    """Random bytes that prefer values not used yet, and repeat one per payload."""
+
+    def __init__(self):
+        self.values = list(range(256))
+        random.SystemRandom().shuffle(self.values)
+        self.repeat = True
+
+    def token_bytes(self, n):
+        out = [self.values.pop() if self.values else secrets.randbelow(256) for _ in range(n)]
+        if n > 1 and self.repeat:  # Some exploits can't enter the same byte twice in a row.
+            self.values.append(out[-1])
+            out[-1], self.repeat = out[-2], False
+        return bytes(out)
+
+
+def trials(make, size, payload_addr, result_addr):
+    """Payloads that together use every byte value, if MAX_TRIALS of them can.
+
+    An exploit that can't enter some value would otherwise pass by luck.
+    """
+    rng, made = _Unused(), []
+    while len(made) < MIN_TRIALS or (rng.values and len(made) < MAX_TRIALS):
+        rng.repeat = True
+        made.append(make(size, payload_addr, result_addr, rng))
+        rng.values = [v for v in rng.values if v not in made[-1].code]
+    return made

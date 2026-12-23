@@ -47,7 +47,7 @@ typedef struct {
     uint32_t pixels[256 * 224];
     int16_t audio[16384];
     uint32_t audio_frames;
-    uint8_t expect[256];
+    uint8_t expect[4096];
     uint16_t payload_addr, payload_len;
     int entered;
     uint16_t exec_watch[MAX_WATCH], write_watch[MAX_WATCH];

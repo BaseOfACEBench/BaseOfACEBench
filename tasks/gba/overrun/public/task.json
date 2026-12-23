@@ -6,7 +6,6 @@
   "console": "AGB",
   "rom": {"file": "game.gba", "sha1": ""},
   "bios": {"file": "bios.bin", "sha1": "756f7e25a6204d224b3cd5212f4db60c85d05889"},
-  "payload_size": 256,
   "result_addr": "0x02001000",
   "max_frames": 36000
 }

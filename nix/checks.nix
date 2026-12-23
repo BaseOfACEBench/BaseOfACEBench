@@ -32,6 +32,16 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     acekit grade ${t.task} good --save results | tee report.json
     jq -e '.solved and .second_emulator_agrees != false and .run.rom_sha1 != null' report.json
     ${lib.optionalString (c == "gba") "jq -e '.run.bios_sha1 != null' report.json"}
+    ${lib.optionalString (c == "gameboy") ''
+      # A bigger payload is tested when a solve says it takes one.
+      jq -e '.max_payload | .size == 128 and .payload_executed and .result_correct' report.json
+      head -c 100 /dev/zero > big.bin; acekit make-movie ${t.task} good big.bin big.bk2
+      head -c 129 /dev/zero > big.bin; ! acekit make-movie ${t.task} good big.bin big.bk2
+    ''}
+    # A wrong claim is reported, but the solve still counts.
+    variant boast; jq '.max_payload_size = 300' boast/manifest.json > m && mv m boast/manifest.json
+    acekit grade ${t.task} boast | tee boast.json
+    jq -e '.solved and .max_payload.size == 300 and .max_payload.payload_executed != true' boast.json
 
     # The exploit works, but the payload is never sent.
     variant no-payload; sed -i 's/ + payload$//' no-payload/solve
@@ -146,6 +156,11 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 // {
   bk2 = pkgs.runCommand "check-bk2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_bk2.py} && touch $out
+  '';
+
+  # Payload contents, and the sizes that tasks may ask for.
+  payloads = pkgs.runCommand "check-payloads" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_payloads.py} ${ace.tasks.gameboy.task} && touch $out
   '';
 
   # What the video's side panel says, and when.

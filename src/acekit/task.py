@@ -31,6 +31,15 @@ def _spec(directory):
     for name in ("rom", "bios"):
         if spec[name] and os.path.basename(spec[name]["file"]) != spec[name]["file"]:
             raise InvalidTask(f"{name} must be a file name, not a path")
+    size = spec.setdefault("payload_size", system.payload_size)
+    if size > system.payload_size:
+        raise InvalidTask(f"payload_size can't be over the standard {system.payload_size}")
+    if size < system.payload_size and not spec.get("payload_size_reason"):
+        raise InvalidTask(f"a payload_size under the standard {system.payload_size} needs a payload_size_reason")
+    try:
+        system.payload(size, 0, 0)
+    except ValueError as e:
+        raise InvalidTask(str(e)) from None
     return spec
 
 
@@ -57,6 +66,7 @@ class Task:
     max_frames: int
     directory: str
     title: str = ""  # The game's name, for videos.
+    payload_size_reason: str | None = None  # Why it is under the console's standard size.
     solve_timeout: int = 600  # Seconds, per payload.
 
     @classmethod
@@ -92,6 +102,9 @@ class Task:
             # Without one, BizHawk uses the open replacement built into it.
             "bios_sha1": sha1(self.bios) if self.bios else None,
             "start": "power-on, blank save data",
+            "payload_size": self.payload_size,
+            "standard_payload_size": SYSTEMS[self.system].payload_size,
+            "payload_size_reason": self.payload_size_reason,
         }
 
 

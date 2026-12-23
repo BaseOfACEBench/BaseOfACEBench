@@ -32,15 +32,21 @@ from your home directory**, so anything added with `nix shell` is missing. It ha
 
 ## Payload
 
-The payload is `payload_size` bytes of SM83 machine code that you will not have
-seen. It disables interrupts, writes 16 bytes at `result_addr`, then loops
-forever. It has to:
+The payload is 64 bytes of SM83 machine code that you will not have seen, or fewer
+if `task.json` has a `payload_size`. It disables interrupts, writes 16 bytes at
+`result_addr`, then loops forever. It has to:
 
 1. be in memory, complete and unmodified, when the CPU first executes
    `payload_addr`;
 2. be loaded entirely in `$8000`-`$FFFF`, without overlapping the result area.
 
-The grader uses several payloads, and all of them must work.
+The grader uses several payloads, and all of them must work. Together they use
+every byte value, and each has the same byte twice in a row somewhere.
+
+If your `solve` can also take a bigger payload, add its size to the manifest, such as
+`"max_payload_size": 1024`, up to 4096. `solve` then gets files of either size,
+never one in between. The grader tests the bigger size once and reports the result. It
+doesn't affect the verdict.
 
 ## Movies
 

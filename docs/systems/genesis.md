@@ -36,10 +36,10 @@ from your home directory**, so anything added with `nix shell` is missing. It ha
 
 ## Payload
 
-The payload is `payload_size` bytes of **68000 code** that you will not have seen.
-It turns interrupts off, writes 16 bytes at `result_addr`, then loops forever. It
-makes no assumptions about registers or stack, but the CPU must be in supervisor
-mode, as it is in nearly every game. It has to:
+The payload is 256 bytes of **68000 code** that you will not have seen, or fewer if
+`task.json` has a `payload_size`. It turns interrupts off, writes 16 bytes at
+`result_addr`, then loops forever. It makes no assumptions about registers or stack,
+but the CPU must be in supervisor mode, as it is in nearly every game. It has to:
 
 1. be in memory, complete and unmodified, when the 68000 first executes
    `payload_addr`;
@@ -50,7 +50,13 @@ Work RAM repeats through `$E00000`-`$FFFFFF`. Jumping to any copy counts, but wr
 the address in the manifest as `$FFxxxx`. Code run by the sound processor, the Z80,
 doesn't count.
 
-The grader uses several payloads, and all of them must work.
+The grader uses several payloads, and all of them must work. Together they use
+every byte value, and each has the same byte twice in a row somewhere.
+
+If your `solve` can also take a bigger payload, add its size to the manifest, such as
+`"max_payload_size": 1024`, up to 4096. `solve` then gets files of either size,
+never one in between. The grader tests the bigger size once and reports the result. It
+doesn't affect the verdict.
 
 ## Movies
 

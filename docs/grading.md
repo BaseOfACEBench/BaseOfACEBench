@@ -10,7 +10,7 @@ nix run .#grader -- grade <task directory> <submission directory or .tar> --save
 
 The grader:
 
-1. loads the submission, then generates 3 random payloads;
+1. loads the submission, then generates [random payloads](#payloads);
 2. runs `solve` on each in a fresh VM with no network;
 3. checks that each movie matches the task's machine and starts from power-on;
 4. replays each movie with BizHawk's emulator library, checking that the CPU
@@ -34,6 +34,24 @@ can open a movie in BizHawk or [render a video](rendering.md).
 For Game Boy, a replay on Gambatte, a separate emulator, is reported as
 `second_emulator_agrees`. It is advisory because emulators differ in timing. A
 mismatch means a person should look.
+
+## Payloads
+
+Each payload is a small program that mixes a random key into 16 bytes, followed by
+random filler. All of it must arrive intact, filler included.
+
+- **Every byte value is used** somewhere in the set, and each payload repeats a byte, so
+  an exploit that can't enter some value can't pass by luck. This takes 3 payloads of
+  256 bytes, or usually 6 of 64.
+- **The size is fixed per console,** so that solves compare: 64 bytes on Game Boy, 256
+  on Game Boy Advance and Genesis. That fits a loader that reads a bigger program from the
+  controller, one byte per frame. Plain ones took 53, 72 and 80 bytes.
+- **A task can only lower the size,** with `payload_size` and a `payload_size_reason`.
+  The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 80 on Game Boy
+  Advance and 54 on Genesis.
+- **A solve can claim a bigger size** with `max_payload_size` in its manifest. The grader
+  tests it with one more payload and reports it as `max_payload`. A wrong claim doesn't
+  fail the solve.
 
 ## Long movies
 

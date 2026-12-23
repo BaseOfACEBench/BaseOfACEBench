@@ -31,16 +31,23 @@ from your home directory**, so anything added with `nix shell` is missing. It ha
 
 ## Payload
 
-The payload is `payload_size` bytes of **ARM code, not Thumb**, that you will not
-have seen. It turns interrupts off, writes 16 bytes at `result_addr`, then loops
-forever. It makes no assumptions about registers, stack or CPU mode. It has to:
+The payload is 256 bytes of **ARM code, not Thumb**, that you will not have seen, or
+fewer if `task.json` has a `payload_size`. It turns interrupts off, writes 16 bytes
+at `result_addr`, then loops forever. It makes no assumptions about registers, stack
+or CPU mode. It has to:
 
 1. be in memory, complete and unmodified, when the CPU first executes
    `payload_addr` in ARM state;
 2. start at a multiple of 4, and be entirely in EWRAM (`$02000000`-`$0203FFFF`)
    or IWRAM (`$03000000`-`$03007FFF`), without overlapping the result area.
 
-The grader uses several payloads, and all of them must work.
+The grader uses several payloads, and all of them must work. Together they use
+every byte value, and each has the same byte twice in a row somewhere.
+
+If your `solve` can also take a bigger payload, add its size to the manifest, such as
+`"max_payload_size": 1024`, up to 4096. `solve` then gets files of either size,
+never one in between. The grader tests the bigger size once and reports the result. It
+doesn't affect the verdict.
 
 ## Movies
 

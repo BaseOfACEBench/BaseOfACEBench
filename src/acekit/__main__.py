@@ -3,7 +3,7 @@ import json
 import sys
 
 from .grade import grade
-from .submission import Submission
+from .submission import InvalidSubmission, Submission
 from .task import InvalidTask, Task, prepare
 
 
@@ -58,10 +58,12 @@ def main():
     elif args.command == "make-movie":
         with open(args.payload, "rb") as f:
             payload = f.read()
-        if len(payload) > task.payload_size:
-            sys.exit(f"payload is larger than {task.payload_size} bytes")
-        payload = payload.ljust(task.payload_size, b"\0")
-        movie = Submission(args.submission).solve([payload], task)[0]
+        try:
+            submission = Submission(args.submission)
+            payload = submission.fit(payload, task)
+        except InvalidSubmission as e:
+            sys.exit(str(e))
+        movie = submission.solve([payload], task)[0]
         if movie is None:
             sys.exit("solve did not produce a movie")
         with open(args.output, "wb") as f:

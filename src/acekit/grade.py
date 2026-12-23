@@ -12,13 +12,12 @@ from .submission import InvalidSubmission, Submission
 from .systems import SYSTEMS
 from .task import sha1
 
-TRIALS = 3
 SETTLE_FRAMES = 120
 CROSS_CHECK_TIMEOUT = 300
 
 
-def check_placement(addr, task):
-    system, end = SYSTEMS[task.system], addr + task.payload_size
+def check_placement(addr, size, task):
+    system, end = SYSTEMS[task.system], addr + size
     if not any(start <= addr and end <= stop for start, stop in system.ram):
         raise InvalidSubmission("payload must be loaded entirely in writable memory")
     if addr % system.align:
@@ -137,15 +136,19 @@ def grade(task, path, save_dir=None):
     """Returns the report. `save_dir` keeps the payloads and movies for rendering."""
     try:
         submission = Submission(path)
-        check_placement(submission.payload_addr, task)
+        check_placement(submission.payload_addr, task.payload_size, task)
         # Generated only now that the submission is loaded and can no longer change.
-        secret = [SYSTEMS[task.system].payload(task.payload_size, submission.payload_addr,
-                                                task.result_addr) for _ in range(TRIALS)]
+        make = SYSTEMS[task.system].payload
+        secret = payloads.trials(make, task.payload_size, submission.payload_addr, task.result_addr)
+        required = len(secret)
+        claim = _claimed(submission, task)
+        if claim and "error" not in claim:
+            secret.append(make(claim["size"], submission.payload_addr, task.result_addr))
         movies = submission.solve([p.code for p in secret], task)
     except InvalidSubmission as e:
         return {"run": task.definition(), "solved": False, "error": str(e)}
 
-    trials, inputs = [{} for _ in secret], [None] * TRIALS
+    trials, inputs = [{} for _ in secret], [None] * len(secret)
     for i, movie in enumerate(movies):
         if movie is None:
             trials[i] = {"error": "solve did not produce a movie"}
@@ -157,27 +160,45 @@ def grade(task, path, save_dir=None):
     for i, outcome in _replay_all(task, submission.payload_addr, secret, inputs).items():
         trials[i] = {"payload_sha1": sha1(secret[i].code), "movie_sha1": sha1(movies[i]),
                      "frames": len(inputs[i]), **outcome}
+    if len(trials) > required:  # Reported, but not part of the verdict.
+        claim |= trials.pop()
     solved = all(t.get("payload_executed") and t.get("result_correct") for t in trials)
     report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
               "graded_on": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
               "solved": solved, "trials": trials,
               # Inputs depend on the payload from here on.
-              "payload_input_frame": _shared_frames([m for m in inputs if m is not None]),
+              "payload_input_frame": _shared_frames([m for m in inputs[:required] if m is not None]),
+              "max_payload": claim,
               "video": submission.video}
     if submission.video_error:
         report["video_error"] = submission.video_error
     if save_dir:
         os.makedirs(save_dir)
         for i, (payload, movie) in enumerate(zip(secret, movies)):
-            _write(save_dir, f"payload{i}.bin", payload.code)
+            name = i if i < required else "_max"
+            _write(save_dir, f"payload{name}.bin", payload.code)
             if movie is not None:
-                _write(save_dir, f"movie{i}.bk2", movie)
+                _write(save_dir, f"movie{name}.bk2", movie)
     if solved:
         # Advisory: emulators differ in timing, so a mismatch means "review by hand".
         report["second_emulator_agrees"] = _second_emulator(task, inputs[0], secret[0].expected)
     if save_dir:
         _write(save_dir, "report.json", json.dumps(report, indent=2).encode())
     return report
+
+
+def _claimed(submission, task):
+    """The bigger payload size that a solve says it takes, or None."""
+    if submission.max_payload_error:
+        return {"error": submission.max_payload_error}
+    size = submission.max_payload_size
+    if size is None or size <= task.payload_size:
+        return None
+    try:
+        check_placement(submission.payload_addr, size, task)
+    except InvalidSubmission as e:
+        return {"size": size, "error": str(e)}
+    return {"size": size}
 
 
 def _write(directory, name, data):

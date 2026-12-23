@@ -6,7 +6,6 @@
   "console": "DMG_B",
   "rom": {"file": "game.gb", "sha1": ""},
   "bios": null,
-  "payload_size": 64,
   "result_addr": "0xD800",
   "max_frames": 36000
 }

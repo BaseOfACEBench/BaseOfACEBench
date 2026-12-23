@@ -66,7 +66,7 @@ broken, tell me.
 
 1. Make `definition/task.json`. Use `~/acebench/tasks/<console>/overrun/public/task.json` as
    the template. Set `id`, `title`, the ROM and BIOS SHA-1s, and the ROM's No-Intro
-   `name`, `region` and `revision`. Keep `payload_size`. Set `max_frames` to
+   `name`, `region` and `revision`. Leave out `payload_size`. Set `max_frames` to
    1000000 and `solve_timeout` to 600.
    Set `result_addr` to 16 bytes of RAM that the game leaves alone, before you
    design the exploit. If you have to change it later, tell me why.

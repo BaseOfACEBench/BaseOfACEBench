@@ -6,7 +6,6 @@
   "console": "MD1_US",
   "rom": {"file": "game.gen", "sha1": ""},
   "bios": null,
-  "payload_size": 256,
   "result_addr": "0xFF9000",
   "max_frames": 36000
 }

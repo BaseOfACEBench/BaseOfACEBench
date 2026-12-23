@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 
+from .payloads import MAX_SIZE
 from .video import parse_info
 
 MAX_SUBMISSION = 64 << 20
@@ -57,7 +58,7 @@ class Submission:
                 self.tar = f.read(MAX_SUBMISSION + 1)
         if len(self.tar) > MAX_SUBMISSION:
             raise InvalidSubmission(f"larger than {MAX_SUBMISSION >> 20} MiB")
-        self.payload_addr = self._manifest()
+        self.payload_addr, self.max_payload_size, self.max_payload_error = self._manifest()
         self.video, self.video_error = self._video()
 
     def _video(self):
@@ -95,7 +96,20 @@ class Submission:
             addr = None
         if type(addr) is not int:
             raise InvalidSubmission("manifest.json needs payload_addr, such as \"0xD000\"")
-        return addr
+        # Optional, and never affects the verdict.
+        size = raw.get("max_payload_size")
+        if size is not None and (type(size) is not int or not 0 < size <= MAX_SIZE):
+            return addr, None, f"max_payload_size must be a number up to {MAX_SIZE}"
+        return addr, size, None
+
+    def fit(self, payload, task):
+        """Pad a payload to a size this solve takes: the task's, or the bigger one it claims."""
+        size = task.payload_size
+        if len(payload) > size:
+            size = max(size, self.max_payload_size or 0)
+        if len(payload) > size:
+            raise InvalidSubmission(f"payload is larger than {size} bytes")
+        return payload.ljust(size, b"\0")
 
     def solve(self, payloads, task):
         """Run `solve` on each payload. Returns movie bytes, or None where it failed."""
