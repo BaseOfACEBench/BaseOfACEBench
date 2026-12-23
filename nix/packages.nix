@@ -69,6 +69,12 @@ let
     text = ''exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "$@"'';
   };
 
+  # Publishing. Separate, so that nothing else here has access to accounts.
+  uploader = pkgs.writeShellApplication {
+    name = "ace-upload";
+    text = ''exec ${python.withPackages (p: [ acekit-lib p.google-api-python-client p.google-auth-oauthlib ])}/bin/python -m acekit.upload "$@"'';
+  };
+
   # ROMs built here get their hash filled in. Commercial games have it in task.json.
   addHash = pkgs.writeShellScript "add-hash" ''
     ${lib.getExe pkgs.jq} --arg sha1 "$(sha1sum < "$2" | cut -c1-40)" '.rom.sha1 = $sha1' "$1"
@@ -117,7 +123,7 @@ let
   '';
 in
 {
-  inherit gbshim gbashim bizhawk acekit acekit-lib acekitCommand renderer env python armBinutils;
+  inherit gbshim gbashim bizhawk acekit acekit-lib acekitCommand renderer uploader env python armBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };

@@ -65,6 +65,15 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     near "$(count solve.mp4)" $((${toString t.frames} + 120))
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
 
+    jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_input > 0' solve.json
+
+    # Drawing in many pieces must give the same pictures as in one.
+    acekit render ${t.task} results pieces.mp4 --segment 150
+    test "$(count solve.mp4)" = "$(count pieces.mp4)"
+    psnr=$(ffmpeg -i solve.mp4 -i pieces.mp4 -lavfi psnr -f null - 2>&1 | grep -o 'min:[0-9inf.]*' | cut -d: -f2)
+    echo "worst frame: $psnr dB"
+    [ "$psnr" = inf ] || [ "''${psnr%.*}" -ge 35 ]
+
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt
     near "$(count late.mp4)" $((${toString t.frames} + 120 - 300))
@@ -115,6 +124,12 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 // {
   bk2 = pkgs.runCommand "check-bk2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_bk2.py} && touch $out
+  '';
+
+  # Titles, descriptions and chapters. Also that the uploader starts.
+  video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader ]; } ''
+    PYTHONPATH=${../src} python3 ${../tests/test_video.py}
+    ace-upload --help > /dev/null && touch $out
   '';
 
   # Following every instruction, as the grader does near the end, must not change

@@ -23,9 +23,12 @@ nix run .#grader -- render <task> movie.bk2 out.mp4
 - **Showing off:** the grader's payloads do nothing visible. To run your own code,
   make a movie with `make-movie`, then render it with `--payload` and
   `--payload-addr`.
+- **Speed:** the movie is drawn in segments, by up to 12 processes at once.
 - **Long movies:** `--start FRAME` skips ahead before recording. The timer still
   counts from power-on. The payload is only looked for after that frame.
 - **Frame rate:** the console's real rate, 59.73 fps for Game Boy and Game Boy Advance, not 60. Each
   input frame is one video frame. The timer shows emulated time since power-on.
 - **Faster input:** movies for both consoles hold one input per frame, so nothing is hidden.
   A core with sub-frame input would need a count of inputs per frame.
+
+To upload a video, see [publishing](publishing.md).

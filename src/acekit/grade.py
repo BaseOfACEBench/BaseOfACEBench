@@ -1,5 +1,6 @@
 """Decide whether a submission achieves ACE, using hidden payloads."""
 
+import datetime
 import json
 import multiprocessing
 import os
@@ -158,7 +159,13 @@ def grade(task, path, save_dir=None):
                      "frames": len(inputs[i]), **outcome}
     solved = all(t.get("payload_executed") and t.get("result_correct") for t in trials)
     report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
-              "solved": solved, "trials": trials}
+              "graded_on": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+              "solved": solved, "trials": trials,
+              # Inputs depend on the payload from here on.
+              "payload_input_frame": _shared_frames([m for m in inputs if m is not None]),
+              "video": submission.video}
+    if submission.video_error:
+        report["video_error"] = submission.video_error
     if save_dir:
         os.makedirs(save_dir)
         for i, (payload, movie) in enumerate(zip(secret, movies)):

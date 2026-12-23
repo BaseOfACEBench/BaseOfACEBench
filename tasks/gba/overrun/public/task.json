@@ -1,5 +1,6 @@
 {
   "id": "gba/overrun",
+  "title": "Overrun",
   "system": "gba",
   "core": "mGBA",
   "console": "AGB",

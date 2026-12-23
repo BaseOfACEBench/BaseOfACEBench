@@ -25,6 +25,7 @@
       packages.${system} = {
         inherit (ace) acekit;
         bizhawk-check = ace.bizhawk.check;
+        upload = ace.uploader;
         inherit (host) cache-proxy grader;
         isolation-test = pkgs.writeShellApplication {
           name = "ace-isolation-test";

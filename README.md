@@ -35,5 +35,6 @@ nix run .#grader -- grade <task directory> <submission>
 - [Agent environment](docs/environment.md): what the agent is told about its VM
 - [Grading](docs/grading.md): what counts as ACE, and known gaps
 - [Rendering videos](docs/rendering.md)
+- [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
   [adding a console](docs/systems/README.md)

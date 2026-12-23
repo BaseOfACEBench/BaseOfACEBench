@@ -1,0 +1,49 @@
+import json
+
+from acekit.upload import request_body
+from acekit.video import chapters, compose, parse_info
+
+GOOD = {"ace_start_frame": 100, "method": "It writes past a list.", "credits": ["Someone"]}
+SIDECAR = {
+    "task": "gba/x", "system": "gba", "title": "Some Game", "emulator": "BizHawk 2.11.1 (mGBA)",
+    "rom_sha1": "ab" * 20, "bios_sha1": "cd" * 20, "ace_seconds": 9704.2019, "result_correct": True,
+    "start_frame": 0, "seconds": 9706.2, "marks": {"ace_start": 7964.6, "payload_input": 9677.4},
+    "info": GOOD, "graded_on": "2026-12-23", "video_bytes": 1,
+}
+
+
+def fails(f, *args, **kw):
+    try:
+        f(*args, **kw)
+    except ValueError:
+        return
+    raise AssertionError(f"accepted {args} {kw}")
+
+
+assert parse_info(json.dumps(GOOD)) == GOOD
+for bad in ({"method": "a <b>"}, {"method": "at 1:23 it runs"}, {"method": ""}, {"method": "x" * 2001},
+            {"ace_start_frame": -1}, {"ace_start_frame": True}, {"credits": "me"}, {"credits": [1]},
+            {"extra": 1}):
+    fails(parse_info, json.dumps(GOOD | bad))
+fails(parse_info, "[]")
+
+# The chapter comes 30 seconds before the ACE inputs.
+assert chapters(SIDECAR) == [(0, "Power-on"), (7934, "ACE starts in 30 seconds"), (9677, "Payload entry")]
+# YouTube needs 3 chapters of 10 seconds or more, or it shows none.
+assert chapters(SIDECAR | {"marks": {"ace_start": 35, "payload_input": 38}, "seconds": 60}) == []
+
+title, text = compose(SIDECAR, "Claude Opus 5.6", "https://example.com/solve")
+assert title == "Some Game (GBA) Any% / ACE in 2:41:44.201", title
+for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["method"], "- Someone",
+             "https://example.com/solve", "0:00 Power-on\n2:12:14 ACE starts in 30 seconds\n2:41:17 Payload entry"):
+    assert part in text, (part, text)
+assert "Solved on 2026-12-22." in compose(SIDECAR, "M", solved_on="2026-12-22")[1]
+fails(compose, SIDECAR, "M", solved_on="yesterday")
+fails(compose, SIDECAR | {"result_correct": False}, "M")
+fails(compose, SIDECAR | {"result_correct": None}, "M")
+fails(compose, SIDECAR | {"ace_seconds": None}, "M")
+fails(compose, SIDECAR | {"title": "x" * 100}, "M")
+
+status = request_body(title, text, SIDECAR, "private")["status"]
+assert status == {"privacyStatus": "private", "selfDeclaredMadeForKids": False}
+print("ok")

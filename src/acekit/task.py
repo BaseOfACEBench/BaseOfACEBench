@@ -53,6 +53,7 @@ class Task:
     result_addr: int
     max_frames: int
     directory: str
+    title: str = ""  # The game's name, for videos.
     solve_timeout: int = 600  # Seconds, per payload.
 
     @classmethod

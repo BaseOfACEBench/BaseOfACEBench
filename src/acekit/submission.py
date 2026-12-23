@@ -14,6 +14,8 @@ import sys
 import tarfile
 import tempfile
 
+from .video import parse_info
+
 MAX_SUBMISSION = 64 << 20
 MAX_MOVIE = 16 << 20
 
@@ -56,6 +58,21 @@ class Submission:
         if len(self.tar) > MAX_SUBMISSION:
             raise InvalidSubmission(f"larger than {MAX_SUBMISSION >> 20} MiB")
         self.payload_addr = self._manifest()
+        self.video, self.video_error = self._video()
+
+    def _video(self):
+        """The optional video.json, for publishing. It never affects the verdict."""
+        try:
+            with tarfile.open(fileobj=io.BytesIO(self.tar), mode="r:") as tar:
+                members = {os.path.normpath(m.name): m for m in tar.getmembers()}
+                member = members.get("video.json")
+                if member is None:
+                    return None, None
+                if not member.isreg() or member.size > 65536:
+                    return None, "not a small regular file"
+                return parse_info(tar.extractfile(member).read()), None
+        except Exception as e:  # Untrusted input: many types.
+            return None, f"{type(e).__name__}: {e}"[:300]
 
     def _manifest(self):
         try:

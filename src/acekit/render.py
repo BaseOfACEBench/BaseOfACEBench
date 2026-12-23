@@ -1,10 +1,11 @@
 """Annotated video of a movie, replayed on the reference emulator.
 
-A copy of the emulator runs first, for audio and timing. The video is then made
-with the outcome already known.
+Drawing is slower than emulating. So one process plays the movie once, writing the
+sound, and at regular points forks a copy of itself that draws the next segment.
 """
 
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from .grade import SETTLE_FRAMES, forked
 FPS = Fraction(4194304, 70224)  # About 59.73. Game Boy and Game Boy Advance share it.
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
 PAD = GAME_WIDTH + 32
+HISTORY = 4
 BRAND_TOP = HEIGHT - 130  # The strip below this belongs to the channel's branding.
 
 BG, FG, DIM = (18, 18, 24), (235, 235, 240), (120, 120, 135)
@@ -44,35 +46,34 @@ class Payload:
     correct: bool | None  # The grader's verdict on the result, if there is one.
 
 
-def _first_pass(gb, payload, inputs, audio_path):
-    """Writes the sound. Returns when the payload first ran (or None) and the length."""
-    executed_at = None
-    if payload:
-        gb.watch_payload(payload.addr, payload.code)
-    with open(audio_path, "wb") as audio:
-        for mask in inputs:
-            gb.frame(mask)
-            audio.write(gb.audio())
-            if executed_at is None and gb.payload_entered():
-                executed_at = gb.nanoseconds
-    return executed_at, gb.nanoseconds
-
-
 def _clock(ns):
     ms = ns // 1_000_000
     hours, minutes = ms // 3600000, ms // 60000 % 60
     return (f"{hours}:{minutes:02}" if hours else f"{minutes}") + f":{ms // 1000 % 60:02}.{ms % 1000:03}"
 
 
+def _history(inputs):
+    """The last few distinct inputs as [mask, count], oldest first."""
+    history = []
+    for mask in reversed(inputs):
+        if history and history[0][0] == mask:
+            history[0][1] += 1
+        elif len(history) == HISTORY:
+            break
+        else:
+            history.insert(0, [mask, 1])
+    return history
+
+
 class _Overlay:
-    def __init__(self, task, payload, inputs, executed_at):
+    def __init__(self, task, payload, inputs, start, executed_at):
         self.task, self.payload = task, payload
         self.inputs, self.executed_at = inputs, executed_at
         # Bits of the mask that have a place on the pad, in display order.
         names = CONSOLES[task.console].buttons
         self.buttons = [(1 << names.index(n), b) for n, b in _BUTTONS.items() if n in names]
         self.digits = 2 if len(names) <= 9 else 3
-        self.history = []
+        self.history = _history(inputs[:start])
         self.fonts = {}
         self.brand = None
         if directory := os.environ.get("ACEKIT_BRANDING"):
@@ -94,11 +95,11 @@ class _Overlay:
             self.history[-1][1] += 1
         else:
             self.history.append([mask, 1])
-            del self.history[:-4]
+            del self.history[:-HISTORY]
 
         d = ImageDraw.Draw(image)
         d.rectangle((GAME_WIDTH, 0, WIDTH, HEIGHT), fill=BG)
-        d.text((PAD, 20), self.task.id, font=self.font(20), fill=DIM)
+        d.text((PAD, 20), self.task.title or self.task.id, font=self.font(20), fill=DIM)
 
         done = self.executed_at
         done = done if done is not None and gb.nanoseconds >= done else None
@@ -127,7 +128,7 @@ class _Overlay:
         elif self.payload:
             code = self.payload.code
             loaded = self._loaded(gb)
-            if index >= len(self.inputs) - SETTLE_FRAMES and self.executed_at is None:
+            if index >= len(self.inputs) - SETTLE_FRAMES // 2 and self.executed_at is None:
                 text, color = "PAYLOAD DID NOT RUN", BAD
             elif loaded >= 4:  # Fewer could be a coincidence.
                 text, color = f"LOADING PAYLOAD {loaded}/{len(code)}", PRESSED
@@ -174,66 +175,141 @@ class _Overlay:
             d.text((PAD + 300, y), f"x{count}", font=self.font(15), fill=color)
 
 
+class _Watch:
+    """Follows one emulator: when the payload first ran, and which video frame is due."""
+
+    def __init__(self, gb, payload, watch_from):
+        self.gb, self.payload, self.watch_from = gb, payload, watch_from
+        self.began = gb.nanoseconds
+        self.executed_at = None
+
+    def frame(self, index, mask):
+        if self.payload and index == self.watch_from:
+            self.gb.watch_payload(self.payload.addr, self.payload.code)
+        self.gb.frame(mask)
+        if self.executed_at is None and self.payload and self.gb.payload_entered():
+            self.executed_at = self.gb.nanoseconds
+
+    def due(self):
+        # Emulated frames can run long or short (for example while the screen is
+        # off), so follow emulated time to stay in sync with the audio.
+        return round((self.gb.nanoseconds - self.began) * FPS / 1_000_000_000)
+
+
+def _draw_segment(task, payload, inputs, first, last, watch, path):
+    """Draw input frames first..last-1. Returns the number of video frames."""
+    gb = watch.gb
+    encoder = subprocess.Popen([
+        "ffmpeg", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+        "-r", f"{FPS.numerator}/{FPS.denominator}", "-i", "-",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+        "-threads", "2", path,
+    ], stdin=subprocess.PIPE)
+    overlay = _Overlay(task, payload, inputs, first, watch.executed_at)
+    canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
+    scale = min(GAME_WIDTH // gb.WIDTH, HEIGHT // gb.HEIGHT)
+    size = (gb.WIDTH * scale, gb.HEIGHT * scale)
+    corner = ((GAME_WIDTH - size[0]) // 2, (HEIGHT - size[1]) // 2)
+    begin = written = watch.due()
+    for index in range(first, last):
+        watch.frame(index, inputs[index])
+        overlay.executed_at = watch.executed_at
+        game = Image.frombuffer("RGB", (gb.WIDTH, gb.HEIGHT), gb.pixels(), "raw", "BGRX", 0, 1)
+        canvas.paste(game.resize(size, Image.NEAREST), corner)
+        overlay.draw(canvas, gb, index)
+        if (due := watch.due()) > written:
+            encoder.stdin.write(canvas.tobytes() * (due - written))
+            written = due
+    encoder.stdin.close()
+    if encoder.wait():
+        raise RuntimeError("ffmpeg failed")
+    return written - begin
+
+
+@dataclass(frozen=True)
+class _Source:
+    movie: bytes
+    payload: Payload | None = None
+    payload_input: int | None = None  # The first frame that depends on the payload.
+    info: dict | None = None  # The submission's video.json.
+    graded_on: str | None = None
+
+
 def _load(source, payload_file, payload_addr):
-    correct = None
+    def read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
     if os.path.isdir(source):  # Saved by `acekit grade --save`.
-        with open(os.path.join(source, "report.json")) as f:
-            report = json.load(f)
-        payload_file = os.path.join(source, "payload0.bin")
-        payload_addr = int(report["payload_addr"], 16)
-        correct = report["trials"][0].get("result_correct")
-        source = os.path.join(source, "movie0.bk2")
-    with open(source, "rb") as f:
-        movie = f.read()
+        report = json.loads(read(os.path.join(source, "report.json")))
+        payload = Payload(read(os.path.join(source, "payload0.bin")),
+                          int(report["payload_addr"], 16), report["trials"][0].get("result_correct"))
+        return _Source(read(os.path.join(source, "movie0.bk2")), payload,
+                       report["payload_input_frame"], report["video"], report["graded_on"])
     if payload_file is None:
-        return movie, None
+        return _Source(read(source))
     if payload_addr is None:
         raise SystemExit("--payload also needs --payload-addr")
-    with open(payload_file, "rb") as f:
-        return movie, Payload(f.read(), payload_addr, correct)
+    return _Source(read(source), Payload(read(payload_file), payload_addr, None))
 
 
-def render(task, source, output, payload_file=None, payload_addr=None, start=0):
-    movie, payload = _load(source, payload_file, payload_addr)
-    inputs = read_movie(movie, task.rom, task.console, task.max_frames, task.bios)
+def render(task, source, output, payload_file=None, payload_addr=None, start=0, segment=3000):
+    src = _load(source, payload_file, payload_addr)
+    inputs = read_movie(src.movie, task.rom, task.console, task.max_frames, task.bios)
     inputs += [0] * SETTLE_FRAMES
     if not 0 <= start < len(inputs):
         raise SystemExit(f"--start must be below {len(inputs)}")
+    if segment < 1:
+        raise SystemExit("--segment must be at least 1")
+    marks = {"ace_start": (src.info or {}).get("ace_start_frame"), "payload_input": src.payload_input}
+    at = {}  # Mark name -> seconds into the video.
+    workers = max(1, min(12, (os.cpu_count() or 1) - 2))
 
-    with tempfile.NamedTemporaryFile(suffix=".pcm") as audio, task.open() as gb:
+    with tempfile.TemporaryDirectory(prefix="ace-render-") as tmp, task.open() as gb:
         gb.play(inputs[:start])
-        began = gb.nanoseconds
-        executed_at, total = forked(_first_pass, gb, payload, inputs[start:], audio.name)()
-        encoder = subprocess.Popen([
-            "ffmpeg", "-loglevel", "error", "-y",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
-            "-r", f"{FPS.numerator}/{FPS.denominator}", "-i", "-",
-            "-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", "2", "-i", audio.name,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output,
-        ], stdin=subprocess.PIPE)
-        overlay = _Overlay(task, payload, inputs, executed_at)
-        canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
-        written = 0
-        scale = min(GAME_WIDTH // gb.WIDTH, HEIGHT // gb.HEIGHT)
-        size = (gb.WIDTH * scale, gb.HEIGHT * scale)
-        corner = ((GAME_WIDTH - size[0]) // 2, (HEIGHT - size[1]) // 2)
-        for index in range(start, len(inputs)):
-            gb.frame(inputs[index])
-            game = Image.frombuffer("RGB", (gb.WIDTH, gb.HEIGHT), gb.pixels(), "raw", "BGRX", 0, 1)
-            canvas.paste(game.resize(size, Image.NEAREST), corner)
-            overlay.draw(canvas, gb, index)
-            # Emulated frames can run long or short (for example while the screen
-            # is off), so follow emulated time to stay in sync with the audio.
-            due = round((gb.nanoseconds - began) * FPS / 1_000_000_000)
-            if due > written:
-                encoder.stdin.write(canvas.tobytes() * (due - written))
-                written = due
-        encoder.stdin.close()
-        if encoder.wait():
-            raise SystemExit("ffmpeg failed")
-        if written < (len(inputs) - start) // 2:
-            raise SystemExit(f"only {written} video frames for {len(inputs) - start} input frames")
-    ran = "" if payload is None else (
+        watch = _Watch(gb, src.payload, max(start, src.payload_input or 0))
+        segments, running, frames = [], [], 0
+        with open(f"{tmp}/audio.pcm", "wb") as audio:
+            for first in range(start, len(inputs), segment):
+                last = min(first + segment, len(inputs))
+                if len(running) == workers:
+                    frames += running.pop(0)()
+                segments.append(f"{tmp}/{len(segments)}.mp4")
+                audio.flush()  # Or the copy would inherit unwritten sound.
+                running.append(forked(_draw_segment, task, src.payload, inputs, first, last,
+                                      watch, segments[-1]))
+                for index in range(first, last):
+                    for name, frame in marks.items():
+                        if index == frame:
+                            at[name] = (gb.nanoseconds - watch.began) / 1e9
+                    watch.frame(index, inputs[index])
+                    audio.write(gb.audio())
+        frames += sum(wait() for wait in running)
+        total, seconds = gb.nanoseconds, (gb.nanoseconds - watch.began) / 1e9
+        if not math.isclose(frames, seconds * FPS, abs_tol=2) or frames < (len(inputs) - start) // 2:
+            raise SystemExit(f"{frames} video frames for {seconds:.1f} seconds")
+        with open(f"{tmp}/segments", "w") as f:
+            f.writelines(f"file '{path}'\n" for path in segments)
+        subprocess.run([
+            "ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{tmp}/segments",
+            "-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", "2", "-i", f"{tmp}/audio.pcm",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output,
+        ], check=True)
+
+    executed_at = watch.executed_at
+    run = task.definition()
+    with open(os.path.splitext(output)[0] + ".json", "w") as f:
+        json.dump({
+            "task": task.id, "system": task.system, "title": task.title or task.id,
+            "emulator": f"{run['emulator']} ({run['core']})",
+            "rom_sha1": run["rom_sha1"], "bios_sha1": run["bios_sha1"],
+            "ace_seconds": None if executed_at is None else executed_at / 1e9,
+            "result_correct": src.payload.correct if src.payload else None,
+            "start_frame": start, "seconds": seconds, "marks": at, "info": src.info,
+            "graded_on": src.graded_on,
+            "video_bytes": os.path.getsize(output),
+        }, f, indent=2)
+    ran = "" if src.payload is None else (
         ", payload never ran" if executed_at is None else f", payload ran at {_clock(executed_at)}")
     print(f"{output}: {_clock(total)}{ran}")
