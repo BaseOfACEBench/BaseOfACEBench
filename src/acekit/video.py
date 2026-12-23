@@ -84,11 +84,11 @@ def compose(sidecar, model=None, solve_url=None, solved_on=None):
         parts.append(f"SOLVE\n{solve_url}")
     if marks := chapters(sidecar):
         parts.append("CHAPTERS\n" + "\n".join(f"{clock(at)} {name}" for at, name in marks))
-    details = [f"Tool-assisted: a recorded input file, played back on {sidecar['emulator']}. "
+    details = [f"Tool-assisted, played back on {sidecar['emulator']}. "
                "Not a real-time run by a person.",
                "Timed from power-on until the payload first runs."]
     if sidecar["rom_name"]:
-        details.append(f"ROM: {sidecar['rom_name']} (No-Intro name)")
+        details.append(f"ROM: {sidecar['rom_name']}")
     if sidecar["region"]:
         details.append(f"Region: {sidecar['region']}")
     if sidecar["revision"]:
