@@ -21,9 +21,20 @@
 
 ## Network
 
-Default: only a proxy to the binary cache, for the pinned nixpkgs revision.
-There is no live GitHub access, since it hosts ACE solutions and full game
-disassemblies. Reference manuals are mounted read-only.
+The agent VM has one route out: a proxy in front of cache.nixos.org, vended by
+this flake as `cache-proxy`. It serves:
+
+- packages on the official store-path list for the pinned nixpkgs release;
+- the runtime dependencies those packages declare.
+
+It refuses everything else, including package sources and other releases, and
+logs every request. Nix in the VM still verifies cache.nixos.org's signatures.
+
+There is no GitHub access, since it hosts ACE solutions and full game
+disassemblies. Builds that download sources therefore fail. If a task needs
+something that isn't packaged, add it to the image.
+
+Reference manuals will be mounted read-only. None are included yet.
 
 ## Tracks
 
@@ -41,7 +52,7 @@ separately from failures, and turn model fallback off.
 
 ## Open decisions
 
-- **Hosting.** This decides what the CDK output deploys.
+- **Cloud hosting.** Pilots [run locally](local-runs.md). EC2 is the likely next step.
 - **ROM supply.** Commercial ROMs are identified by hash and supplied by the user.
 - **Archive snapshot.** Which recordings and writeups to freeze, and at what date.
 - **Name.**

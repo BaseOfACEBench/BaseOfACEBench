@@ -9,12 +9,28 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       ace = import ./nix/packages.nix { inherit pkgs; };
+      host = import ./nix/host.nix {
+        inherit pkgs;
+        nixpkgsRev = nixpkgs.rev;
+        image = self.packages.${system}.agent-image-gameboy;
+      };
     in
     {
       packages.${system} = {
         inherit (ace) gbshim acekit;
         grader = ace.acekit;
         task-gameboy-overrun = ace.overrun;
+        inherit (host) cache-proxy;
+        local-vm-gameboy = host.local-vm;
+        isolation-test = pkgs.writeShellApplication {
+          name = "ace-isolation-test";
+          text = ''
+            dir=$(mktemp -d)
+            echo "logs: $dir/run"
+            ${host.local-vm}/bin/ace-local-vm --task ${ace.overrun} --run-dir "$dir/run" \
+              -- bash -s < ${./host/isolation_probe.sh}
+          '';
+        };
         agent-image-gameboy = self.nixosConfigurations.agent-gameboy.config.system.build.images.raw-efi;
       };
 
