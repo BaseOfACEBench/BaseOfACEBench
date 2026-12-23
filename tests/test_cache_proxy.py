@@ -5,6 +5,7 @@ import os
 import socket
 import tempfile
 import threading
+import time
 
 from cache_proxy import Policy, Server
 
@@ -75,5 +76,19 @@ for method in ("POST", "PUT", "DELETE", "CONNECT"):
 assert len(upstream_requests) == seen, "a refused request reached the upstream"
 
 entries = [json.loads(line) for line in open(log)]
-assert {"GET", "PUT"} <= {e["method"] for e in entries}
-print("proxy rules hold")
+refused = [e for e in entries if e["status"] == 405]
+assert [e["method"] for e in refused] == ["POST", "PUT", "DELETE", "CONNECT"]
+
+# A download that the guest abandons must still be logged.
+FILES[f"/{NAR_A}"] = "x" * (32 << 20)
+conn = socket.socket(socket.AF_UNIX)
+conn.connect(sock)
+conn.sendall(f"GET /{NAR_A} HTTP/1.0\r\n\r\n".encode())
+conn.recv(1)
+conn.close()
+deadline = time.monotonic() + 10
+while not any(0 < e["bytes"] < 32 << 20 and NAR_A in e["path"] for e in map(json.loads, open(log))):
+    assert time.monotonic() < deadline, "abandoned download was not logged"
+    time.sleep(0.05)
+print("proxy rules hold", flush=True)
+os._exit(0)  # Server threads may still be busy with the abandoned download.

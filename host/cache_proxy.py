@@ -57,13 +57,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def _finish(self, status, body=b"", content_type="text/plain"):
+        # Logged first, so that no reply can go unrecorded.
+        self._record(status, len(body))
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
-        self._record(status, len(body))
 
     def _record(self, status, size):
         self.server.record({"time": time.time(), "method": self.command,
@@ -108,11 +109,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", upstream.headers["Content-Length"])
             self.end_headers()
             sent = 0
-            if self.command != "HEAD":
-                while chunk := upstream.read(1 << 16):
-                    self.wfile.write(chunk)
-                    sent += len(chunk)
-        self._record(200, sent)
+            try:
+                if self.command != "HEAD":
+                    while chunk := upstream.read(1 << 16):
+                        self.wfile.write(chunk)
+                        sent += len(chunk)
+            finally:  # Also when the guest hangs up halfway.
+                self._record(200, sent)
 
     def _refuse(self):
         self.close_connection = True
