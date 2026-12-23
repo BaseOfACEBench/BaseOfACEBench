@@ -43,10 +43,19 @@ checked that it is true.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), make a project
    and enable the YouTube Data API v3.
-2. Set up the OAuth consent screen, then create an OAuth client of type "Desktop app".
+2. Set up the OAuth consent screen. Add the account that will upload as a test user,
+   or Google refuses the sign-in. Then create an OAuth client of type "Desktop app".
 3. Save its JSON file as `~/.config/ace-upload/client_secret.json`.
-4. The first `--upload` opens a browser. Choose the channel's account.
+4. The first `--upload` opens a browser. Sign in, then choose the channel.
 
 The sign-in is kept in `~/.config/ace-upload/token.json`. It can upload videos but
 not read or delete them. YouTube only accepts videos longer than 15 minutes from
 [verified accounts](https://support.google.com/youtube/answer/71673).
+
+Google blocks this for accounts with Advanced Protection. Use a second account, as a
+manager of the channel's Brand Account:
+
+1. In YouTube Studio, go to Settings, Permissions, and opt out of permissions in
+   YouTube Studio. Google says that people invited there can't use the YouTube APIs.
+2. In the [Brand Account](https://myaccount.google.com/brandaccounts), choose Manage
+   permissions and invite the second account as a manager.
