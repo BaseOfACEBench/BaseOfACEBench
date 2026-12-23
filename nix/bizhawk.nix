@@ -16,6 +16,14 @@ let
     inherit hash;
   };
 
+  # On a virtual screen, BizHawk's window loop can fall asleep in the middle of a
+  # movie until some X event arrives. Moving the mouse keeps it awake. It is not an
+  # input of the consoles we support.
+  nudge = pkgs.writeShellScript "keep-awake" ''
+    while sleep 2 && xdotool mousemove 1 1 && sleep 2 && xdotool mousemove 2 1; do :; done &
+    exec "$@"
+  '';
+
   libs = pkgs.symlinkJoin {
     name = "bizhawk-libs";
     paths = map lib.getLib (with pkgs; [
@@ -39,7 +47,7 @@ in
   # Prints memory as hex.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
-    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq ];
+    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq pkgs.xdotool ];
     text = ''
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
@@ -61,7 +69,7 @@ in
       # BizHawk sometimes hangs before the first frame. Retry that, and only that.
       for attempt in 1 2 3; do
         echo "$config" > "$tmp/config.ini"
-        timeout -k 5 "$6" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+        timeout -k 5 "$6" xvfb-run -a ${nudge} mono EmuHawk.exe --gdi --chromeless \
           --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
           --movie="$movie" "$rom" > "$tmp/log" 2>&1 &
         pid=$!

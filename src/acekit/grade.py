@@ -181,6 +181,12 @@ def grade(task, path, save_dir=None):
     solved = all(t.get("payload_executed") and t.get("result_correct") for t in trials)
     report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
               "solved": solved, "trials": trials}
+    if save_dir:  # Before the slow part, so that a failure there loses nothing.
+        os.makedirs(save_dir)
+        for i, (payload, movie) in enumerate(zip(secret, movies)):
+            _write(save_dir, f"payload{i}.bin", payload.code)
+            if movie is not None:
+                _write(save_dir, f"movie{i}.bk2", movie)
     if solved:
         if "ACE_BIZHAWK" in os.environ:
             report["bizhawk_agrees"] = _bizhawk(task, movies[0], secret[0].expected)
@@ -188,13 +194,10 @@ def grade(task, path, save_dir=None):
         # Advisory: emulators differ in timing, so a mismatch means "review by hand".
         report["second_emulator_agrees"] = _second_emulator(task, inputs[0], secret[0].expected)
     if save_dir:
-        os.makedirs(save_dir)
-        for i, (payload, movie) in enumerate(zip(secret, movies)):
-            with open(os.path.join(save_dir, f"payload{i}.bin"), "wb") as f:
-                f.write(payload.code)
-            if movie is not None:
-                with open(os.path.join(save_dir, f"movie{i}.bk2"), "wb") as f:
-                    f.write(movie)
-        with open(os.path.join(save_dir, "report.json"), "w") as f:
-            json.dump(report, f, indent=2)
+        _write(save_dir, "report.json", json.dumps(report, indent=2).encode())
     return report
+
+
+def _write(directory, name, data):
+    with open(os.path.join(directory, name), "wb") as f:
+        f.write(data)
