@@ -1,7 +1,7 @@
-"""US Super NES costume: tall condensed oblique caps in red over a solid bar, grey stripe field."""
+"""US Super NES costume: tall condensed oblique caps in red, small caps reversed out of a bar, grey stripe field."""
 import math
 
-from logokit import bounds, d, path, poly, set_line, spade
+from logokit import bounds, d, path, place, poly, set_line, spade
 
 SLANT = math.tan(math.radians(10))
 T, H = 12.5, 11.5          # stem and bar weight
@@ -10,9 +10,9 @@ W = 38
 M0, M1 = 44.5, 56          # middle bar
 
 THEMES = {
-    # letters and bar, stripes
-    "light": ("#fc0c18", "#929096"),
-    "dark": ("#ff1f2b", "#8b8a90"),
+    # letters and bar, bar text, stripes
+    "light": ("#fc0c18", "#ffffff", "#929096"),
+    "dark": ("#ff1f2b", "#ffffff", "#8b8a90"),
 }
 
 
@@ -59,21 +59,141 @@ def C():
                  (W, 100, R), (0, 100, R), (0, 0, R), (W, 0, R))], [], W
 
 
+# ---- bar text: rounder, relatively wider and heavier small caps, set wide -----
+
+ST, SH, SW = 17, 15.5, 57    # stem, bar, letter width
+SR, SI = 24, 9               # outer and inner corner radii
+
+
+def small_A():
+    w, a, leg = 66, 23.5, 18
+    k = a / 100
+    y = 100 - (w - 2 * leg) / (2 * k)
+    return [[(0, 100), (a, 0), (w - a, 0), (w, 100), (w - leg, 100), (w - leg - k * 23, 77), (leg + k * 23, 77),
+             (leg, 100)]], [[(w / 2, y), (w - leg - k * 37, 63), (leg + k * 37, 63)]], w
+
+
+def small_B():
+    i = SW - ST
+    return [poly((0, 0), (SW - 2, 0, 22), (SW - 2, 45, 9), (SW - 7, 49), (SW, 54, 9), (SW, 100, SR), (0, 100))], \
+        [poly((ST, SH), (i - 2, SH, SI), (i - 2, 42, SI), (ST, 42)),
+         poly((ST, 57), (i, 57, SI), (i, 100 - SH, SI), (ST, 100 - SH))], SW
+
+
+def small_R():
+    i = SW - ST
+    return [poly((0, 0), (SW, 0, SR), (SW, 49, 12), (SW - 7, 54), (SW - 1, 60, 8), (SW - 1, 100), (i - 1, 100),
+                 (i - 1, 62, 5), (ST, 62), (ST, 100), (0, 100))], \
+        [poly((ST, SH), (i, SH, SI), (i, 47, SI), (ST, 47))], SW
+
+
+def small_C():
+    i = SW - ST
+    return [poly((SW, 35), (i, 35), (i, SH, SI), (ST, SH, SI), (ST, 100 - SH, SI), (i, 100 - SH, SI), (i, 65),
+                 (SW, 65), (SW, 100, SR), (0, 100, SR), (0, 0, SR), (SW, 0, SR))], [], SW
+
+
+def small_D():
+    i = SW - ST
+    return [poly((0, 0), (SW, 0, SR), (SW, 100, SR), (0, 100))], \
+        [poly((ST, SH), (i, SH, SI), (i, 100 - SH, SI), (ST, 100 - SH))], SW
+
+
+def small_O():
+    i = SW - ST
+    return [poly((0, 100, SR), (0, 0, SR), (SW, 0, SR), (SW, 100, SR))], \
+        [poly((ST, 100 - SH, SI), (ST, SH, SI), (i, SH, SI), (i, 100 - SH, SI))], SW
+
+
+def small_U():
+    i = SW - ST
+    return [poly((0, 0), (ST, 0), (ST, 100 - SH, SI), (i, 100 - SH, SI), (i, 0), (SW, 0), (SW, 100, SR),
+                 (0, 100, SR))], [], SW
+
+
+def small_E():
+    w, a, b = 50, 42, 57
+    return [[(0, 0), (w, 0), (w, SH), (ST, SH), (ST, a), (w - 5, a), (w - 5, b), (ST, b), (ST, 100 - SH),
+             (w, 100 - SH), (w, 100), (0, 100)]], [], w
+
+
+def small_I():
+    return [[(0, 0), (ST, 0), (ST, 100), (0, 100)]], [], ST
+
+
+def small_T():
+    w = 54
+    a, b = (w - ST) / 2, (w + ST) / 2
+    return [[(0, 0), (w, 0), (w, SH), (b, SH), (b, 100), (a, 100), (a, SH), (0, SH)]], [], w
+
+
+def small_Y():
+    w, leg = 64, 19.5
+    a, b, m = (w - ST) / 2, (w + ST) / 2, w / 2
+    return [[(0, 0), (leg, 0), (m, 41), (w - leg, 0), (w, 0), (b, 61), (b, 100), (a, 100), (a, 61)]], [], w
+
+
+def small_X():
+    w, leg, c = 64, 20, 10.5
+    m = w / 2
+    return [[(0, 0), (leg, 0), (m, 34), (w - leg, 0), (w, 0), (m + c, 50), (w, 100), (w - leg, 100), (m, 66),
+             (leg, 100), (0, 100), (m - c, 50)]], [], w
+
+
+def small_N():
+    w, leg = 60, 17
+    return [[(0, 0), (19, 0), (w - leg, 62), (w - leg, 0), (w, 0), (w, 100), (w - 19, 100), (leg, 38), (leg, 100),
+             (0, 100)]], [], w
+
+
+SMALL = {"A": small_A, "B": small_B, "C": small_C, "D": small_D, "E": small_E, "I": small_I, "N": small_N,
+         "O": small_O, "R": small_R, "T": small_T, "U": small_U, "X": small_X, "Y": small_Y}
+KERN = {"RA": -7, "AR": -7, "TR": -4, "RY": -7, "EX": -5, "XE": -5, "BI": 3, "UT": -4, "IO": 2}   # optical
+
+
+def small_line(text, width, space=85):
+    """Set text at cap height 100, tracked out so that it is exactly this wide."""
+    def items(track):
+        out, gap, prev = [], 0, ""
+        for ch in text:
+            if ch == " ":
+                gap += space
+                prev = ""
+                continue
+            out.append((SMALL[ch], gap + (KERN.get(prev + ch, 0))))
+            gap, prev = track, ch
+        return out
+    measure = lambda t: (lambda b: b[2] - b[0])(bounds(set_line(items(t), SLANT)[0]))
+    w0 = measure(0)
+    return set_line(items((width - w0) / (measure(1) - w0)), SLANT)
+
+
+# ---- the logo ---------------------------------------------------------------
+
 LINE = [(B, 0), (A, 4), (S, 5), (E, 7), (O, 30), (F, 7), (A, 30), (C, 5), (E, 7)]
-BAR_TOP, BOTTOM = 107, 124   # the solid bar under the word
-STRIPES, DUTY = 13, 0.55     # stripe field to the left, as on the US box
+TAGLINE = "ARBITRARY CODE EXECUTION"
+BAR_TOP, BOTTOM = 106, 135   # the bar under the word
+SCAP, SPAD = 20.5, 8         # bar text: cap height, side padding
+FIELD, GUTTER = 138, 14      # stripe field to the left, as on the US box
+STRIPES, DUTY = 13, 0.55
 
 
 def build(theme):
-    red, grey = THEMES[theme]
+    red, white, grey = THEMES[theme]
     outers, holes, _ = set_line(LINE, SLANT)
     x0, _, x1, _ = bounds(outers)
     bar = lambda a, b, y0, y1: [(a, y0), (b, y0), (b, y1), (a, y1)]
-    left, right, pitch = x0 - 14 - 112, x0 - 14, BOTTOM / (STRIPES - 1 + DUTY)
+    left, right, pitch = x0 - GUTTER - FIELD, x0 - GUTTER, BOTTOM / (STRIPES - 1 + DUTY)
     # The spade is cut out of the stripes, so it takes the background's colour.
-    cut = d([bar(left, right, 0, BOTTOM), spade((left + right) / 2, BOTTOM / 2, 102, lean=.26)])
+    # Its tip and foot sit exactly on stripe edges, which avoids slivers.
+    pip = (STRIPES - 3 + DUTY) * pitch
+    cut = d([bar(left, right, 0, BOTTOM), spade((left + right) / 2, BOTTOM / 2, pip, lean=.26)])
     body = f'<defs><clipPath id="cut"><path clip-rule="evenodd" d="{cut}"/></clipPath></defs>\n'
     body += path([bar(left, right, i * pitch, (i + DUTY) * pitch) for i in range(STRIPES)], grey, clip_path="url(#cut)")
     body += path(outers + holes, red, fill_rule="evenodd")
     body += path([bar(x0, x1, BAR_TOP, BOTTOM)], red)
+    k = SCAP / 100
+    small, small_holes, _ = small_line(TAGLINE, (x1 - x0 - 2 * SPAD) / k)
+    dx, dy = x0 + SPAD - bounds(small)[0] * k, (BAR_TOP + BOTTOM - SCAP) / 2
+    body += path(place(small + small_holes, lambda x, y: (dx + x * k, dy + y * k)), white, fill_rule="evenodd")
     return (left, 0, x1 - left, BOTTOM), body
