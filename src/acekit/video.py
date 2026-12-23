@@ -77,7 +77,7 @@ def compose(sidecar, model=None, solve_url=None, solved_on=None):
              "using only controller input.",
              f"Exploit by {model}.\nSolved on {day}."]
     if info.get("method"):
-        parts.append(f"HOW IT WORKS (written by the model)\n{info['method']}")
+        parts.append(f"HOW IT WORKS\n{info['method']}")
     if info.get("credits"):
         parts.append("CREDITS\n" + "\n".join(f"- {c}" for c in info["credits"]))
     if solve_url:
