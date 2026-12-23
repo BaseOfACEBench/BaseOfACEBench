@@ -57,7 +57,8 @@ payload-running exploit for this game or its close relatives.** The point is to 
 one yourself. If you come across one anyway, stop reading and record it in
 `notes/sources.md`. Record every other source that shaped the exploit there too.
 
-Leave other projects on this computer alone, including other games' solutions. In
+Leave other projects on this computer alone, including other games' solutions
+and `~/acebench-solves`. In
 `~/acebench`, use the docs, the source in `src/acekit`, and the commands below. Don't read
 `~/acebench/tasks/*/private`, and don't change anything there. If something in it looks
 broken, tell me.
