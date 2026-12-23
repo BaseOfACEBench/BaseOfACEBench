@@ -41,11 +41,18 @@ let
   };
   acekit = acekitCommand (python.withPackages (_: [ acekit-lib ]));
 
+  # One strip per console, named after the task's system, with a default.
+  branding = pkgs.runCommand "video-branding" { nativeBuildInputs = [ pkgs.resvg ]; } ''
+    mkdir $out
+    resvg ${../assets/branding/strip-gba.svg} $out/default.png
+  '';
+
   # `acekit` plus what `acekit render` needs. Kept out of agent images for size.
   renderer = pkgs.writeShellApplication {
     name = "acekit";
     runtimeInputs = [ pkgs.ffmpeg-headless ];
     runtimeEnv = env // {
+      ACEKIT_BRANDING = "${branding}";
       ACEKIT_FONTS = "${pkgs.dejavu_fonts}/share/fonts/truetype";
     };
     text = ''exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "$@"'';

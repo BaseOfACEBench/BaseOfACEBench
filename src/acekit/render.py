@@ -22,6 +22,7 @@ from .sameboy import WIDTH as GB_WIDTH
 FPS = Fraction(4194304, 70224)  # The Game Boy's real frame rate, about 59.73.
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
 PAD = GAME_WIDTH + 32
+BRAND_TOP = HEIGHT - 130  # The strip below this belongs to the channel's branding.
 
 BG, FG, DIM = (18, 18, 24), (235, 235, 240), (120, 120, 135)
 IDLE, PRESSED = (48, 48, 60), (255, 196, 61)
@@ -74,6 +75,12 @@ class _Overlay:
         self.inputs, self.executed_at = inputs, executed_at
         self.history = []
         self.fonts = {}
+        self.brand = None
+        if directory := os.environ.get("ACEKIT_BRANDING"):
+            path = os.path.join(directory, f"{task.system}.png")
+            if not os.path.exists(path):
+                path = os.path.join(directory, "default.png")
+            self.brand = Image.open(path).convert("RGB")
 
     def font(self, size, bold=False):
         if (size, bold) not in self.fonts:
@@ -88,7 +95,7 @@ class _Overlay:
             self.history[-1][1] += 1
         else:
             self.history.append([mask, 1])
-            del self.history[:-10]
+            del self.history[:-4]
 
         d = ImageDraw.Draw(image)
         d.rectangle((GAME_WIDTH, 0, WIDTH, HEIGHT), fill=BG)
@@ -106,9 +113,11 @@ class _Overlay:
         if self.payload:
             self._memory(d, gb)
         self._history(d)
-        d.rectangle((GAME_WIDTH, HEIGHT - 6, WIDTH, HEIGHT), fill=IDLE)
+        d.rectangle((GAME_WIDTH, BRAND_TOP - 4, WIDTH, BRAND_TOP - 1), fill=IDLE)
         reach = GAME_WIDTH + (WIDTH - GAME_WIDTH) * (index + 1) // len(self.inputs)
-        d.rectangle((GAME_WIDTH, HEIGHT - 6, reach, HEIGHT), fill=GOOD if done else PRESSED)
+        d.rectangle((GAME_WIDTH, BRAND_TOP - 4, reach, BRAND_TOP - 1), fill=GOOD if done else PRESSED)
+        if self.brand:
+            image.paste(self.brand, (GAME_WIDTH, BRAND_TOP))
 
     def _status(self, d, gb, done, index):
         text, color = "PLAYING MOVIE", FG
