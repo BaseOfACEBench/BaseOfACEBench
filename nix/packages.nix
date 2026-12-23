@@ -60,7 +60,7 @@ let
     mkdir $out
     for strip in ${../assets/branding}/strip-*.svg; do
       name=$(basename "$strip" .svg)
-      resvg "$strip" "$out/''${name#strip-}.png"
+      resvg --zoom 2 "$strip" "$out/''${name#strip-}.png"
     done
     cp $out/gba.png $out/default.png
   '';

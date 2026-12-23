@@ -72,7 +72,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   ''
     # The first GBA frame is short, so a video can be one frame off.
     count() { ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 "$1"; }
-    near() { d=$(($1 - $2)); [ ''${d#-} -le 1 ] || { echo "$1 frames, expected $2"; exit 1; }; }
+    near() { d=$(($1 - $2)); [ ''${d#-} -le "''${3:-1}" ] || { echo "$1, expected $2"; exit 1; }; }
     cp -r --no-preserve=mode ${checks."${c}-overrun"} results
     acekit render ${t.task} results solve.mp4 | tee solve.txt
     grep -q 'payload ran at' solve.txt
@@ -80,6 +80,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
 
     jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_entry > 0' solve.json
+
+    # The full progress bar at the end has a known green. Read it as HD players do.
+    test "$(ffprobe -v error -select_streams v -show_entries stream=height,color_space -of csv=p=0 solve.mp4)" = 1440,bt709
+    color=$(ffmpeg -v error -sseof -0.5 -i solve.mp4 -frames:v 1 -vf scale=in_color_matrix=bt709:in_range=tv,format=rgb24,crop=1:1:2000:1175 \
+      -f rawvideo - | od -An -tu1)
+    echo "green: $color"; read -r red green blue <<< "$color"
+    near "$red" 84 6; near "$green" 214 6; near "$blue" 122 6
 
     # Drawing in many pieces must give the same pictures as in one.
     acekit render ${t.task} results pieces.mp4 --segment 150

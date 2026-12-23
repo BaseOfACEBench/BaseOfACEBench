@@ -18,6 +18,9 @@ from .emulator import AUDIO_RATE
 from .grade import SETTLE_FRAMES, _shared_frames, forked
 from .video import PLATFORMS
 
+# Everything is laid out for 720p and drawn larger. Video keeps color at half
+# resolution, so small pixels would blur into each other.
+SCALE = 2
 WIDTH, HEIGHT, GAME_WIDTH = 1280, 720, 800
 PAD = GAME_WIDTH + 32
 PANEL = WIDTH - PAD - 32  # Usable width.
@@ -76,6 +79,26 @@ def _history(inputs):
     return history
 
 
+class _Draw:
+    """ImageDraw, in 720p units. Fonts must already be scaled."""
+
+    def __init__(self, image):
+        self.d = ImageDraw.Draw(image)
+
+    @staticmethod
+    def _box(box):  # The last pixel is included.
+        return (box[0] * SCALE, box[1] * SCALE, (box[2] + 1) * SCALE - 1, (box[3] + 1) * SCALE - 1)
+
+    def text(self, xy, text, **options):
+        self.d.text((xy[0] * SCALE, xy[1] * SCALE), text, **options)
+
+    def rectangle(self, box, **options):
+        self.d.rectangle(self._box(box), **options)
+
+    def rounded_rectangle(self, box, radius, **options):
+        self.d.rounded_rectangle(self._box(box), radius * SCALE, **options)
+
+
 class _Overlay:
     """The side panel: what game this is, the time, and what is happening."""
 
@@ -100,7 +123,7 @@ class _Overlay:
     def font(self, size, name="DejaVuSans"):
         if (size, name) not in self.fonts:
             path = os.path.join(os.environ["ACEKIT_FONTS"], f"{name}.ttf")
-            self.fonts[size, name] = ImageFont.truetype(path, size)
+            self.fonts[size, name] = ImageFont.truetype(path, size * SCALE)
         return self.fonts[size, name]
 
     def _wrap(self, text, font, lines):
@@ -108,9 +131,9 @@ class _Overlay:
         out = [""]
         for word in text.split():
             longer = f"{out[-1]} {word}".strip()
-            if font.getlength(longer) <= PANEL:
+            if font.getlength(longer) <= PANEL * SCALE:
                 out[-1] = longer
-            elif out[-1] and font.getlength(word) <= PANEL:
+            elif out[-1] and font.getlength(word) <= PANEL * SCALE:
                 out.append(word)
             else:
                 return None
@@ -158,7 +181,7 @@ class _Overlay:
             self.history.append([mask, 1])
             del self.history[:-HISTORY]
 
-        d = ImageDraw.Draw(image)
+        d = _Draw(image)
         d.rectangle((GAME_WIDTH, 0, WIDTH, HEIGHT), fill=BG)
         for y, text, font, color in self.heading:
             d.text((PAD, y), text, font=font, fill=color)
@@ -182,7 +205,7 @@ class _Overlay:
         reach = GAME_WIDTH + (WIDTH - GAME_WIDTH) * (index + 1) // len(self.inputs)
         d.rectangle((GAME_WIDTH, BRAND_TOP - 4, reach, BRAND_TOP - 1), fill=GOOD if done else PRESSED)
         if self.brand:
-            image.paste(self.brand, (GAME_WIDTH, BRAND_TOP))
+            image.paste(self.brand, (GAME_WIDTH * SCALE, BRAND_TOP * SCALE))
 
     def _status(self, d, gb, done, index):
         text, color = "Playing the game", FG
@@ -299,16 +322,19 @@ def _draw_segment(task, payload, inputs, subtitles, by, first, last, watch, path
     gb = watch.gb
     encoder = subprocess.Popen([
         "ffmpeg", "-loglevel", "error", "-y",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH}x{HEIGHT}",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{WIDTH * SCALE}x{HEIGHT * SCALE}",
         "-r", f"{gb.FPS.numerator}/{gb.FPS.denominator}", "-i", "-",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+        # The HD color standard, and labels that say so. Players and YouTube assume it.
+        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
         "-threads", "2", path,
     ], stdin=subprocess.PIPE)
     overlay = _Overlay(task, payload, inputs, subtitles, by, first, watch.executed_at)
-    canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
-    scale = min(GAME_WIDTH // gb.WIDTH, HEIGHT // gb.HEIGHT)
+    canvas = Image.new("RGB", (WIDTH * SCALE, HEIGHT * SCALE), BG)
+    scale = min(GAME_WIDTH * SCALE // gb.WIDTH, HEIGHT * SCALE // gb.HEIGHT)
     size = (gb.WIDTH * scale, gb.HEIGHT * scale)
-    corner = ((GAME_WIDTH - size[0]) // 2, (HEIGHT - size[1]) // 2)
+    corner = ((GAME_WIDTH * SCALE - size[0]) // 2, (HEIGHT * SCALE - size[1]) // 2)
     begin = written = watch.due()
     for index in range(first, last):
         watch.frame(index, inputs[index])

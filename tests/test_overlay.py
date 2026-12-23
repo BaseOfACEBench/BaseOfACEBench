@@ -38,7 +38,7 @@ def texts(panel, index, memory=EMPTY, before=EMPTY):
 
     render.ImageDraw.Draw = spy
     try:
-        panel.draw(Image.new("RGB", (render.WIDTH, render.HEIGHT)), machine, index, before)
+        panel.draw(Image.new("RGB", (render.WIDTH * render.SCALE, render.HEIGHT * render.SCALE)), machine, index, before)
     finally:
         render.ImageDraw.Draw = real
     return said
