@@ -36,6 +36,12 @@ in
     touch $out
   '';
 
+  # Proxy rules, against a fake upstream. The full setup needs real network
+  # access, so it is tested by `nix run .#isolation-test` instead.
+  cache-proxy = pkgs.runCommand "check-cache-proxy" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    PYTHONPATH=${../host} python3 ${../tests/test_cache_proxy.py} && touch $out
+  '';
+
   # Boot the agent VM and use it the way a harness would.
   agent-vm = pkgs.testers.runNixOSTest {
     name = "agent-vm";
