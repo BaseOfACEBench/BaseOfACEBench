@@ -1,7 +1,7 @@
 """US Super NES costume: tall condensed oblique caps in red, small caps reversed out of a bar, grey stripe field."""
 import math
 
-from logokit import bounds, d, path, place, poly, set_line, spade
+from logokit import bounds, path, place, poly, set_line
 
 SLANT = math.tan(math.radians(10))
 T, H = 12.5, 11.5          # stem and bar weight
@@ -175,7 +175,29 @@ TAGLINE = "ARBITRARY CODE EXECUTION"
 BAR_TOP, BOTTOM = 106, 135   # the bar under the word
 SCAP, SPAD = 20.5, 8         # bar text: cap height, side padding
 FIELD, GUTTER = 138, 14      # stripe field to the left, as on the US box
-STRIPES, DUTY = 13, 0.55
+DIGITS = (0xA, 0xC, 0xE)     # what the stripes say
+PER, LEAN = 3, .26           # stripes per button, slant between frames
+THIN, THICK = .22, .78       # of the distance between stripes
+
+
+def stripes(left):
+    """The avatar's mark, woven into the stripes: 0xACE as three frames, left to right,
+    of four buttons, highest bit on top. Stripes are thick where a button is pressed."""
+    n = 4 * PER
+    pitch = BOTTOM / (n - 1 + THICK)
+
+    def edge(frame, y):
+        lean = LEAN * (BOTTOM / 2 - y) if 0 < frame < len(DIGITS) else 0
+        return left + frame * FIELD / len(DIGITS) + lean
+
+    out = []
+    for i in range(n):
+        mid = (i + THICK / 2) * pitch
+        for f, digit in enumerate(DIGITS):
+            half = pitch * (THICK if digit >> (3 - i // PER) & 1 else THIN) / 2
+            y0, y1 = mid - half, mid + half
+            out.append([(edge(f, y0), y0), (edge(f + 1, y0), y0), (edge(f + 1, y1), y1), (edge(f, y1), y1)])
+    return out
 
 
 def build(theme):
@@ -183,13 +205,8 @@ def build(theme):
     outers, holes, _ = set_line(LINE, SLANT)
     x0, _, x1, _ = bounds(outers)
     bar = lambda a, b, y0, y1: [(a, y0), (b, y0), (b, y1), (a, y1)]
-    left, right, pitch = x0 - GUTTER - FIELD, x0 - GUTTER, BOTTOM / (STRIPES - 1 + DUTY)
-    # The spade is cut out of the stripes, so it takes the background's colour.
-    # Its tip and foot sit exactly on stripe edges, which avoids slivers.
-    pip = (STRIPES - 3 + DUTY) * pitch
-    cut = d([bar(left, right, 0, BOTTOM), spade((left + right) / 2, BOTTOM / 2, pip, lean=.26)])
-    body = f'<defs><clipPath id="cut"><path clip-rule="evenodd" d="{cut}"/></clipPath></defs>\n'
-    body += path([bar(left, right, i * pitch, (i + DUTY) * pitch) for i in range(STRIPES)], grey, clip_path="url(#cut)")
+    left = x0 - GUTTER - FIELD
+    body = path(stripes(left), grey)
     body += path(outers + holes, red, fill_rule="evenodd")
     body += path([bar(x0, x1, BAR_TOP, BOTTOM)], red)
     k = SCAP / 100

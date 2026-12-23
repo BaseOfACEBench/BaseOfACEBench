@@ -1,9 +1,8 @@
-"""US Genesis costume: wide chamfered blade letters in blue-black, set in a chrome badge with a tab."""
-from logokit import bounds, num, path, place, set_line, spade
+"""US Genesis costume: wide chamfered blade letters in blue-black, set in a chrome badge."""
+from logokit import bounds, num, path, place, set_line
 
 T, H = 33, 22            # stem and bar weight
 W = 98                    # body width
-RISE = 66                  # tab height above the plate
 C1, C2 = 30, 18            # chamfer, on the 30 degree diagonal that every cut shares
 M0, M1 = 38.5, 60          # middle bar
 
@@ -66,13 +65,11 @@ def grad(name, stops, x1, y1, x2, y2, extra=""):
 
 
 def badge(x0, x1, y0, y1, inset=0.0):
-    """Octagonal plate with a trapezoid tab, optionally inset by a rim width."""
-    q, cx = inset, (x0 + x1) / 2
-    t1, t0, rise = 98, 62, RISE      # tab half widths at the foot and at the top
+    """Octagonal plate, optionally inset by a rim width."""
+    q = inset
     a, b = 56, 33                   # corner cuts
     s = .58 * q
-    return [(x0 + q, y0 + b + s), (x0 + a + .3 * q, y0 + q), (cx - t1 + .55 * q, y0 + q), (cx - t0 + .55 * q, y0 - rise + q),
-            (cx + t0 - .55 * q, y0 - rise + q), (cx + t1 - .55 * q, y0 + q), (x1 - a - .3 * q, y0 + q), (x1 - q, y0 + b + s),
+    return [(x0 + q, y0 + b + s), (x0 + a + .3 * q, y0 + q), (x1 - a - .3 * q, y0 + q), (x1 - q, y0 + b + s),
             (x1 - q, y1 - b - s), (x1 - a - .3 * q, y1 - q), (x0 + a + .3 * q, y1 - q), (x0 + q, y1 - b - s)]
 
 
@@ -86,11 +83,10 @@ def build(theme):
     outers, holes, _ = set_line(LINE)
     lx0, _, lx1, _ = bounds(outers)
     x0, x1, y0, y1 = lx0 - 40, lx1 + 40, -30, 131
-    top = y0 - RISE
     dx, dy = 30, 30 * C1 / C2       # streaks run along the shared diagonal
     defs = "<defs>" + grad("rim", [(0, "#ffffff"), (.35, "#c9cbe0"), (.55, "#8587a8"), (.75, "#eceef8"), (1, "#7a7c9c")],
-                           0, top, 0, y1)
-    defs += grad("plate", [(0, "#a9b6d2"), (.55, "#ccd0e2"), (1, "#f3f2f4")], 0, top, 0, y1)
+                           0, y0, 0, y1)
+    defs += grad("plate", [(0, "#a9b6d2"), (.55, "#ccd0e2"), (1, "#f3f2f4")], 0, y0, 0, y1)
     defs += grad("face", STREAKS[theme],
                  0, 0, dx, dy, ' spreadMethod="reflect"')
     defs += "</defs>\n"
@@ -103,7 +99,4 @@ def build(theme):
     body += path(place(glyphs, lambda x, y: (x + 1.5, y + 3)), "#23264a", stroke="#23264a", stroke_width=8, **line)
     body += path(glyphs, "#ffffff", stroke="#ffffff", stroke_width=7, **line)
     body += path(glyphs, "url(#face)", fill_rule="evenodd")
-    pip = [spade((x0 + x1) / 2, top + 44, 54)]
-    body += path(pip, "#ffffff", stroke="#ffffff", stroke_width=8, stroke_linejoin="round")
-    body += path(pip, "#0a1c8c")
-    return (x0, top, x1 - x0, y1 - top), body
+    return (x0, y0, x1 - x0, y1 - y0), body

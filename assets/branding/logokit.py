@@ -103,14 +103,6 @@ def poly(*vertices, k=K):
     return out
 
 
-def spade(cx, cy, h, lean=0.0):
-    """The family's own emblem: an ace-of-spades pip, h tall, for slots that held a company mark."""
-    pip = [(0, -50), (9, -31, 41, -15, 41, 11), (41, 31, 17, 35, 6, 20), (7, 34, 12, 43, 21, 50), (-21, 50),
-           (-12, 43, -7, 34, -6, 20), (-17, 35, -41, 31, -41, 11), (-41, -15, -9, -31, 0, -50)]
-    k = h / 100
-    return place([pip], lambda x, y: (cx + (x - lean * y) * k, cy + y * k))[0]
-
-
 def place(contours, f):
     """Map every point of the contours through f(x, y)."""
     return [[tuple(v for i in range(0, len(s), 2) for v in f(s[i], s[i + 1])) for s in c] for c in contours]
