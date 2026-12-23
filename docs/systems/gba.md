@@ -62,8 +62,9 @@ write_movie(sys.argv[2], [0] * 400 + [0x008] + list(payload), rom, "AGB", bios)
 
 Bits 0-9 match the console's own button register, except that 1 means pressed.
 
-Mark the important moments with subtitles, which BizHawk also shows. They don't
-affect grading. The [video](../rendering.md) uses these two:
+Say what is happening with subtitles, which BizHawk also shows. They don't affect
+grading. The [video](../rendering.md) shows any message, and gives these two a
+special meaning:
 
 ```python
 from acekit.bk2 import ACE_START, PAYLOAD_ENTRY

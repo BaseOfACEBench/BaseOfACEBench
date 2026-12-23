@@ -25,6 +25,7 @@ PAD = GAME_WIDTH + 32
 PANEL = WIDTH - PAD - 32  # Usable width.
 LOWER = 452  # Where the recent inputs or the payload go.
 HISTORY = 4
+GRACE = 120  # Frames the payload may take to run after the last of it went in.
 LINGER = 5 * 10**9  # How long the payload stays on screen after it runs.
 BRAND_TOP = HEIGHT - 130  # The strip below this belongs to the channel's branding.
 
@@ -72,14 +73,15 @@ def _history(inputs):
 class _Overlay:
     """The side panel: what game this is, the time, and what is happening."""
 
-    def __init__(self, task, payload, inputs, marks, by, start, executed_at):
-        self.task, self.payload, self.marks = task, payload, marks
+    def __init__(self, task, payload, inputs, subtitles, by, start, executed_at):
+        self.task, self.payload, self.subtitles = task, payload, subtitles
+        self.marks = _marks(subtitles)
         self.inputs, self.executed_at = inputs, executed_at
         # Bits of the mask that have a place on the pad, in display order.
         names = CONSOLES[task.console].buttons
         self.buttons = [(1 << names.index(n), b) for n, b in _BUTTONS.items() if n in names]
         self.history = _history(inputs[:start])
-        self.fonts = {}
+        self.fonts, self.status_lines = {}, {}
         self.brand = None
         if directory := os.environ.get("ACEKIT_BRANDING"):
             path = os.path.join(directory, f"{task.system}.png")
@@ -107,12 +109,17 @@ class _Overlay:
                 return None
         return out if len(out) <= lines else None
 
-    def _fit(self, text, sizes, lines, name="DejaVuSans"):
+    def _try_fit(self, text, sizes, lines, name="DejaVuSans"):
         """The largest size that fits, on as few lines as possible."""
         for count in range(1, lines + 1):
             for size in sizes:
                 if wrapped := self._wrap(text, self.font(size, name), count):
                     return size, wrapped
+        return None
+
+    def _fit(self, text, *args):
+        if fitted := self._try_fit(text, *args):
+            return fitted
         raise SystemExit(f"too long for the video: {text!r}")
 
     def _heading(self, by):
@@ -131,7 +138,12 @@ class _Overlay:
             y += height
         return out
 
-    def draw(self, image, gb, index):
+    def _entering(self, index):
+        entry = self.marks.get(PAYLOAD_ENTRY)
+        return entry is not None and entry[0] <= index < sum(entry) + GRACE
+
+    def draw(self, image, gb, index, before):
+        """`before` is what the payload's memory held before the payload went in."""
         mask = self.inputs[index]
         if self.history and self.history[-1][0] == mask:
             self.history[-1][1] += 1
@@ -154,10 +166,9 @@ class _Overlay:
         self._status(d, gb, done, index)
         self._pad(d, mask)
         # The payload is only worth a look around the moment it takes over.
-        entry = self.marks.get("payload_entry")
-        if self.payload and entry is not None and index >= entry and (
-                done is None or gb.nanoseconds < done + LINGER):
-            self._memory(d, gb, done)
+        if self.payload and before is not None and (
+                self._entering(index) if done is None else gb.nanoseconds < done + LINGER):
+            self._memory(d, gb, done, before)
         else:
             self._recent(d)
         d.rectangle((GAME_WIDTH, BRAND_TOP - 4, WIDTH, BRAND_TOP - 1), fill=IDLE)
@@ -168,22 +179,40 @@ class _Overlay:
 
     def _status(self, d, gb, done, index):
         text, color = "Playing the game", FG
-        if index >= self.marks.get("ace_start", len(self.inputs)):
+        if ACE_START in self.marks and index >= self.marks[ACE_START][0]:
             text = "Setting up the exploit"
-        if index >= self.marks.get("payload_entry", len(self.inputs)):
+        if self._entering(index):
             text, color = "Entering the payload", PRESSED
+        for first, count, message in self.subtitles:  # The latest one wins.
+            if first <= index < first + count and message not in (ACE_START, PAYLOAD_ENTRY):
+                text = message
         if done is not None:
             text, color = "Arbitrary code execution!", GOOD
             if self.payload.correct is False:
                 text, color = "Payload ran, wrong result", BAD
         elif self.payload and index >= len(self.inputs) - SETTLE_FRAMES // 2:
             text, color = "Payload did not run", BAD
-        d.text((PAD, 232), text, font=self.font(26, "DejaVuSans-Bold"), fill=color)
+        size, lines = self._status_lines(text)
+        for row, line in enumerate(lines):
+            d.text((PAD, 232 + row * (size + 6)), line, font=self.font(size, "DejaVuSans-Bold"), fill=color)
 
-    def _loaded(self, gb):
-        """How many bytes at the start of the payload are in memory."""
+    def _status_lines(self, text):
+        if text not in self.status_lines:
+            shown = text
+            while (fitted := self._try_fit(shown, range(26, 15, -1), 2, "DejaVuSans-Bold")) is None:
+                shown = shown.rstrip("\u2026")[:-1].rstrip() + "\u2026"
+            self.status_lines[text] = fitted
+        return self.status_lines[text]
+
+    def _arrived(self, memory, before):
+        """Which payload bytes have arrived, in whatever order they go in.
+
+        A byte that was right all along only counts once everything before it is right.
+        """
         code = self.payload.code
-        return len(os.path.commonprefix([gb.read(self.payload.addr, len(code)), code]))
+        prefix = len(os.path.commonprefix([memory, code]))
+        return [now == want and (i < prefix or now != old)
+                for i, (now, want, old) in enumerate(zip(memory, code, before))]
 
     def _pad(self, d, mask):
         top = 288
@@ -196,18 +225,23 @@ class _Overlay:
                    font=self.font(12 if shape == "pill" else 20, "DejaVuSansMono-Bold"),
                    fill=BG if mask & bit else DIM)
 
-    def _memory(self, d, gb, done):
-        code, loaded = self.payload.code, self._loaded(gb)
-        # Only 64 bytes fit, so follow the loading and end on the first ones.
-        first = 0 if done is not None else min(loaded, len(code) - 1) // 64 * 64
+    def _memory(self, d, gb, done, before):
+        code = self.payload.code
+        memory = gb.read(self.payload.addr, len(code))
+        arrived = self._arrived(memory, before)
+        # Only 64 bytes fit, so show the part being filled in, and end on the first one.
+        first = 0
+        if done is None:
+            parts = [arrived[i : i + 64] for i in range(0, len(code), 64)]
+            open_ = [i for i, part in enumerate(parts) if not all(part)] or [len(parts) - 1]
+            first = 64 * max(open_, key=lambda i: (sum(parts[i]), -i))
         d.text((PAD, LOWER), "Payload in memory", font=self.font(16), fill=DIM)
         if done is None:
-            d.text((PAD + PANEL, LOWER), f"{loaded} / {len(code)} bytes", anchor="ra",
+            d.text((PAD + PANEL, LOWER), f"{sum(arrived)} / {len(code)} bytes", anchor="ra",
                    font=self.font(16), fill=DIM)
-        code = code[first : first + 64]
-        for i, byte in enumerate(gb.read(self.payload.addr + first, len(code))):
+        for i, byte in enumerate(memory[first : first + 64]):
             d.text((PAD + i % 16 * 26, LOWER + 26 + i // 16 * 22), f"{byte:02X}",
-                   font=self.font(16, "DejaVuSansMono"), fill=GOOD if byte == code[i] else IDLE)
+                   font=self.font(16, "DejaVuSansMono"), fill=GOOD if arrived[first + i] or done and byte == code[first + i] else IDLE)
 
     def _recent(self, d):
         d.text((PAD, LOWER), "Recent inputs", font=self.font(16), fill=DIM)
@@ -225,14 +259,17 @@ class _Overlay:
 class _Watch:
     """Follows one emulator: when the payload first ran, and which video frame is due."""
 
-    def __init__(self, gb, payload, watch_from):
-        self.gb, self.payload, self.watch_from = gb, payload, watch_from
+    def __init__(self, gb, payload, watch_from, entry):
+        self.gb, self.payload, self.watch_from, self.entry = gb, payload, watch_from, entry
+        self.before = None  # The payload's memory when the payload starts to go in.
         self.began = gb.nanoseconds
         self.executed_at = None
 
     def frame(self, index, mask):
         if self.payload and index == self.watch_from:
             self.gb.watch_payload(self.payload.addr, self.payload.code)
+        if self.payload and index == self.entry:
+            self.before = self.gb.read(self.payload.addr, len(self.payload.code))
         self.gb.frame(mask)
         if self.executed_at is None and self.payload and self.gb.payload_entered():
             self.executed_at = self.gb.nanoseconds
@@ -243,7 +280,7 @@ class _Watch:
         return round((self.gb.nanoseconds - self.began) * FPS / 1_000_000_000)
 
 
-def _draw_segment(task, payload, inputs, marks, by, first, last, watch, path):
+def _draw_segment(task, payload, inputs, subtitles, by, first, last, watch, path):
     """Draw input frames first..last-1. Returns the number of video frames."""
     gb = watch.gb
     encoder = subprocess.Popen([
@@ -253,7 +290,7 @@ def _draw_segment(task, payload, inputs, marks, by, first, last, watch, path):
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
         "-threads", "2", path,
     ], stdin=subprocess.PIPE)
-    overlay = _Overlay(task, payload, inputs, marks, by, first, watch.executed_at)
+    overlay = _Overlay(task, payload, inputs, subtitles, by, first, watch.executed_at)
     canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
     scale = min(GAME_WIDTH // gb.WIDTH, HEIGHT // gb.HEIGHT)
     size = (gb.WIDTH * scale, gb.HEIGHT * scale)
@@ -264,7 +301,7 @@ def _draw_segment(task, payload, inputs, marks, by, first, last, watch, path):
         overlay.executed_at = watch.executed_at
         game = Image.frombuffer("RGB", (gb.WIDTH, gb.HEIGHT), gb.pixels(), "raw", "BGRX", 0, 1)
         canvas.paste(game.resize(size, Image.NEAREST), corner)
-        overlay.draw(canvas, gb, index)
+        overlay.draw(canvas, gb, index, watch.before)
         if (due := watch.due()) > written:
             encoder.stdin.write(canvas.tobytes() * (due - written))
             written = due
@@ -302,12 +339,12 @@ def _load(source, payload_file, payload_addr):
     return _Source(read(source), Payload(read(payload_file), payload_addr, None))
 
 
-def _marks(movie):
-    """The frames where the movie says that the ACE and the payload start."""
+def _marks(subtitles):
+    """When the movie says the ACE starts and the payload goes in: (first frame, frames)."""
     marks = {}
-    for frame, _, message in read_subtitles(movie):  # The first of each kind counts.
-        if name := {ACE_START: "ace_start", PAYLOAD_ENTRY: "payload_entry"}.get(message):
-            marks.setdefault(name, frame)
+    for first, count, message in subtitles:  # The first of each kind counts.
+        if message in (ACE_START, PAYLOAD_ENTRY):
+            marks.setdefault(message, (first, count))
     return marks
 
 
@@ -317,9 +354,10 @@ def _attach(task, src, inputs, results):
     other = read_movie(graded.movie, task.rom, task.console, task.max_frames, task.bios)
     shared = _shared_frames([inputs, other])
     # The same solve gives the same inputs until the payload goes in.
-    entry = _marks(src.movie).get("payload_entry")
-    if entry is None:
+    marks = _marks(read_subtitles(src.movie))
+    if PAYLOAD_ENTRY not in marks:
         raise SystemExit(f"--results needs a movie with a {PAYLOAD_ENTRY!r} subtitle")
+    entry = marks[PAYLOAD_ENTRY][0]
     if shared < entry:
         raise SystemExit(f"not a movie by the solve in {results}: they differ from frame {shared}, "
                          f"but the payload goes in from frame {entry}")
@@ -338,13 +376,19 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
         raise SystemExit(f"--start must be below {len(inputs)}")
     if segment < 1:
         raise SystemExit("--segment must be at least 1")
-    marks = {name: frame for name, frame in _marks(src.movie).items() if frame < len(inputs)}
+    if src.payload and not src.payload.code:
+        raise SystemExit("the payload is empty")
+    subtitles = read_subtitles(src.movie)
+    marks = _marks(subtitles)
+    marks = {name: marks[message][0] for name, message in
+             (("ace_start", ACE_START), ("payload_entry", PAYLOAD_ENTRY)) if message in marks}
     at = {}  # Mark name -> seconds into the video.
     workers = max(1, min(12, (os.cpu_count() or 1) - 2))
 
     with tempfile.TemporaryDirectory(prefix="ace-render-") as tmp, task.open() as gb:
         gb.play(inputs[:start])
-        watch = _Watch(gb, src.payload, max(start, src.payload_input or 0))
+        watch = _Watch(gb, src.payload, max(start, src.payload_input or 0),
+                       max(start, marks.get("payload_entry", len(inputs))))
         segments, running, frames = [], [], 0
         with open(f"{tmp}/audio.pcm", "wb") as audio:
             for first in range(start, len(inputs), segment):
@@ -353,7 +397,7 @@ def render(task, source, output, payload_file=None, payload_addr=None, start=0, 
                     frames += running.pop(0)()
                 segments.append(f"{tmp}/{len(segments)}.mp4")
                 audio.flush()  # Or the copy would inherit unwritten sound.
-                running.append(forked(_draw_segment, task, src.payload, inputs, marks, by, first, last,
+                running.append(forked(_draw_segment, task, src.payload, inputs, subtitles, by, first, last,
                                       watch, segments[-1]))
                 for index in range(first, last):
                     for name, frame in marks.items():

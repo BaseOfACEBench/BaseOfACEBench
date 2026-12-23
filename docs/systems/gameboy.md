@@ -59,8 +59,9 @@ write_movie(sys.argv[2], [0] * 400 + [0x80] + list(payload), rom)
 |---|---|---|---|---|---|---|---|---|---|
 | Button | Right | Left | Up | Down | A | B | Select | Start | Power |
 
-Mark the important moments with subtitles, which BizHawk also shows. They don't
-affect grading. The [video](../rendering.md) uses these two:
+Say what is happening with subtitles, which BizHawk also shows. They don't affect
+grading. The [video](../rendering.md) shows any message, and gives these two a
+special meaning:
 
 ```python
 from acekit.bk2 import ACE_START, PAYLOAD_ENTRY

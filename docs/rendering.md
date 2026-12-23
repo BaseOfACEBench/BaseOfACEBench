@@ -10,12 +10,20 @@ game's title, platform and region, a timer, what is happening, the controller an
 recent inputs. The timer stops when the payload first runs. Failed attempts render
 too. `--by "..."` adds who made the exploit.
 
-Two subtitles in the movie tell the renderer what is happening. A `solve` adds them
-with `write_movie(..., subtitles=...)`, and BizHawk shows them too:
+The movie itself can say what is happening, with subtitles. A `solve` adds them with
+`write_movie(..., subtitles=...)`, and BizHawk shows them too. For as long as a
+subtitle lasts, the side panel shows its message as the status, so a solver can
+explain its own exploit: "Buying 42 potions to write the jump". Keep these short:
+about 50 characters fit. Two messages are special, and both are optional:
 
-- `ACE start`: ordinary play ends, and the inputs start to serve the exploit.
-- `Payload entry`: the payload goes in. The payload's memory replaces the recent
-  inputs until 5 seconds after it runs. Its bytes turn green as they arrive.
+- `ACE start`: ordinary play ends, and the inputs start to serve the exploit. The
+  status is "Setting up the exploit" from here on.
+- `Payload entry`: the payload goes in. While it lasts, the payload's memory replaces
+  the recent inputs. Bytes turn green as they arrive, in any order. The view stays
+  for 2 more seconds, or until 5 seconds after the payload runs.
+
+The renderer decides by itself when to show "Arbitrary code execution!": when the CPU
+runs the payload. No subtitle can do that.
 
 You can also render any movie made for the task's machine:
 

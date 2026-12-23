@@ -87,11 +87,16 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     if show other.bk2 2> refused.txt; then exit 1; fi
     grep 'not a movie by the solve' refused.txt
 
+    if acekit render ${t.task} results/movie0.bk2 empty.mp4 --payload /dev/null --payload-addr "$addr" 2> refused.txt; then exit 1; fi
+    grep 'payload is empty' refused.txt
+
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt
     near "$(count late.mp4)" $((${toString t.frames} + 120 - 300))
 
-    head -c "$(stat -c %s results/payload0.bin)" /dev/zero | tr '\0' x > results/payload0.bin
+    size=$(stat -c %s results/payload0.bin)
+    head -c "$size" /dev/zero | tr '\0' x > wrong.bin
+    test "$(stat -c %s wrong.bin)" = "$size" && mv wrong.bin results/payload0.bin
     acekit render ${t.task} results broken.mp4 | grep 'never ran'
     touch $out
   '')
@@ -138,6 +143,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   bk2 = pkgs.runCommand "check-bk2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_bk2.py} && touch $out
   '';
+
+  # What the video's side panel says, and when.
+  overlay = pkgs.runCommand "check-overlay"
+    { nativeBuildInputs = [ (ace.python.withPackages (p: [ ace.acekit-lib p.pillow ])) ]; }
+    ''
+      ACEKIT_FONTS=${pkgs.dejavu_fonts}/share/fonts/truetype python3 ${../tests/test_overlay.py} && touch $out
+    '';
 
   # Titles, descriptions and chapters. Also that the uploader starts.
   video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader ]; } ''
