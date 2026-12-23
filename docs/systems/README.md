@@ -17,7 +17,7 @@ details, payload rules and tools.
 
 | Console | Status | Notes |
 |---|---|---|
-| [Game Boy](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked in BizHawk and Gambatte |
-| [Game Boy Advance](gba.md) | Pilot working | BizHawk's mGBA core, checked in BizHawk. No second emulator yet |
+| [Game Boy](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked against Gambatte |
+| [Game Boy Advance](gba.md) | Pilot working | BizHawk's mGBA core. No second emulator yet |
 | SNES | Not started | Pick a BizHawk core. nixpkgs marks libretro's snes9x non-free, so use bsnes to cross-check |
 | NES | Not started | BizHawk has cores for it |

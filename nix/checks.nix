@@ -42,12 +42,12 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     mv results $out
   '')
 
-# The same movie must work in the real BizHawk application, not just its library.
+# Our movies and library settings must mean the same thing to BizHawk itself.
 // perConsole "bizhawk" (c: t: pkgs.runCommand "check-${c}-bizhawk"
   { nativeBuildInputs = [ ace.bizhawk.check ]; }
   ''
     results=${checks."${c}-overrun"}
-    got=$(ace-bizhawk-check ${t.task}/game.* $results/movie0.bk2 ${t.result} 16 120 300 ${t.bizhawkArgs})
+    got=$(ace-bizhawk-check ${t.task}/game.* $results/movie0.bk2 ${t.result} 16 120 ${t.bizhawkArgs})
     want=$(${ace.python}/bin/python3 ${../tests/expected_result.py} ${c} $results/payload0.bin)
     echo "got $got want $want"; test "$got" = "$want" && touch $out
   '')

@@ -3,8 +3,6 @@
 import json
 import multiprocessing
 import os
-import subprocess
-import tempfile
 
 from . import payloads
 from .bk2 import CONSOLES, InvalidMovie, read_movie
@@ -106,26 +104,6 @@ def _outcome(wait):
         return {"error": str(e)}
 
 
-def _bizhawk(task, movie, expected):
-    """Play the movie in the real BizHawk application."""
-    with tempfile.TemporaryDirectory() as tmp:
-        files = {task.rom_file: task.rom, "movie.bk2": movie}
-        if task.bios:
-            files["firmware"] = task.bios
-        for name, data in files.items():
-            with open(os.path.join(tmp, name), "wb") as f:
-                f.write(data)
-        command = [os.environ["ACE_BIZHAWK"], f"{tmp}/{task.rom_file}", f"{tmp}/movie.bk2",
-                   str(task.result_addr), str(len(expected)), str(SETTLE_FRAMES),
-                   str(task.bizhawk_timeout)]
-        if task.bios:
-            command += [f"{CONSOLES[task.console].platform}+Bios", f"{tmp}/firmware"]
-        proc = subprocess.run(command, stdout=subprocess.PIPE, text=True)
-        if proc.returncode:
-            raise RuntimeError("BizHawk did not run; this is not a verdict")
-        return proc.stdout.strip() == expected.hex()
-
-
 def _gambatte(queue, task, inputs, expected):
     os.dup2(2, 1)  # Cores log to stdout, which is reserved for the report.
     core = LibretroCore(os.environ["ACEKIT_GAMBATTE"], task.rom, {
@@ -181,16 +159,13 @@ def grade(task, path, save_dir=None):
     solved = all(t.get("payload_executed") and t.get("result_correct") for t in trials)
     report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
               "solved": solved, "trials": trials}
-    if save_dir:  # Before the slow part, so that a failure there loses nothing.
+    if save_dir:
         os.makedirs(save_dir)
         for i, (payload, movie) in enumerate(zip(secret, movies)):
             _write(save_dir, f"payload{i}.bin", payload.code)
             if movie is not None:
                 _write(save_dir, f"movie{i}.bk2", movie)
     if solved:
-        if "ACE_BIZHAWK" in os.environ:
-            report["bizhawk_agrees"] = _bizhawk(task, movies[0], secret[0].expected)
-            report["solved"] = report["bizhawk_agrees"]
         # Advisory: emulators differ in timing, so a mismatch means "review by hand".
         report["second_emulator_agrees"] = _second_emulator(task, inputs[0], secret[0].expected)
     if save_dir:

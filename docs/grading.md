@@ -15,8 +15,7 @@ The grader:
 3. checks that each movie matches the task's machine and starts from power-on;
 4. replays each movie with BizHawk's emulator library, checking that the CPU
    executed the payload while all of it was in memory, unmodified, and that the
-   payload's 16-byte result is correct;
-5. plays one movie in the real BizHawk application and checks the result again.
+   payload's 16-byte result is correct.
 
 All of it must pass. `--save` keeps the payloads, movies and report, so a person
 can open a movie in BizHawk or [render a video](rendering.md).
@@ -43,9 +42,16 @@ get, so that part is replayed only once. The emulator process is then copied, an
 each copy plays the rest of one movie. Only this last part is followed
 instruction by instruction, which is slow.
 
-The real BizHawk application is several times slower than its library. Tasks with
-long movies can raise `solve_timeout` and `bizhawk_timeout`, in seconds, in
-`task.json`.
+Tasks with long movies can raise `solve_timeout`, in seconds, in `task.json`.
+
+## Why not the BizHawk application
+
+BizHawk defines the movie format and the exact emulator builds, so any passing
+movie should also play in BizHawk itself. Grading uses those emulator builds
+directly, without the desktop application, which is slower and stalls when it has
+no real screen. `nix flake check` compares the two on short movies, for each
+console. That can miss a difference that only shows up in one game, so play a
+notable solve in BizHawk by hand before publishing it.
 
 ## Known gaps
 

@@ -1,5 +1,4 @@
-# BizHawk, pinned: its emulator libraries for fast replays, and the real application
-# for confirming solves.
+# BizHawk, pinned: its emulator libraries, and a test against the desktop application.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -15,15 +14,6 @@ let
     url = "https://raw.githubusercontent.com/TASEmulators/BizHawk/${version}/src/BizHawk.Emulation.Cores/Resources/sameboy_${name}_boot.rom.zst";
     inherit hash;
   };
-
-  # On a virtual screen, BizHawk's window loop can fall asleep in the middle of a
-  # movie until some X event arrives. Moving the mouse keeps it awake, but only over
-  # its window, so aim for the middle of the 640x480 screen. The mouse is not an
-  # input of the consoles we support.
-  nudge = pkgs.writeShellScript "keep-awake" ''
-    while sleep 1 && xdotool mousemove 320 240 && sleep 1 && xdotool mousemove 322 240; do :; done &
-    exec "$@"
-  '';
 
   libs = pkgs.symlinkJoin {
     name = "bizhawk-libs";
@@ -44,47 +34,39 @@ in
     install -Dm755 ${release}/dll/libmgba.dll.so $out/lib/libmgba.dll.so
   '';
 
-  # check <rom> <movie> <address> <length> <settle frames> <timeout> [<firmware id> <file>]
-  # Prints memory as hex.
+  # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]
+  # Plays a short movie in the desktop application and prints memory as hex. This
+  # tests that our movies and library settings match BizHawk's. It is not part of
+  # grading: without a real screen the application is slow and sometimes stalls.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
-    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq pkgs.xdotool ];
+    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq ];
     text = ''
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
       # BizHawk writes next to its own files, so give it a private copy.
       cp -r --no-preserve=mode ${release} "$tmp/app"
-      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_ALIVE="$tmp/alive"
-      export ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
+      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
       export LD_LIBRARY_PATH="$tmp/app/dll:$tmp/app:${libs}/lib"
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
       rom=$(realpath "$1") movie=$(realpath "$2")
       # Without the version, BizHawk waits forever on a dialog nobody can see.
       config='{"LastWrittenFrom": "${version}"}'
-      if [ $# -ge 8 ]; then
-        config=$(jq --arg id "$7" --arg file "$(realpath "$8")" \
+      if [ $# -ge 7 ]; then
+        config=$(jq --arg id "$6" --arg file "$(realpath "$7")" \
           '.FirmwareUserSpecifications = {($id): $file}' <<< "$config")
       fi
       cd "$tmp/app"
-      # BizHawk sometimes hangs before the first frame. Retry that, and only that.
-      for attempt in 1 2 3; do
+      for _ in 1 2 3; do
         echo "$config" > "$tmp/config.ini"
-        timeout -k 5 "$6" xvfb-run -a ${nudge} mono EmuHawk.exe --gdi --chromeless \
-          --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
-          --movie="$movie" "$rom" > "$tmp/log" 2>&1 &
-        pid=$!
-        for _ in $(seq 60); do
-          if [ -e "$ACE_ALIVE" ] || ! kill -0 $pid 2>/dev/null; then break; fi
-          sleep 1
-        done
-        if [ -e "$ACE_ALIVE" ]; then
-          if wait $pid && [ -s "$ACE_OUT" ]; then cat "$ACE_OUT"; exit 0; fi
-          break
+        if timeout -k 5 60 xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+            --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
+            --movie="$movie" "$rom" > "$tmp/log" 2>&1 && [ -s "$ACE_OUT" ]; then
+          cat "$ACE_OUT"
+          exit 0
         fi
-        echo "BizHawk did not start (attempt $attempt)" >&2
-        kill $pid 2>/dev/null || true
-        wait $pid || true
+        echo "BizHawk stalled or failed" >&2
       done
       tail -n 40 "$tmp/log" >&2
       exit 1

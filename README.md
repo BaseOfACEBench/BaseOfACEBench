@@ -11,7 +11,7 @@ The final name is undecided: "ACEBench" is already a tool-use benchmark.
 |---|---|
 | `packages.x86_64-linux.grader` | `acekit`: grades submissions in a VM, and renders videos |
 | `packages.x86_64-linux.acekit` | The same tool without the VM, as installed in agent images |
-| `packages.x86_64-linux.bizhawk-check` | Plays a movie in headless BizHawk and dumps memory |
+| `packages.x86_64-linux.bizhawk-check` | Developer test: plays a short movie in the BizHawk application |
 | `packages.x86_64-linux.task-<console>-overrun` | Pilot tasks: homebrew ROMs with a planted bug |
 | `packages.x86_64-linux.agent-image-<console>` | Bootable disk image for the agent VM |
 | `packages.x86_64-linux.local-vm-<console>` | Launches an isolated agent VM on this machine |

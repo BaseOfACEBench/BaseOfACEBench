@@ -73,8 +73,7 @@ acekit grade /task ~/submission                        # same tests as the real 
 acekit make-movie /task ~/submission my.bin out.bk2    # use your own payload
 ```
 
-The real grader also plays one movie in the full BizHawk application, which is
-not installed here. The emulator library is the same.
+The real grader uses the same emulator library.
 
 ```python
 from acekit.mgba import GameBoyAdvance

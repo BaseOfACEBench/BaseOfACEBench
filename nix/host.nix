@@ -32,13 +32,12 @@ rec {
     text = ''exec ${lib.getExe (script "ace-local-vm-main" ../host/local_vm.py)} "$@"'';
   }) images;
 
-  # The official grader: runs `solve` in a VM and confirms solves in BizHawk.
+  # The official grader: runs `solve` in a VM with no network.
   grader = pkgs.writeShellApplication {
     name = "acekit";
     runtimeEnv = {
       # Each system's launcher, found by the task's `system`.
       ACE_LOCAL_VMS = "${pkgs.linkFarm "ace-local-vms" (lib.mapAttrs (_: lib.getExe) local-vms)}";
-      ACE_BIZHAWK = lib.getExe ace.bizhawk.check;
     };
     text = ''exec ${ace.renderer}/bin/acekit "$@"'';
   };

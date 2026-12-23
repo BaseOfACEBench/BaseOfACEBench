@@ -54,7 +54,6 @@ class Task:
     max_frames: int
     directory: str
     solve_timeout: int = 600  # Seconds, per payload.
-    bizhawk_timeout: int = 300
 
     @classmethod
     def load(cls, directory):
