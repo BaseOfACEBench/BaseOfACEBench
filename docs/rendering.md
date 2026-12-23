@@ -45,9 +45,10 @@ nix run .#grader -- render <task> movie.bk2 out.mp4
 - **Speed:** the movie is drawn in segments, by up to 12 processes at once.
 - **Long movies:** `--start FRAME` skips ahead before recording. The timer still
   counts from power-on. The payload is only looked for after that frame.
-- **Frame rate:** the console's real rate, 59.73 fps for Game Boy and Game Boy Advance, not 60. Each
+- **Frame rate:** the console's real rate, not 60: 59.73 fps for Game Boy and Game Boy
+  Advance, 59.92 for Genesis. Each
   input frame is one video frame. The timer shows emulated time since power-on.
-- **Faster input:** movies for both consoles hold one input per frame, so nothing is hidden.
+- **Faster input:** movies for all consoles hold one input per frame, so nothing is hidden.
   A core with sub-frame input would need a count of inputs per frame.
 
 To upload a video, see [publishing](publishing.md).

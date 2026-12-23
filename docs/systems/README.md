@@ -15,9 +15,19 @@ details, payload rules and tools.
 | Buttons in videos, and a branding strip | `src/acekit/render.py`, `assets/branding/` |
 | Second emulator (optional) | `_second_emulator` in `src/acekit/grade.py` |
 
+Some BizHawk cores, such as the Genesis one, run inside its Waterbox host. Three
+things then differ, all handled in `genshim.c` and `genesis.py`:
+
+- A forked process shares the console's memory with its parent instead of getting a
+  copy, and both crash or corrupt each other. The console has to be saved before
+  each fork and rebuilt in the child.
+- The host prints messages to stdout, where the grader's report goes.
+- Callbacks into our code have to be registered with the host.
+
 | Console | Status | Notes |
 |---|---|---|
 | [Game Boy](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked against Gambatte |
 | [Game Boy Advance](gba.md) | Pilot working | BizHawk's mGBA core. No second emulator yet |
+| [Genesis](genesis.md) | Pilot working | BizHawk's Genesis Plus GX core. PicoDrive, its other Genesis core, can't report what the CPU executes. No second emulator yet |
 | SNES | Not started | Pick a BizHawk core. nixpkgs marks libretro's snes9x non-free, so use bsnes to cross-check |
 | NES | Not started | BizHawk has cores for it |

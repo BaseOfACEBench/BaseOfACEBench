@@ -42,7 +42,7 @@ has none. This is for people: only the SHA-1 decides which ROM is accepted. Noth
 here looks it up for you.
 
 Use `null` for `bios` on the Game Boy, which uses the replacement built into
-BizHawk. Combine a definition with your own files like this:
+BizHawk, and on the Genesis, which starts without one. Combine a definition with your own files like this:
 
 ```sh
 nix run .#grader -- prepare <definition directory> <new task directory> --rom game.gba --bios bios.bin

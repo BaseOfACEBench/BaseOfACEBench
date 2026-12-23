@@ -55,7 +55,7 @@ notable solve in BizHawk by hand before publishing it.
 
 ## Known gaps
 
-- Game Boy Advance has no second emulator to compare with.
+- Game Boy Advance and Genesis have no second emulator to compare with.
 - Partial credit (memory corruption, program counter control) is not automated.
 - Exploits that cannot load a full payload need manual review.
 - BizHawk always uses the same power-on RAM. A solve may depend on it.

@@ -17,9 +17,9 @@ them as benchmark results.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba` or `gameboy`
+- **Console:** `gba`, `gameboy` or `genesis`
 - **ROM:** `./FILE`
-- **BIOS:** `./FILE`, or none for Game Boy
+- **BIOS:** `./FILE` for Game Boy Advance, otherwise none
 - **Benchmark repo:** `~/acebench`
 
 Find a way to get arbitrary code execution (ACE) in this game: use its own bugs,
@@ -70,7 +70,7 @@ broken, tell me.
    1000000 and `solve_timeout` to 600.
    Set `result_addr` to 16 bytes of RAM that the game leaves alone, before you
    design the exploit. If you have to change it later, tell me why.
-2. Combine it with the files. Omit `--bios` for Game Boy.
+2. Combine it with the files. Only Game Boy Advance needs `--bios`.
 
    ```sh
    nix run ~/acebench#grader -- prepare definition task --rom FILE --bios FILE
@@ -78,7 +78,7 @@ broken, tell me.
 
 3. `nix develop ~/acebench#<console>` has the emulator library (`acekit`), an assembler,
    radare2, and Python with capstone, unicorn, keystone and numpy. Run scripts as
-   `nix develop ~/acebench#gba -c python3 script.py`. Get other tools, such as Ghidra,
+   `nix develop ~/acebench#<console> -c python3 script.py`. Get other tools, such as Ghidra,
    from nixpkgs.
 4. Run `git init`. Commit each finished piece of work. Never commit the ROM or BIOS.
 

@@ -18,7 +18,7 @@ games using only controller input. Everything runs offline in emulators.
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
 
-`<console>` is `gameboy` or `gba`.
+`<console>` is `gameboy`, `gba` or `genesis`.
 
 ```sh
 nix flake check -L
@@ -36,4 +36,4 @@ nix run .#grader -- grade <task directory> <submission>
 - [Rendering videos](docs/rendering.md)
 - [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
-  [adding a console](docs/systems/README.md)
+  [Genesis](docs/systems/genesis.md), [adding a console](docs/systems/README.md)
