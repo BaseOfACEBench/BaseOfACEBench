@@ -174,6 +174,10 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${solverPython}/bin/python3 ${../tests/test_payloads.py} ${ace.tasks.gameboy.task} && touch $out
   '';
 
+  stall = pkgs.runCommand "check-stall" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    python3 ${../tests/test_stall.py} ${../host} && touch $out
+  '';
+
   # What the video's side panel says, and when.
   overlay = pkgs.runCommand "check-overlay"
     { nativeBuildInputs = [ (ace.python.withPackages (p: [ ace.acekit-lib p.pillow ])) ]; }

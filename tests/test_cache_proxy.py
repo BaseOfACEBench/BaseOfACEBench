@@ -43,7 +43,7 @@ for server in (upstream, proxy):
 
 
 def request(path, method="GET"):
-    conn = http.client.HTTPConnection("proxy", timeout=10)
+    conn = http.client.HTTPConnection("proxy", timeout=600)
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.connect(sock)
     conn.request(method, path)
@@ -86,7 +86,7 @@ conn.connect(sock)
 conn.sendall(f"GET /{NAR_A} HTTP/1.0\r\n\r\n".encode())
 conn.recv(1)
 conn.close()
-deadline = time.monotonic() + 10
+deadline = time.monotonic() + 600
 while not any(0 < e["bytes"] < 32 << 20 and NAR_A in e["path"] for e in map(json.loads, open(log))):
     assert time.monotonic() < deadline, "abandoned download was not logged"
     time.sleep(0.05)

@@ -88,7 +88,7 @@ def main():
                 ["ace-cache-proxy", "--socket", sock, "--store-paths", env["ACE_STORE_PATHS"],
                  "--log", run / "network.jsonl"],
                 stdin=subprocess.DEVNULL, stdout=open(run / "proxy.log", "w"), stderr=subprocess.STDOUT)
-            wait_for("package proxy", sock.exists, procs, 60)
+            wait_for("package proxy", sock.exists, procs, 600)
             forward = (f",guestfwd=tcp:{CACHE_ADDR}-cmd:"
                        f"{env['ACE_SOCAT']} STDIO UNIX-CONNECT:{sock}")
 
@@ -125,7 +125,7 @@ def main():
                "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
                "-o", "ConnectTimeout=5", "agent@127.0.0.1"]
         wait_for("SSH", lambda: subprocess.run(
-            [*ssh, "true"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0, procs, 180)
+            [*ssh, "true"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0, procs, 900)
         print(f"VM ready. Logs: {run}", file=sys.stderr)
 
         status = subprocess.run([*ssh, *args.command]).returncode

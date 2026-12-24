@@ -4,7 +4,15 @@ local addr = tonumber(os.getenv("ACE_ADDR"))
 
 -- BizHawk pauses when a movie ends. While paused, emu.frameadvance() would never
 -- return, but emu.yield() does.
+local progress = assert(io.open(os.getenv("ACE_PROGRESS"), "w"))
+local reported = 0
 local function step()
+	-- For run_unless_stalled.py.
+	if emu.framecount() >= reported + 10 then
+		reported = emu.framecount()
+		progress:write(".")
+		progress:flush()
+	end
 	if client.ispaused() then client.unpause() end
 	emu.yield()
 end

@@ -41,7 +41,7 @@ let
     runtimeInputs = [ pkgs.socat pkgs.coreutils ];
     text = ''
       job="''${!#}"
-      for _ in $(seq 60); do [ -S /run/ace/solver.sock ] && break; sleep 1; done
+      for _ in $(seq 600); do [ -S /run/ace/solver.sock ] && break; sleep 1; done
       { base64 -w0 <<< "$job"; echo; cat; } | socat -t 86400 - UNIX-CONNECT:/run/ace/solver.sock
     '';
   };

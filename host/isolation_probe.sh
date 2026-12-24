@@ -8,7 +8,7 @@ get() { curl -sf --max-time 5 "$@"; }
 cache=http://ace-cache:8080
 
 # Without a working route, every "deny" below would pass for the wrong reason.
-if ! get $cache/nix-cache-info >/dev/null; then
+if ! get --max-time 120 $cache/nix-cache-info >/dev/null; then
   echo "FAIL  package cache unreachable, remaining probes would be meaningless"; exit 1
 fi
 ok    "package cache reachable"

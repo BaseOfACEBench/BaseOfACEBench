@@ -46,13 +46,13 @@ in
   # grading: without a real screen the application is slow and sometimes stalls.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
-    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq ];
+    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq pkgs.python3 ];
     text = ''
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
       # BizHawk writes next to its own files, so give it a private copy.
       cp -r --no-preserve=mode ${release} "$tmp/app"
-      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
+      export HOME="$tmp" ACE_OUT="$tmp/out" ACE_PROGRESS="$tmp/progress" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
       export LD_LIBRARY_PATH="$tmp/app/dll:$tmp/app:${libs}/lib"
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
@@ -65,8 +65,8 @@ in
       fi
       cd "$tmp/app"
       for _ in 1 2 3; do
-        echo "$config" > "$tmp/config.ini"
-        if timeout -k 5 60 xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+        echo "$config" > "$tmp/config.ini"; rm -f "$ACE_PROGRESS" "$ACE_OUT"
+        if python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
             --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
             --movie="$movie" "$rom" > "$tmp/log" 2>&1 && [ -s "$ACE_OUT" ]; then
           cat "$ACE_OUT"

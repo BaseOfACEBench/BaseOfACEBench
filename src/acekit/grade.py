@@ -4,6 +4,7 @@ import datetime
 import json
 import multiprocessing
 import os
+import resource
 
 from . import payloads
 from .bk2 import CONSOLES, InvalidMovie, read_movie
@@ -13,7 +14,7 @@ from .systems import SYSTEMS
 from .task import sha1
 
 SETTLE_FRAMES = 120
-CROSS_CHECK_TIMEOUT = 300
+CROSS_CHECK_CPU_SECONDS = 600  # Not real time, so that a busy computer gives the same report.
 
 
 def check_placement(addr, size, task):
@@ -105,6 +106,7 @@ def _outcome(wait):
 
 
 def _gambatte(queue, task, inputs, expected):
+    resource.setrlimit(resource.RLIMIT_CPU, (CROSS_CHECK_CPU_SECONDS,) * 2)
     os.dup2(2, 1)  # Cores log to stdout, which is reserved for the report.
     core = LibretroCore(os.environ["ACEKIT_GAMBATTE"], task.rom, {
         "gambatte_gb_hwmode": "GB" if task.console == "DMG_B" else "GBC",
@@ -124,11 +126,7 @@ def _second_emulator(task, inputs, expected):
     queue = ctx.SimpleQueue()
     proc = ctx.Process(target=_gambatte, args=(queue, task, inputs, expected))
     proc.start()
-    proc.join(CROSS_CHECK_TIMEOUT)
-    if proc.is_alive():
-        proc.kill()
-        proc.join()
-        return None
+    proc.join()
     return queue.get() if proc.exitcode == 0 else None
 
 
