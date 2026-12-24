@@ -53,7 +53,8 @@ separately from failures, and turn model fallback off.
 
 ## Open decisions
 
+- **Agent harness.** [Harbor](harbor.md) runs our tasks. The main score should use one harness,
+  outside the container and the same for every model. None is chosen yet.
 - **Cloud hosting.** Pilots [run locally](local-runs.md). EC2 is the likely next step.
 - **ROM supply.** Commercial ROMs are identified by hash and supplied by the user.
 - **Archive snapshot.** Which recordings and writeups to freeze, and at what date.
-- **Name.**

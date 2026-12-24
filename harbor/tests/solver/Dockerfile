@@ -1,0 +1,2 @@
+FROM @AGENT_IMAGE@
+COPY task /task

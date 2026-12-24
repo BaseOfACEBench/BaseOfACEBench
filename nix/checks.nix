@@ -181,6 +181,21 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       ACEKIT_FONTS=${pkgs.dejavu_fonts}/share/fonts/truetype python3 ${../tests/test_overlay.py} && touch $out
     '';
 
+  # The Harbor export, without a container engine: only what it writes.
+  harbor-export = pkgs.runCommand "check-harbor-export" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+    printf '#!${pkgs.runtimeShell}\n[ "$1 $2" = "image inspect" ]\n' > podman; chmod +x podman; export PATH=$PWD:$PATH
+    ${lib.concatMapStrings (c: ''
+      ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${c}.task} ${c}
+      python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' ${c}/task.toml
+      for d in environment tests tests/solver; do diff -r ${ace.tasks.${c}.task} ${c}/$d/task; done
+      # The oracle's solution is only there when asked for.
+      test ! -e ${c}/solution
+      if grep -rE '@[A-Z_]+@' ${c}; then exit 1; fi
+      grep -q '/etc/ace/docs/${c}.md' ${c}/instruction.md
+    '') consoles}
+    touch $out
+  '';
+
   # Titles, descriptions and chapters. Also that the uploader starts.
   video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_video.py}

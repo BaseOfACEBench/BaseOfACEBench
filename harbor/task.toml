@@ -1,0 +1,29 @@
+schema_version = "1.4"
+artifacts = ["/home/agent/submission"]
+
+[task]
+name = "baseoface/@NAME@"
+description = "Arbitrary code execution in @GAME@, using only controller input"
+keywords = ["security", "reverse-engineering", "retro-games"]
+
+[metadata]
+category = "security"
+
+[agent]
+user = "agent"
+timeout_sec = @AGENT_TIMEOUT@
+
+[environment]
+network_mode = "no-network"
+workdir = "/home/agent"
+cpus = 4
+memory_mb = 8192
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = @VERIFIER_TIMEOUT@
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192

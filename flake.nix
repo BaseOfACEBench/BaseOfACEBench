@@ -20,6 +20,11 @@
         nixpkgsRev = nixpkgs.rev;
         images = lib.genAttrs consoles (c: self.packages.${system}."agent-image-${c}");
       };
+
+      harbor = import ./nix/harbor.nix {
+        inherit pkgs ace consoles;
+        toolsFor = c: self.nixosConfigurations."agent-${c}".config.system.path;
+      };
     in
     {
       packages.${system} = {
@@ -27,6 +32,7 @@
         bizhawk-check = ace.bizhawk.check;
         upload = ace.uploader;
         inherit (host) cache-proxy grader;
+        harbor-export = harbor.export;
         isolation-test = pkgs.writeShellApplication {
           name = "ace-isolation-test";
           text = ''

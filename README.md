@@ -30,6 +30,7 @@ nix run .#grader -- grade <task directory> <submission>
 - [Architecture](docs/architecture.md): trust boundaries, tracks and open decisions
 - [What defines a run](docs/runs.md), including the ROM and BIOS you supply
 - [Running locally](docs/local-runs.md)
+- [Running in Harbor](docs/harbor.md), with any agent it supports
 - [Trying a game in Claude Code](docs/claude-code-prompt.md)
 - [Agent environment](docs/environment.md): what the agent is told about its VM
 - [Grading](docs/grading.md): what counts as ACE, and known gaps
