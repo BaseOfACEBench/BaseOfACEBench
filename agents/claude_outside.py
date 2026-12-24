@@ -1,0 +1,247 @@
+"""A Harbor agent: Claude Code outside the task container, acting only inside it.
+
+Claude Code runs on this computer with its own login, and all its built-in tools are off
+except subagents. Its only other tools are the two below, which act in the container. So
+no login or model provider is reachable from the container, and the agent can't touch its
+own harness or logs.
+
+Two things keep it off this computer: the run stops if Claude Code reports any other
+tool, and Claude Code runs in a bubblewrap sandbox that hides everything but its login.
+"""
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import tempfile
+from pathlib import Path
+
+import uvicorn
+from harbor.agents.base import BaseAgent
+from harbor.models.agent.context import AgentContext
+from mcp.server.mcpserver import Image, MCPServer
+from starlette.responses import Response
+
+# Otherwise Podman adds a notice with a path on this computer to every command's output.
+os.environ.setdefault("PODMAN_COMPOSE_WARNING_LOGS", "false")
+
+MAX_OUTPUT = 30_000
+MAX_IMAGE = 5 << 20
+MAX_TIMEOUT = 3600
+TOOLS = {"mcp__sandbox__bash", "mcp__sandbox__view_image"}
+# Claude Code reports its subagent tool under its old name.
+BUILTIN = {"Agent", "Task"}
+ABOUT = (
+    "Your tools act in the task's container, as described in the task. Use "
+    "mcp__sandbox__bash for everything there, including reading and writing files. "
+    "The working directory and system shown elsewhere in this prompt are not the "
+    "container's. Subagents share the container and have the same tools."
+)
+
+
+class SetupError(RuntimeError):
+    pass
+
+
+def shorten(text):
+    if len(text) <= MAX_OUTPUT:
+        return text
+    half = MAX_OUTPUT // 2
+    return f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
+
+
+def check_start(event):
+    """Stop unless Claude Code has exactly the tools we gave it."""
+    tools = set(event["tools"])
+    if not TOOLS <= tools or tools - TOOLS - BUILTIN:
+        raise SetupError(f"unexpected tools: {sorted(tools)}")
+    if [s["name"] for s in event["mcp_servers"]] != ["sandbox"]:
+        raise SetupError(f"unexpected MCP servers: {event['mcp_servers']}")
+    if any(p.get("path") != "builtin" for p in event.get("plugins", [])):
+        raise SetupError("unexpected plugins")
+
+
+def private_strings():
+    """Details of the account, which Claude Code tells the model. Kept out of the logs."""
+    try:
+        account = json.loads((Path.home() / ".claude.json").read_text())["oauthAccount"]
+    except (OSError, ValueError, KeyError):
+        return []
+    # Longest first, as one can contain another.
+    return sorted((v for v in account.values() if isinstance(v, str) and ("@" in v or re.fullmatch(r"[0-9a-f-]{36}", v))),
+                  key=len, reverse=True)
+
+
+class ClaudeOutside(BaseAgent):
+    @staticmethod
+    def name():
+        return "claude-outside"
+
+    def __init__(self, *args, claude="claude", effort=None, max_budget_usd=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.claude = str(Path(shutil.which(claude) or claude).resolve())
+        self.effort, self.max_budget_usd = effort, max_budget_usd
+        self.private = private_strings()
+
+    def version(self):
+        return None
+
+    async def setup(self, environment):
+        for program in ("bwrap", self.claude):
+            if not shutil.which(program):
+                raise SetupError(f"{program} not found")
+
+    def _redact(self, text):
+        for value in self.private:
+            text = text.replace(value, "[account]")
+        return text
+
+    def _server(self, environment, token):
+        server = MCPServer("sandbox")
+
+        @server.tool()
+        async def bash(command: str, timeout_seconds: int = 120):
+            """Run a shell command in the task's container and return its output.
+
+            Each call is a new shell, starting in the home directory. For slow work, raise
+            timeout_seconds (at most 3600), or start it in the background with its output
+            in a file: `nohup ... > log 2>&1 &`.
+            """
+            limit = max(1, min(timeout_seconds, MAX_TIMEOUT))
+            # `timeout` ends the command in the container too, not only our wait for it.
+            result = await environment.exec(
+                f"timeout -k 5 {limit} bash -c {shlex.quote(command)}", timeout_sec=limit + 30)
+            output = "\n".join(t for t in (result.stdout, result.stderr) if t)
+            return shorten(output) + (f"\n[exit code {result.return_code}]" if result.return_code else "")
+
+        @server.tool()
+        async def view_image(path: str):
+            """Look at a PNG or JPEG file in the task's container, such as a screenshot."""
+            with tempfile.TemporaryDirectory() as tmp:
+                local = Path(tmp) / "image"
+                await environment.download_file(path, local)
+                data = local.read_bytes()
+            kind = {b"\x89PNG": "png", b"\xff\xd8\xff\xe0": "jpeg", b"\xff\xd8\xff\xe1": "jpeg"}.get(data[:4])
+            if not kind or len(data) > MAX_IMAGE:
+                raise ValueError("not a PNG or JPEG file under 5 MB")
+            return Image(data=data, format=kind)
+
+        app = server.streamable_http_app()
+
+        async def guarded(scope, receive, send):
+            """Other programs on this computer can reach the port, so ask for the token."""
+            if scope["type"] == "http" and dict(scope["headers"]).get(b"authorization") != f"Bearer {token}".encode():
+                await Response(status_code=401)(scope, receive, send)
+            else:
+                await app(scope, receive, send)
+
+        return uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=0, log_level="warning"))
+
+    def _command(self, work, port, token):
+        home, config = "/home/agent", Path.home() / ".claude"
+        sandbox = [
+            "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
+            "--ro-bind", "/nix/store", "/nix/store", "--ro-bind", "/etc", "/etc",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", home,
+            "--bind", str(work), "/work", "--chdir", "/work",
+            # The real folder, so that Claude Code can renew its login as usual.
+            "--bind", str(config), f"{home}/.claude",
+        ]
+        for name in ("/run/current-system", "/run/systemd/resolve", "/run/nscd"):
+            sandbox += ["--ro-bind-try", name, name]
+        for entry in sorted(config.iterdir()):
+            if entry.is_dir() and not entry.is_symlink():
+                sandbox += ["--tmpfs", f"{home}/.claude/{entry.name}"]
+        if (config / "history.jsonl").exists():
+            sandbox += ["--ro-bind", "/dev/null", f"{home}/.claude/history.jsonl"]
+        env = {
+            "HOME": home, "USER": "agent", "PATH": "/run/current-system/sw/bin",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "DISABLE_AUTOUPDATER": "1",
+            "MCP_TOOL_TIMEOUT": str((MAX_TIMEOUT + 60) * 1000), "ACE_TOKEN": token,
+        }
+        for key, value in env.items():
+            sandbox += ["--setenv", key, value]
+        servers = {"mcpServers": {"sandbox": {
+            "type": "http", "url": f"http://127.0.0.1:{port}/mcp",
+            "headers": {"Authorization": "Bearer ${ACE_TOKEN}"}}}}
+        command = [
+            self.claude, "--print", "--verbose", "--output-format", "stream-json",
+            "--no-session-persistence", "--model", self.model_name.split("/")[-1],
+            "--tools", "Agent", "--allowedTools", ",".join(sorted(TOOLS | {"Agent"})),
+            "--disallowedTools", "WebSearch,WebFetch,Bash,Read,Edit,Write", "--permission-mode", "dontAsk",
+            "--mcp-config", json.dumps(servers), "--strict-mcp-config",
+            "--setting-sources", "", "--disable-slash-commands", "--append-system-prompt", ABOUT,
+        ]
+        if self.effort:
+            command += ["--effort", str(self.effort)]
+        if self.max_budget_usd:
+            command += ["--max-budget-usd", str(self.max_budget_usd)]
+        return sandbox + command
+
+    async def run(self, instruction, environment, context: AgentContext):
+        token = secrets.token_urlsafe(32)
+        server = self._server(environment, token)
+        serving = asyncio.create_task(server.serve())
+        process = None
+        try:
+            while not server.started:
+                if serving.done():
+                    raise SetupError("the tool server did not start")
+                await asyncio.sleep(0.05)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            with tempfile.TemporaryDirectory() as work, open(self.logs_dir / "claude.stderr", "w") as errors:
+                process = await asyncio.create_subprocess_exec(
+                    *self._command(work, port, token), stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE, stderr=errors, limit=64 << 20)
+                process.stdin.write(instruction.encode())
+                process.stdin.close()
+                await self._follow(process, context)
+                if await process.wait():
+                    raise RuntimeError(f"claude ended with exit code {process.returncode}: see its logs")
+        finally:  # Also when Harbor's time limit cancels this.
+            if process and process.returncode is None:
+                process.kill()
+                await process.wait()
+            server.should_exit = True
+            await asyncio.wait([serving], timeout=10)
+
+    async def _follow(self, process, context):
+        """Save every event, check the first one, and record what the run cost."""
+        checked, usage = False, {}
+        with open(self.logs_dir / "claude.jsonl", "w") as log:
+            async for line in process.stdout:
+                text = line.decode(errors="replace")
+                log.write(self._redact(text))
+                log.flush()
+                try:
+                    event = json.loads(text)
+                except ValueError:
+                    continue
+                if event.get("type") == "system" and event.get("subtype") == "init":
+                    check_start(event)
+                    checked = True
+                elif event.get("type") == "assistant" and not checked:
+                    raise SetupError("Claude Code did not report its tools")
+                elif event.get("type") == "assistant":
+                    # A message comes in several events. The last has its latest counts.
+                    usage[event["message"]["id"]] = event["message"]["usage"]
+                    self._count(list(usage.values()), context)
+                    context.metadata = {"ended": "stopped early, so output tokens are too low"}
+                elif event.get("type") == "result":
+                    self._record(event, context)
+
+    def _count(self, usages, context):
+        def total(name):
+            return sum(u.get(name) or 0 for u in usages)
+        context.n_cache_tokens = total("cache_read_input_tokens")
+        context.n_input_tokens = total("input_tokens") + total("cache_creation_input_tokens") + context.n_cache_tokens
+        context.n_output_tokens = total("output_tokens")
+
+    def _record(self, result, context):
+        self._count([result.get("usage") or {}], context)
+        context.cost_usd = result.get("total_cost_usd")  # At API prices, also with a subscription.
+        context.metadata = {"turns": result.get("num_turns"), "ended": result.get("subtype"),
+                            "models": sorted(result.get("modelUsage") or {})}

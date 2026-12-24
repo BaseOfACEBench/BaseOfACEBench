@@ -43,11 +43,40 @@ benchmarks. Such advice helps some models and hurts others, so runs with it must
 reported separately. The [Claude Code prompt](claude-code-prompt.md) has a lot of it, and
 is for informal runs.
 
+## The harness
+
+`agents/claude_outside.py` runs Claude Code on this computer, outside the container:
+
+```sh
+HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e podman -o jobs \
+  --agent claude_outside:ClaudeOutside --ak claude=<Claude Code binary> -m claude-opus-5-6
+```
+
+It uses the login of the installed Claude Code. `--ak effort=high` and
+`--ak max_budget_usd=20` are optional. It needs `bwrap`, and a `claude` that doesn't load
+plugins: a wrapper script that adds some is refused.
+
+- **The agent only acts in the container.** Its tools are `bash` and `view_image`, which run
+  there, and subagents, which have the same tools. The container has no network and
+  never sees a login.
+- **It is kept off this computer twice.** The run stops if Claude Code reports any other tool or
+  plugin. Claude Code also runs in a sandbox that hides this computer's files, except its login
+  and its other files at the top of `~/.claude`.
+- **It doesn't get your setup:** no `CLAUDE.md`, memories, skills or connectors. Claude Code
+  does tell the model the account's email address. That is removed from the saved log.
+- Every step is saved in the trial's `agent/claude.jsonl`. Costs are at API prices, also with a subscription.
+
+First run: Claude Opus 5.6 solved the homebrew Game Boy task in 42 seconds and 4 turns, for
+$0.25. That task only tests the setup, and says nothing about real games.
+
 ## Known gaps
 
-- **No model has run this way yet.** Agents that Harbor installs in the container, such
-  as Claude Code, need a network route to their provider, and may not start in an image
-  without the usual system folders. An agent that runs outside the container needs neither.
+- **Only Claude models.** Other models need their own harness, or one that works for all.
+- **Long runs are untested,** including context compaction, usage limits and lost connections.
+- **Refusals are not counted separately.** Look for them in the log before calling a run a failure.
+- **Agents that Harbor installs in the container** need a network route to their provider, and may
+  not start in an image without the usual system folders. None has been tried.
+- **The Claude Code version isn't pinned,** so record it with a result.
 - **No package proxy.** Agents only have the installed tools, unlike in the
   [VM](local-runs.md).
 - **Containers isolate less than VMs.** They share this computer's kernel.
