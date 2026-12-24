@@ -1,0 +1,189 @@
+//! Random payloads whose effect can only be predicted by running them.
+
+use anyhow::{Result, ensure};
+
+pub const RESULT_LEN: usize = 16;
+pub const MAX_SIZE: usize = 4096;
+pub const MIN_TRIALS: usize = 3;
+pub const MAX_TRIALS: usize = 8;
+
+pub struct Payload {
+    pub code: Vec<u8>,
+    pub expected: Vec<u8>,
+}
+
+/// Makes a payload of a size, for a payload address and a result address.
+pub type Maker = fn(usize, u32, u32, &mut dyn Random) -> Result<Payload>;
+
+/// What a payload made here writes to the result address. None if it is too short.
+pub type Expect = fn(&[u8]) -> Option<Vec<u8>>;
+
+pub trait Random {
+    fn bytes(&mut self, n: usize) -> Vec<u8>;
+}
+
+/// The operating system's random numbers.
+pub struct System;
+
+impl Random for System {
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut out = vec![0; n];
+        getrandom::fill(&mut out).expect("no random numbers");
+        out
+    }
+}
+
+/// A uniform random number below `n`, which is at most 256.
+fn below(n: usize) -> usize {
+    loop {
+        let byte = System.bytes(1)[0] as usize;
+        if byte < 256 / n * n {
+            return byte % n;
+        }
+    }
+}
+
+fn finish(mut code: Vec<u8>, key: &[u8], size: usize, expect: Expect, rng: &mut dyn Random) -> Result<Payload> {
+    code.extend(key);
+    ensure!(code.len() <= size, "payload size too small");
+    let expected = expect(&code).expect("our own payload");
+    code.extend(rng.bytes(size - code.len()));
+    Ok(Payload { code, expected })
+}
+
+/// Game Boy machine code that mixes a random key into RESULT_LEN output bytes.
+pub fn sm83(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [key_low, key_high, ..] = payload_addr.wrapping_add(22).to_le_bytes();
+    let [result_low, result_high, ..] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0xF3,                           // di
+        0x21, key_low, key_high,        // ld hl, key
+        0x11, result_low, result_high,  // ld de, result
+        0x0E, RESULT_LEN as u8,         // ld c, RESULT_LEN
+        0x3E, seed,                     // ld a, seed
+        0xAE,                           // loop: xor [hl]
+        0x07,                           // rlca
+        0x86,                           // add a, [hl]
+        0x23,                           // inc hl
+        0x12,                           // ld [de], a
+        0x13,                           // inc de
+        0x0D,                           // dec c
+        0x20, 0xF7,                     // jr nz, loop
+        0x18, 0xFE,                     // jr @
+    ];
+    finish(code, &key, size, expect_sm83, rng)
+}
+
+pub fn expect_sm83(code: &[u8]) -> Option<Vec<u8>> {
+    let mut a = *code.get(10)?;
+    Some(code.get(22..22 + RESULT_LEN)?.iter().map(|&k| {
+        a = (a ^ k).rotate_left(1).wrapping_add(k);
+        a
+    }).collect())
+}
+
+/// The same for the Genesis: position-independent 68000 code.
+pub fn m68k(size: usize, _payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = u32::from_be_bytes(rng.bytes(4).try_into().unwrap());
+    #[rustfmt::skip]
+    let words = [
+        0x46FC, 0x2700,                                              // move.w #0x2700, sr (interrupts off)
+        0x41FA, 0x0020,                                              // lea key(pc), a0
+        0x43F9, (result_addr >> 16) as u16, result_addr as u16,      // lea result_addr, a1
+        0x203C, (seed >> 16) as u16, seed as u16,                    // move.l #seed, d0
+        0x7203,                                                      // moveq #3, d1
+        0x2418,                                                      // loop: move.l (a0)+, d2
+        0xB580,                                                      // eor.l d2, d0
+        0xEB98,                                                      // rol.l #5, d0
+        0xD082,                                                      // add.l d2, d0
+        0x22C0,                                                      // move.l d0, (a1)+
+        0x51C9, 0xFFF4,                                              // dbra d1, loop
+        0x60FE,                                                      // bra.s .
+    ];
+    let code = words.iter().flat_map(|w: &u16| w.to_be_bytes()).collect();
+    finish(code, &key, size, expect_m68k, rng)
+}
+
+pub fn expect_m68k(code: &[u8]) -> Option<Vec<u8>> {
+    mixed(code.get(16..20)?, code.get(38..38 + RESULT_LEN)?, u32::from_be_bytes, u32::to_be_bytes)
+}
+
+/// The same for the Game Boy Advance: position-independent ARM (not Thumb) code.
+pub fn arm(size: usize, _payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = u32::from_le_bytes(rng.bytes(4).try_into().unwrap());
+    #[rustfmt::skip]
+    let words = [
+        0xE3A00404,  // mov r0, #0x04000000
+        0xE3A01000,  // mov r1, #0
+        0xE5801208,  // str r1, [r0, #0x208] (interrupts off)
+        0xE28F202C,  // adr r2, key
+        0xE59F3020,  // ldr r3, =result_addr
+        0xE59F4020,  // ldr r4, =seed
+        0xE3A05004,  // mov r5, #4
+        0xE4926004,  // loop: ldr r6, [r2], #4
+        0xE0244006,  // eor r4, r4, r6
+        0xE0864DE4,  // add r4, r6, r4, ror #27
+        0xE4834004,  // str r4, [r3], #4
+        0xE2555001,  // subs r5, r5, #1
+        0x1AFFFFF9,  // bne loop
+        0xEAFFFFFE,  // b .
+        result_addr, seed,
+    ];
+    let code = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+    finish(code, &key, size, expect_arm, rng)
+}
+
+pub fn expect_arm(code: &[u8]) -> Option<Vec<u8>> {
+    mixed(code.get(60..64)?, code.get(64..64 + RESULT_LEN)?, u32::from_le_bytes, u32::to_le_bytes)
+}
+
+fn mixed(seed: &[u8], key: &[u8], read: fn([u8; 4]) -> u32, write: fn(u32) -> [u8; 4]) -> Option<Vec<u8>> {
+    let mut a = read(seed.try_into().ok()?);
+    Some(key.as_chunks().0.iter().flat_map(|&k| {
+        let k = read(k);
+        a = (a ^ k).rotate_left(5).wrapping_add(k);
+        write(a)
+    }).collect())
+}
+
+/// Random bytes that prefer values not used yet, and repeat one per payload.
+struct Unused {
+    values: Vec<u8>,
+    repeat: bool,
+}
+
+impl Random for Unused {
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut out: Vec<u8> = (0..n).map(|_| self.values.pop().unwrap_or_else(|| System.bytes(1)[0])).collect();
+        if n > 1 && self.repeat {
+            // Some exploits can't enter the same byte twice in a row.
+            self.values.push(out[n - 1]);
+            out[n - 1] = out[n - 2];
+            self.repeat = false;
+        }
+        out
+    }
+}
+
+/// Payloads that together use every byte value, if MAX_TRIALS of them can.
+///
+/// An exploit that can't enter some value would otherwise pass by luck.
+pub fn trials(make: Maker, size: usize, payload_addr: u32, result_addr: u32) -> Result<Vec<Payload>> {
+    let mut rng = Unused { values: (0..=255).collect(), repeat: true };
+    for i in (1..256).rev() {
+        rng.values.swap(i, below(i + 1));
+    }
+    let mut made: Vec<Payload> = vec![];
+    while made.len() < MIN_TRIALS || (!rng.values.is_empty() && made.len() < MAX_TRIALS) {
+        rng.repeat = true;
+        let payload = make(size, payload_addr, result_addr, &mut rng)?;
+        rng.values.retain(|v| !payload.code.contains(v));
+        made.push(payload);
+    }
+    Ok(made)
+}

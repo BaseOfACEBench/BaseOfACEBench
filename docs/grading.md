@@ -21,7 +21,8 @@ The report's `payload_seconds` is when the payload started, in emulated time sin
 takes the slowest of the required test payloads.
 
 All of it must pass. `--save` keeps the payloads, movies and report, so a person
-can open a movie in BizHawk or [render a video](rendering.md).
+can open a movie in BizHawk or [render a video](rendering.md). `acekit recheck <task directory> results/`
+judges the saved movies once more, for example after a change to the grader.
 
 ## Why it works this way
 

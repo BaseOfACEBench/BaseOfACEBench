@@ -96,6 +96,14 @@ for console, c in CONSOLES.items():
             "official BIOS": sync(EnableBIOS=True),
             "real-time clock": sync(UseRealTime=True),
         }
+    # A damaged movie is refused or reads the same. It never crashes the reader.
+    for at in range(len(good)):
+        damaged = good[:at] + bytes([good[at] ^ 1 << at % 8]) + good[at + 1:]
+        assert rejected(damaged, ROM, console, 100, bios) or read_movie(damaged, ROM, console, 100, bios) == masks
+        read_subtitles(damaged)
+        rejected(good[:at], ROM, console, 100, bios)
+    # BizHawk only ends lines at CR and LF.
+    bad["two frames on one line"] = log("|\n|", "|\f|")
     for name, movie in bad.items():
         assert rejected(movie, ROM, console, 100, bios), f"accepted: {console} {name}"
     assert rejected(good, b"other rom", console, 100, bios)

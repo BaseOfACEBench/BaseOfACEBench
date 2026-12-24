@@ -1,0 +1,47 @@
+//! The supported systems: emulator, payload type, and where payloads may go.
+
+use anyhow::{Context, Result};
+
+use crate::emulator::{Emulator, genesis::Genesis, mgba::GameBoyAdvance, sameboy::GameBoy};
+use crate::payloads::{self, Expect, Maker};
+
+pub struct System {
+    pub name: &'static str,
+    pub consoles: &'static [&'static str],
+    pub payload: Maker,
+    pub expect: Expect,
+    /// (start, end) ranges. A payload must fit inside one.
+    pub ram: &'static [(i64, i64)],
+    pub align: i64,
+    /// The same for every game, so that solves compare. A task can only lower it.
+    pub payload_size: usize,
+}
+
+pub static SYSTEMS: [System; 3] = [
+    System {
+        name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
+        ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
+    },
+    System {
+        name: "gba", consoles: &["AGB"], payload: payloads::arm, expect: payloads::expect_arm,
+        ram: &[(0x0200_0000, 0x0204_0000), (0x0300_0000, 0x0300_8000)], align: 4, payload_size: 256,
+    },
+    System {
+        name: "genesis", consoles: &["MD1_US"], payload: payloads::m68k, expect: payloads::expect_m68k,
+        ram: &[(0xFF_0000, 0x100_0000)], align: 2, payload_size: 256,
+    },
+];
+
+impl System {
+    pub fn get(name: &str) -> Option<&'static System> {
+        SYSTEMS.iter().find(|s| s.name == name)
+    }
+}
+
+pub fn open(console: &str, rom: &[u8], bios: Option<&[u8]>) -> Result<Box<dyn Emulator>> {
+    Ok(match console {
+        "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?)?),
+        "MD1_US" => Box::new(Genesis::new(rom)?),
+        _ => Box::new(GameBoy::new(rom, console)?),
+    })
+}

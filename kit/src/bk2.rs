@@ -1,0 +1,339 @@
+//! BizHawk movies (.bk2).
+//!
+//! Reading is stricter than BizHawk: anything ambiguous, or that could change the starting state of
+//! the machine, is rejected.
+
+use std::{collections::HashMap, io};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde::Serialize;
+use serde_json::{Map, Serializer, Value, json, ser::Formatter};
+use sha1::{Digest, Sha1};
+
+use crate::zip;
+
+const MAX_FILES: usize = 32;
+const MAX_LUMP: usize = 64 << 20;
+const MAX_SUBTITLES: usize = 100;
+
+/// Subtitles with these messages tell the renderer what is happening.
+pub const ACE_START: &str = "ACE start";
+pub const PAYLOAD_ENTRY: &str = "Payload entry";
+
+/// How BizHawk describes one machine in a movie.
+pub struct Console {
+    pub name: &'static str,
+    pub platform: &'static str,
+    pub core: &'static str,
+    /// Bit n of an input mask is `buttons[n]`. The last one is Power, which power-cycles the
+    /// console on that frame.
+    pub buttons: &'static [&'static str],
+    /// Groups of (button, letter), in the order BizHawk writes them.
+    pub groups: &'static [&'static [(&'static str, char)]],
+    pub sync_type: &'static str,
+    /// Analog inputs. They must stay at zero.
+    axes: &'static [&'static str],
+    /// Settings BizHawk overrides while a movie plays, so their values don't matter.
+    ignored: &'static [&'static str],
+    /// Settings that a movie must state, as BizHawk's default is another machine.
+    required: &'static [&'static str],
+    /// What BizHawk puts before the names in the last group.
+    pub player: &'static str,
+    pub needs_bios: bool,
+}
+
+const SAMEBOY: Console = Console {
+    name: "DMG_B",
+    platform: "GB",
+    core: "SameBoy",
+    buttons: &["right", "left", "up", "down", "a", "b", "select", "start", "power"],
+    groups: &[&[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'),
+        ("b", 'B'), ("a", 'A'), ("power", 'P')]],
+    sync_type: "BizHawk.Emulation.Cores.Nintendo.Sameboy.Sameboy+SameboySyncSettings, BizHawk.Emulation.Cores",
+    axes: &[],
+    ignored: &[],
+    required: &["ConsoleMode"],
+    player: "",
+    needs_bios: false,
+};
+
+pub static CONSOLES: [Console; 4] = [
+    SAMEBOY,
+    Console { name: "CGB_E", platform: "GBC", ..SAMEBOY },
+    Console {
+        name: "AGB",
+        platform: "GBA",
+        core: "mGBA",
+        buttons: &["a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "power"],
+        groups: &[&[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'),
+            ("b", 'B'), ("a", 'A'), ("l", 'l'), ("r", 'r'), ("power", 'P')]],
+        sync_type: "BizHawk.Emulation.Cores.Nintendo.GBA.MGBAHawk+SyncSettings, BizHawk.Emulation.Cores",
+        axes: &["Tilt X", "Tilt Y", "Tilt Z", "Light Sensor"],
+        ignored: &["SkipBios", "RTCUseRealTime"],
+        required: &[],
+        player: "",
+        needs_bios: true,
+    },
+    // A North American console without a boot ROM, and one 3-button pad.
+    Console {
+        name: "MD1_US",
+        platform: "GEN",
+        core: "Genplus-gx",
+        buttons: &["up", "down", "left", "right", "b", "c", "a", "start", "reset", "power"],
+        groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'),
+            ("a", 'A'), ("b", 'B'), ("c", 'C'), ("start", 'S')]],
+        sync_type: "BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, BizHawk.Emulation.Cores",
+        axes: &[],
+        ignored: &[],
+        required: &["ControlTypeRight", "Region"],
+        player: "P1 ",
+        needs_bios: false,
+    },
+];
+
+fn bizhawk_name(button: &str) -> String {
+    // BizHawk's own names are the same, with a capital letter.
+    button[..1].to_uppercase() + &button[1..]
+}
+
+impl Console {
+    pub fn get(name: &str) -> Option<&'static Console> {
+        CONSOLES.iter().find(|c| c.name == name)
+    }
+
+    /// The settings that define the machine. The emulators here start with the same values.
+    pub fn sync(&self) -> Value {
+        match self.name {
+            "AGB" => json!({
+                "SkipBios": false, "RTCUseRealTime": false, "RTCInitialTime": "2010-01-01T00:00:00",
+                "SubframeInput": false, "OverrideSaveType": -1, "OverrideRtc": 0, "OverrideRumble": 0,
+                "OverrideLightSensor": 0, "OverrideGyro": 0, "OverrideTilt": 0, "OverrideGbPlayerDetect": false,
+                "OverrideVbaBugCompat": false, "OverridePokemonRomhackDetect": true}),
+            "MD1_US" => json!({
+                "UseSixButton": false, "ControlTypeLeft": 1, "ControlTypeRight": 0, "Region": 1, "ForceVDP": 0,
+                "LoadBIOS": false, "Overscan": 0, "GGExtra": false, "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0,
+                "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
+                "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
+            name => json!({
+                "EnableBIOS": false, "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
+                "UseRealTime": false, "RTCDivisorOffset": 0, "NoJoypadBounce": true}),
+        }
+    }
+
+    fn sync_with_type(&self) -> Map<String, Value> {
+        let mut all = Map::new();
+        all.insert("$type".into(), self.sync_type.into());
+        all.extend(self.sync().as_object().cloned().unwrap_or_default());
+        all
+    }
+
+    /// The bit of a button in an input mask.
+    pub fn bit(&self, button: &str) -> Option<u32> {
+        self.buttons.iter().position(|b| *b == button).map(|i| 1 << i)
+    }
+
+    fn prefix(&self) -> String {
+        "|".to_string() + &"    0,".repeat(self.axes.len())
+    }
+
+    fn log_key(&self) -> String {
+        let mut key = "LogKey:".to_string();
+        for (i, group) in self.groups.iter().enumerate() {
+            let last = i + 1 == self.groups.len();
+            key.push('#');
+            for axis in self.axes.iter().filter(|_| last) {
+                key += &format!("{axis}|");
+            }
+            for (button, _) in *group {
+                key += &format!("{}{}|", if last { self.player } else { "" }, bizhawk_name(button));
+            }
+        }
+        key
+    }
+
+    fn write_line(&self, mask: u32) -> String {
+        let mut line = self.prefix();
+        for group in self.groups {
+            line.extend(group.iter().map(|(b, letter)| if mask & self.bit(b).unwrap_or(0) != 0 { *letter } else { '.' }));
+            line.push('|');
+        }
+        line
+    }
+
+    fn read_line(&self, line: &str) -> Option<u32> {
+        let mut rest = line.strip_prefix(&self.prefix())?.chars();
+        let mut mask = 0;
+        for group in self.groups {
+            for (button, letter) in *group {
+                match rest.next()? {
+                    '.' => {}
+                    c if c == *letter => mask |= self.bit(button)?,
+                    _ => return None,
+                }
+            }
+            if rest.next()? != '|' {
+                return None;
+            }
+        }
+        rest.next().is_none().then_some(mask)
+    }
+}
+
+pub struct Subtitle {
+    pub first: u32,
+    pub count: u32,
+    pub message: String,
+}
+
+fn sha1_upper(data: &[u8]) -> String {
+    format!("{:X}", Sha1::digest(data))
+}
+
+/// JSON on one line, with spaces, as in the movies that are already published.
+fn spaced(value: &Value) -> Result<String> {
+    struct Spaced;
+    impl Formatter for Spaced {
+        fn begin_object_key<W: ?Sized + io::Write>(&mut self, out: &mut W, first: bool) -> io::Result<()> {
+            out.write_all(if first { b"" } else { b", " })
+        }
+        fn begin_object_value<W: ?Sized + io::Write>(&mut self, out: &mut W) -> io::Result<()> {
+            out.write_all(b": ")
+        }
+    }
+    let mut out = vec![];
+    value.serialize(&mut Serializer::with_formatter(&mut out, Spaced))?;
+    Ok(String::from_utf8(out)?)
+}
+
+/// Lines as BizHawk reads them.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    text.split('\n').flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'))
+}
+
+/// A movie that starts from power-on, with one input mask per frame.
+///
+/// `rom` and `bios` are the file contents. Only their hashes go into the movie.
+pub fn write_movie(
+    inputs: &[u32], rom: &[u8], console: &Console, bios: Option<&[u8]>, subtitles: &[Subtitle],
+) -> Result<Vec<u8>> {
+    let mut header = format!(
+        "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
+        console.platform, console.core, sha1_upper(rom));
+    if console.needs_bios {
+        let bios = bios.with_context(|| format!("{} movies need the BIOS", console.name))?;
+        header += &format!("FirmwareSHA1 {}\n", sha1_upper(bios));
+    }
+    let mut log = format!("[Input]\n{}\n", console.log_key());
+    let mut known: HashMap<u32, String> = HashMap::new();
+    for &mask in inputs {
+        log += known.entry(mask).or_insert_with(|| console.write_line(mask) + "\n");
+    }
+    log += "[/Input]\n";
+    let mut sorted: Vec<&Subtitle> = subtitles.iter().collect();
+    sorted.sort_by_key(|s| (s.first, s.count, &s.message));
+    let subtitles: Vec<String> = sorted.iter().map(|s| {
+        let message: Vec<&str> = s.message.split_whitespace().collect();
+        format!("subtitle {} 0 0 {} FFFFFFFF {}", s.first, s.count, message.join(" "))
+    }).collect();
+    Ok(zip::write(&[
+        ("BizState 1.0", "2\n".into()),
+        ("Header.txt", header),
+        ("Comments.txt", "\n".into()),
+        ("Subtitles.txt", subtitles.join("\n") + "\n"),
+        ("SyncSettings.json", spaced(&json!({"o": console.sync_with_type()}))? + "\n"),
+        ("Input Log.txt", log),
+    ]))
+}
+
+/// The movie's subtitles, in order. They never affect the game or the verdict, so unusable ones
+/// are skipped.
+pub fn read_subtitles(data: &[u8]) -> Vec<Subtitle> {
+    let text = zip::read(data, MAX_FILES).ok()
+        .and_then(|files| files.iter().find(|f| f.name == "Subtitles.txt")?.unpack(1 << 16).ok());
+    let mut found: Vec<Subtitle> = lines(&String::from_utf8_lossy(&text.unwrap_or_default())).filter_map(|line| {
+        let mut parts = line.trim().splitn(7, ' ');
+        let number = |text: &str| {
+            (text.len() <= 9 && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten()
+        };
+        let mut next = || parts.next();
+        (next()?.trim_start_matches('\u{feff}') == "subtitle").then_some(())?;
+        let first = number(next()?)?;
+        for _ in 0..2 {
+            let place = next()?;
+            number(place.strip_prefix('-').unwrap_or(place))?;
+        }
+        let count = number(next()?)?;
+        let color = next()?;
+        ((1..=8).contains(&color.len()) && color.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())?;
+        let message = next()?.trim();
+        (1..=200).contains(&message.chars().count()).then(|| Subtitle { first, count, message: message.into() })
+    }).take(MAX_SUBTITLES).collect();
+    found.sort_by(|a, b| (a.first, a.count, &a.message).cmp(&(b.first, b.count, &b.message)));
+    found
+}
+
+/// The same value, however its number is written.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Check a movie against a task's machine and return its input masks.
+pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize, bios: Option<&[u8]>) -> Result<Vec<u32>> {
+    let files = zip::read(data, MAX_FILES).map_err(|e| anyhow!("not a readable .bk2: {e}"))?;
+    let lump = |name: &str| -> Result<String> {
+        let file = files.iter().find(|f| f.name == name).with_context(|| format!("missing '{name}'"))?;
+        let data = file.unpack(MAX_LUMP).map_err(|e| anyhow!("'{name}' is not readable: {e}"))?;
+        let text = String::from_utf8(data).map_err(|_| anyhow!("'{name}' is not UTF-8"))?;
+        Ok(text.strip_prefix('\u{feff}').map(Into::into).unwrap_or(text))
+    };
+    let (header_text, sync_text, log) = (lump("Header.txt")?, lump("SyncSettings.json")?, lump("Input Log.txt")?);
+
+    let mut header = HashMap::new();
+    for line in lines(&header_text) {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        ensure!(header.insert(key, value.trim()).is_none(), "duplicate header '{key}'");
+    }
+    let get = |key: &str| header.get(key).copied().unwrap_or("");
+    for key in ["StartsFromSavestate", "StartsFromSaveRam"] {
+        ensure!(header.get(key).is_none_or(|v| v.eq_ignore_ascii_case("false")),
+            "movie must start from power-on, without save data");
+    }
+    ensure!(get("Core") == console.core, "movie must use the {} core", console.core);
+    ensure!(get("SHA1").eq_ignore_ascii_case(&sha1_upper(rom)), "movie was made for a different ROM");
+    if console.needs_bios {
+        let hash = sha1_upper(bios.context("this console needs a BIOS")?);
+        ensure!(get("FirmwareSHA1").eq_ignore_ascii_case(&hash),
+            "movie was made with a different BIOS, or does not name it");
+    }
+
+    let expected = console.sync_with_type();
+    let sync: Value = serde_json::from_str(&sync_text).map_err(|_| anyhow!("unreadable sync settings"))?;
+    let sync = sync["o"].as_object().context("unreadable sync settings")?;
+    let matches = sync.iter().all(|(key, value)| {
+        console.ignored.contains(&key.as_str()) || expected.get(key).is_some_and(|e| same(e, value))
+    });
+    ensure!(matches && sync.contains_key("$type"), "sync settings do not match the task's machine");
+    let missing: Vec<&str> = console.required.iter().filter(|k| !sync.contains_key(**k)).copied().collect();
+    ensure!(missing.is_empty(), "sync settings must state {}", missing.join(", "));
+
+    let (key, mut seen_key) = (console.log_key(), false);
+    let (mut inputs, mut known) = (vec![], HashMap::new());
+    for line in lines(&log) {
+        if let Some(&mask) = known.get(line) {
+            inputs.push(mask);
+        } else if line == key && !seen_key {
+            seen_key = true;
+        } else if let Some(mask) = console.read_line(line).filter(|_| seen_key) {
+            known.insert(line, mask);
+            inputs.push(mask);
+        } else if !["", "[Input]", "[/Input]"].contains(&line) {
+            bail!("unexpected input log line: {:?}", line.chars().take(80).collect::<String>());
+        }
+        ensure!(inputs.len() <= max_frames, "movie is longer than {max_frames} frames");
+    }
+    Ok(inputs)
+}

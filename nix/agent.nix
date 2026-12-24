@@ -55,7 +55,7 @@ in
     environment.variables = ace.env // { ACEKIT_DISPOSABLE = "1"; };
     environment.systemPackages = [
       pythonEnv
-      (ace.acekitCommand pythonEnv)
+      ace.acekit
       pkgs.radare2
       pkgs.gcc
       pkgs.gdb

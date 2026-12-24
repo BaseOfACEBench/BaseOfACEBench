@@ -1,18 +1,10 @@
 """Game Boy Advance emulator: the mGBA library that ships with BizHawk."""
 
-import ctypes as C
-from collections import namedtuple
-
-from .emulator import Emulator
+from .emulator import Emulator, hit_type
 
 REGISTERS = [f"r{i}" for i in range(13)] + ["sp", "lr", "pc", "cpsr"]
 
-Hit = namedtuple("Hit", ["kind", "frame", "addr", *REGISTERS])
-
-
-class _Hit(C.Structure):
-    _fields_ = [("frame", C.c_uint32), ("is_write", C.c_uint32), ("addr", C.c_uint32),
-                ("regs", C.c_uint32 * 17)]
+Hit = hit_type(REGISTERS)
 
 
 class GameBoyAdvance(Emulator):
@@ -24,16 +16,7 @@ class GameBoyAdvance(Emulator):
 
     WIDTH, HEIGHT, CLOCK = 240, 160, 1 << 24
     KEYS, POWER = 0x3FF, 0x400
-    SHIM, CORE, HIT = "ACEKIT_GBASHIM", "ACEKIT_MGBA", _Hit
+    REGISTERS, HIT = REGISTERS, Hit
 
     def __init__(self, rom, bios, trace=False):
-        super().__init__(rom, bios)
-        if trace:
-            self._l.shim_set_tracing(C.c_void_p(self._s), 1)
-
-    @staticmethod
-    def _hit(h):
-        return Hit("write" if h.is_write else "exec", h.frame, h.addr, *h.regs)
-
-    def registers(self):
-        return dict(zip(REGISTERS, self._registers(18)))
+        super().__init__("AGB", rom, bios, trace)

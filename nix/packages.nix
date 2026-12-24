@@ -5,35 +5,19 @@ let
 
   bizhawk = import ./bizhawk.nix { inherit pkgs; };
 
-  gbshim = pkgs.runCommandCC "acekit-gbshim" { } ''
-    mkdir -p $out/lib
-    $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbshim.c} -o $out/lib/libgbshim.so -ldl -lm
-  '';
-
-  gbashim = pkgs.runCommandCC "acekit-gbashim" { } ''
-    mkdir -p $out/lib
-    $CC -O2 -Wall -Werror -shared -fPIC ${../native/gbashim.c} -o $out/lib/libgbashim.so -ldl
-  '';
-
-  genshim = pkgs.runCommandCC "acekit-genshim" { } ''
-    mkdir -p $out/lib
-    $CC -O2 -Wall -Werror -shared -fPIC ${../native/genshim.c} -o $out/lib/libgenshim.so -ldl
-  '';
+  kit = import ./kit.nix { inherit pkgs python; };
 
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
 
   env = {
-    ACEKIT_GBSHIM = "${gbshim}/lib/libgbshim.so";
     ACEKIT_SAMEBOY = "${bizhawk.sameboy}/lib/libsameboy.so";
     ACEKIT_GB_BOOTROMS = "${bizhawk.sameboy}/bootroms";
     ACEKIT_GAMBATTE = gambatte;
-    ACEKIT_GBASHIM = "${gbashim}/lib/libgbashim.so";
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
-    ACEKIT_GENSHIM = "${genshim}/lib/libgenshim.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
   };
 
-  # Library only. Python's usual script wrapper would put a bare python3 first on
+  # The Python library. Python's usual script wrapper would put a bare python3 first on
   # PATH, and `solve` programs started by acekit would then miss their packages.
   acekit-lib = python.pkgs.buildPythonPackage {
     pname = "acekit";
@@ -44,16 +28,15 @@ let
       fileset = lib.fileset.unions [ ../pyproject.toml ../src ];
     };
     build-system = [ python.pkgs.setuptools ];
-    pythonImportsCheck = [ "acekit.grade" ];
+    postInstall = "cp ${kit.module}/_native.so $out/${python.sitePackages}/acekit/";
+    pythonImportsCheck = [ "acekit.systems" "acekit.bk2" "acekit.task" "acekit.grade" ];
   };
 
-  # The `acekit` command, given a Python that has acekit-lib.
-  acekitCommand = pythonEnv: pkgs.writeShellApplication {
+  acekit = pkgs.writeShellApplication {
     name = "acekit";
     runtimeEnv = env;
-    text = ''exec ${pythonEnv}/bin/python3 -m acekit "$@"'';
+    text = ''exec ${lib.getExe kit} "$@"'';
   };
-  acekit = acekitCommand (python.withPackages (_: [ acekit-lib ]));
 
   # One strip per console, named after the task's system. Others get the default.
   branding = pkgs.runCommand "video-branding" { nativeBuildInputs = [ pkgs.resvg ]; } ''
@@ -65,7 +48,7 @@ let
     cp $out/gba.png $out/default.png
   '';
 
-  # `acekit` plus what `acekit render` needs. Kept out of agent images for size.
+  # `acekit` plus the `render` command, which is still in Python. Kept out of agent images for size.
   renderer = pkgs.writeShellApplication {
     name = "acekit";
     runtimeInputs = [ pkgs.ffmpeg-headless ];
@@ -73,7 +56,10 @@ let
       ACEKIT_BRANDING = "${branding}";
       ACEKIT_FONTS = "${pkgs.dejavu_fonts}/share/fonts/truetype";
     };
-    text = ''exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "$@"'';
+    text = ''
+      if [ "''${1-}" != render ]; then exec ${lib.getExe kit} "$@"; fi
+      exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "''${@:2}"
+    '';
   };
 
   # Publishing. Separate, so that nothing else here has access to accounts.
@@ -147,7 +133,7 @@ let
   '';
 in
 {
-  inherit gbshim gbashim genshim bizhawk acekit acekit-lib acekitCommand renderer uploader env python armBinutils m68kBinutils;
+  inherit bizhawk kit acekit acekit-lib renderer uploader env python armBinutils m68kBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };

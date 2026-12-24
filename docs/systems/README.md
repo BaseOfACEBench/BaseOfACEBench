@@ -6,17 +6,18 @@ details, payload rules and tools.
 
 | Part | Game Boy Advance example |
 |---|---|
-| Reference emulator wrapper | `native/gbashim.c`, `src/acekit/mgba.py`. Shared parts are in `emulator.py` |
-| Movie format, machine settings, whether it needs a BIOS | `CONSOLES` in `src/acekit/bk2.py` |
-| Payload generator | `arm` in `src/acekit/payloads.py` |
-| Everything above, tied together | `SYSTEMS` in `src/acekit/systems.py` |
+| Reference emulator wrapper | `kit/src/emulator/mgba.rs`. Shared parts are in `mod.rs` next to it |
+| Its Python class, for agents | `src/acekit/mgba.py` |
+| Movie format, machine settings, whether it needs a BIOS | `CONSOLES` in `kit/src/bk2.rs` |
+| Payload generator | `arm` and `expect_arm` in `kit/src/payloads.rs` |
+| Everything above, tied together | `SYSTEMS` in `kit/src/systems.rs`, and for Python in `src/acekit/systems.py` |
 | Image module, and the console's name in the flake | `nix/systems/gba.nix`, `consoles` in `flake.nix` |
 | Pilot task with a known solution | `tasks/gba/overrun`, `tasks` in `nix/packages.nix`, `facts` in `nix/checks.nix` |
 | Buttons in videos, and a branding strip | `src/acekit/render.py`, `assets/branding/` |
-| Second emulator (optional) | `_second_emulator` in `src/acekit/grade.py` |
+| Second emulator (optional) | `second_emulator` in `kit/src/grade.rs` |
 
 Some BizHawk cores, such as the Genesis one, run inside its Waterbox host. Three
-things then differ, all handled in `genshim.c` and `genesis.py`:
+things then differ, all handled in `genesis.rs`:
 
 - A forked process shares the console's memory with its parent instead of getting a
   copy, and both crash or corrupt each other. The console has to be saved before

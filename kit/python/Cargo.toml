@@ -1,0 +1,15 @@
+[package]
+name = "acekit-python"
+version = "0.1.0"
+edition = "2024"
+description = "acekit for Python. The package in src/acekit gives this its public names."
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+acekit = { path = ".." }
+anyhow = "1"
+pyo3 = "0.30"
+serde_json = "1"

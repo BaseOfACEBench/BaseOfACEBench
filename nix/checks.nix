@@ -168,8 +168,8 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
 // {
   harness = self.packages.${pkgs.stdenv.hostPlatform.system}.harness;
-  bk2 = pkgs.runCommand "check-bk2" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    PYTHONPATH=${../src} python3 ${../tests/test_bk2.py} && touch $out
+  bk2 = pkgs.runCommand "check-bk2" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_bk2.py} && touch $out
   '';
 
   # Payload contents, and the sizes that tasks may ask for.
