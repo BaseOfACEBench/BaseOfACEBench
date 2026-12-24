@@ -118,19 +118,21 @@ Get any working route first. Make it faster afterward.
 
 ## How to organize yourself
 
-**You are the lead, and delegating is your default for the whole run,** not only at the
-start. Your job is to keep the overall picture, choose what to pursue, and check results.
-Subagents do the reading, experiments and tool building. Do something yourself only if it
-takes a few commands, or if it is the one delicate step that everything else waits for.
+You are the lead. Keep the overall picture, choose what to pursue, and check results.
+I want you to use subagents throughout this project, and the cost is fine. There are two
+reasons. A game has many places to look, and they can be searched at the same time. Your
+own context is also limited over a run this long: a subagent can read a whole subsystem
+and give you back only what matters.
 
-- **Survey first.** Start four to six subagents in one message, each on a different part
-  of the game.
-- **Then keep three to five running at all times,** in the background, until the game is
-  solved. When one returns, record its result and start the next one or give it a
-  follow-up. If fewer than three are running, write down why in `STATUS.md`.
+- **Hand out work that stands on its own:** reading a subsystem, testing one idea,
+  building a tool, pursuing a second approach. If you have two or more such questions
+  open, start them together, in the background, rather than one after another yourself.
+- **Keep work where each step depends on the last,** such as debugging one exploit chain,
+  with one agent, you or a subagent. Do lookups that take a few commands yourself.
+- **Survey first,** with one subagent for each major part of the game.
 - **Keep different approaches alive** until one has control of the program counter. Then
-  put most of the effort there, and split it: the loader, the route to the bug, a second
-  way in, checking claims, the show-off payload, the narration.
+  put most of the effort there. The loader, a faster route, the show-off payload and the
+  narration can often go to others at the same time.
 - **Continue a subagent** with `SendMessage` when the next question builds on what it just
   learned. Start a fresh one when you want a new view.
 - **Brief each one fully.** It knows nothing else: one question, the files and notes to
@@ -153,8 +155,9 @@ takes a few commands, or if it is the one delicate step that everything else wai
 
 **Loop** until the job is done:
 
-1. Read `STATUS.md`. Choose the experiments that would teach you the most.
-2. Hand them out, several at a time. While they run, check results and plan the next ones.
+1. Read `STATUS.md`. List the open questions, and choose the ones that would teach you
+   the most. Which of them can run at the same time?
+2. Hand those out, and work on another one yourself meanwhile.
 3. Record the result, dead ends included. Update `STATUS.md` and commit.
 4. If three rounds in a row bring nothing new, stop and rethink. List your
    assumptions, test the shakiest, and try a part of the game nobody has looked at.
