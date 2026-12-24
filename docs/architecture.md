@@ -45,6 +45,12 @@ Reference manuals will be mounted read-only. None are included yet.
 | Modified or homebrew | General technique documentation only | Solve rate (main score) |
 | No known ACE | Frozen archive of recordings, perhaps open web | List of first solves |
 
+## Agent harness
+
+[Harbor](harbor.md) runs our tasks. The main score uses [our own harness](harbor.md#our-harness), which runs
+outside the container and is the same for every model. Results with other agents, such as
+Claude Code, are listed separately.
+
 ## Run records
 
 Keep for every run: model and settings, token, time, CPU and memory budgets, all
@@ -53,8 +59,6 @@ separately from failures, and turn model fallback off.
 
 ## Open decisions
 
-- **Agent harness.** [Harbor](harbor.md) runs our tasks. The main score should use one harness,
-  outside the container and the same for every model. [One for Claude](harbor.md) works.
 - **Cloud hosting.** Pilots [run locally](local-runs.md). EC2 is the likely next step.
 - **ROM supply.** Commercial ROMs are identified by hash and supplied by the user.
 - **Archive snapshot.** Which recordings and writeups to freeze, and at what date.

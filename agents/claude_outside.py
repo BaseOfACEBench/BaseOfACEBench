@@ -11,7 +11,6 @@ tool, and Claude Code runs in a bubblewrap sandbox that hides everything but its
 
 import asyncio
 import json
-import os
 import re
 import secrets
 import shlex
@@ -26,10 +25,8 @@ from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.agent.context import AgentContext
 from mcp.server.mcpserver import Image, MCPServer
+from podman import without_podman_error
 from starlette.responses import Response
-
-# Otherwise Podman adds a notice with a path on this computer to every command's output.
-os.environ.setdefault("PODMAN_COMPOSE_WARNING_LOGS", "false")
 
 MAX_OUTPUT = 30_000
 MAX_IMAGE = 5 << 20
@@ -56,11 +53,6 @@ def shorten(text):
         return text
     half = MAX_OUTPUT // 2
     return f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
-
-
-def without_podman_error(text):
-    """Podman ends a failed command's output with its own call, which has paths on this computer."""
-    return re.sub(r"\n?Error: executing \S*docker-compose .*\Z", "", text, flags=re.S)
 
 
 def check_start(event):
@@ -130,7 +122,7 @@ class ClaudeOutside(BaseAgent):
             # `timeout` ends the command in the container too, not only our wait for it.
             result = await environment.exec(
                 f"timeout -k 5 {limit} bash -c {shlex.quote(command)}", timeout_sec=limit + 30)
-            output = "\n".join(t for t in map(without_podman_error, (result.stdout or "", result.stderr or "")) if t)
+            output = "\n".join(t for t in map(without_podman_error, (result.stdout, result.stderr)) if t)
             return shorten(output) + (f"\n[exit code {result.return_code}]" if result.return_code else "")
 
         @server.tool()
@@ -213,7 +205,7 @@ class ClaudeOutside(BaseAgent):
             result = await environment.exec(
                 "test -e submission/solve && timeout 7200 acekit grade /task submission 2> /dev/null", timeout_sec=7300)
             try:
-                report = json.loads(without_podman_error(result.stdout or ""))
+                report = json.loads(without_podman_error(result.stdout))
             except ValueError:
                 report = {}
             state["payload_seconds"] = report.get("payload_seconds")

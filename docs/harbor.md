@@ -63,7 +63,49 @@ benchmarks. Such advice helps some models and hurts others, so runs with it must
 reported separately. The [Claude Code prompt](claude-code-prompt.md) has a lot of it, and
 is for informal runs.
 
-## The harness
+## Our harness
+
+`ace-harness` is our own agent loop, the same for every model. Use it for the main score. It is a
+Rust program in `harness/`, and runs on this computer, outside the container. `agents/ace_harness.py`
+only connects it to Harbor.
+
+```sh
+export OPENROUTER_API_KEY=...
+HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e podman -o jobs \
+  --agent ace_harness:AceHarness --ak harness=$(nix build --print-out-paths .#harness)/bin/ace-harness \
+  -m openrouter/<model> --ak upstream=<provider> --ak effort=high --ak budget_usd=20 --resume-trajectory
+```
+
+| Provider | Model | Login | Also needs |
+|---|---|---|---|
+| OpenRouter | `openrouter/<its name>` | `OPENROUTER_API_KEY` | `upstream`: the one company that may serve the model, by OpenRouter's short name. Otherwise it could change during a run |
+| Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
+
+- **Tools:** `bash` and `view_image`, in the container. Calls made together run at the same time. There
+  are no subagents. Models that can't see images only get `bash`.
+- **Reasoning** goes back to the model exactly as the provider sent it.
+- **Long conversations** are shortened the same way for every model. At 200,000 tokens (`compact_at`), or
+  less if the model's context is small, the model writes notes. They replace the conversation, and only the
+  task's text stays.
+- **Effort** is the provider's default unless you set it. The levels of different models aren't
+  comparable, so report it with the score.
+- **Errors** are tried again, with waits of up to 10 minutes. 8 in a row end the run with an error, which is
+  not a failed attempt by the model.
+- **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
+- **Early stops, time and budget** work as described for Claude Code below. The budget is checked before
+  each request, so the last one can go a little over.
+- `extra` adds anything to each request, for settings that only one model has.
+- The trial's `result.json` has the settings, cost, stops, retries and the models that answered. Every step
+  is in the trial's `agent/ace-<stage>.jsonl`.
+
+To work on it: `nix develop .#harness`, then `cargo test` in `harness/`. The tests use a pretend provider.
+The program doesn't depend on Harbor. It talks to whoever starts it in lines of JSON, as described in
+`harness/src/main.rs`.
+
+## Claude Code
+
+Results with it are a separate category, because it only runs Claude models and has its own
+prompts and subagents.
 
 `agents/claude_outside.py` runs Claude Code on this computer, outside the container:
 
@@ -108,8 +150,12 @@ after 3 of 12 hours, 138 turns and $17.25, without submitting anything.
 - **Harbor can refuse to start on a busy computer,** with "network_mode='no-network' is not
   supported". Its test of the network rules has a limit of 30 seconds. Nothing has run then, so
   try again.
-- **Only Claude models.** Other models need their own harness, or one that works for all.
-- **Context compaction and plan limits are untested.** The longest run so far took 3 hours.
+- **Our harness hasn't run with a real model yet,** only with pretend providers.
+- **How Bedrock reports a refusal by Claude isn't documented.** We count the stop reasons
+  `content_filtered` and `guardrail_intervened`. Check the log of a run that ended oddly.
+- **Bedrock costs ignore higher prices for long prompts,** which some models have.
+- **Answers aren't streamed.** An answer that is lost on the way is asked for again, and may be billed twice.
+- **Context compaction and plan limits are untested with Claude Code.** The longest run so far took 3 hours.
 - **Agents that Harbor installs in the container** need a network route to their provider, and may
   not start in an image without the usual system folders. None has been tried.
 - **The Claude Code version isn't pinned,** so record it with a result.

@@ -34,6 +34,7 @@
         upload = ace.uploader;
         inherit (host) cache-proxy grader;
         harbor-export = harbor.export;
+        harness = import ./nix/harness.nix { inherit pkgs; };
         isolation-test = pkgs.writeShellApplication {
           name = "ace-isolation-test";
           text = ''
@@ -60,7 +61,11 @@
       # The agent VM's tools, for working on a game without the VM.
       devShells.${system} = lib.genAttrs consoles (c: pkgs.mkShellNoCC (ace.env // {
         packages = [ self.nixosConfigurations."agent-${c}".config.system.path ];
-      }));
+      })) // {
+        harness = pkgs.mkShell {
+          packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer pkgs.cmake ];
+        };
+      };
 
       checks.${system} = import ./nix/checks.nix { inherit self pkgs ace consoles; };
     };

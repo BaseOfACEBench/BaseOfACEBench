@@ -14,6 +14,7 @@ games using only controller input. Everything runs offline in emulators.
 | `packages.x86_64-linux.agent-image-<console>` | Bootable disk image for the agent VM |
 | `packages.x86_64-linux.local-vm-<console>` | Launches an isolated agent VM on this machine |
 | `packages.x86_64-linux.cache-proxy` | The VM's only network route: an allowlisted package proxy |
+| `packages.x86_64-linux.harness` | Our agent loop, for any model on OpenRouter or Amazon Bedrock |
 | `packages.x86_64-linux.isolation-test` | Attacks a real VM's isolation from inside |
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
