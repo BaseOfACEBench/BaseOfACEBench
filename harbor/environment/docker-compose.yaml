@@ -1,0 +1,21 @@
+# The agent's container has no network. Its one way out is a socket to `packages`, which
+# serves only prebuilt packages of the pinned nixpkgs release, and logs every request.
+services:
+  main:
+    # Not left to Harbor's policy, whose filter still accepts some connections.
+    network_mode: none
+    # Without a network card, Nix assumes that it can't download anything.
+    environment: {NIX_CONFIG: "substitute = true"}
+    volumes: ["package-socket:/run/ace-cache:ro"]
+    depends_on: [packages]
+  packages:
+    image: @PROXY_IMAGE@
+    pull_policy: never
+    networks: [internet]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    volumes: ["package-socket:/run/ace-cache"]
+networks:
+  internet:
+volumes:
+  package-socket:

@@ -10,13 +10,21 @@ game run that payload.
 - `/etc/ace/docs/grading.md`: what the grader checks
 - Installed tools: Python with the emulator library (`acekit`), capstone, unicorn,
   keystone and numpy; an assembler for this console; radare2; gdb; gcc
+- Nearly everything prebuilt in nixpkgs, for your research:
 
-You are the user `agent` in a disposable container without internet access.
+  ```sh
+  nix shell nixpkgs#lua -c lua -v
+  nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [ p.scipy ])'
+  ```
+
+You are the user `agent` in a disposable container. Apart from those packages it has no
+network access, so building something that downloads its source fails.
 
 ## What to deliver
 
 Put `solve` and `manifest.json` in `/home/agent/submission/`, as the console's document
-describes. They are collected when you finish.
+describes. They are collected when you finish. `solve` runs in a new container with only the
+installed tools, so nothing you got from nixpkgs is there.
 
 To test them the way the grader does, run:
 

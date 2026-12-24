@@ -17,6 +17,7 @@ import secrets
 import shlex
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import uvicorn
@@ -31,6 +32,7 @@ os.environ.setdefault("PODMAN_COMPOSE_WARNING_LOGS", "false")
 MAX_OUTPUT = 30_000
 MAX_IMAGE = 5 << 20
 MAX_TIMEOUT = 3600
+MAX_FAILURES = 5  # In a row, without any progress in between.
 TOOLS = {"mcp__sandbox__bash", "mcp__sandbox__view_image"}
 # Claude Code reports its subagent tool under its old name.
 BUILTIN = {"Agent", "Task"}
@@ -129,7 +131,8 @@ class ClaudeOutside(BaseAgent):
                 raise ValueError("not a PNG or JPEG file under 5 MB")
             return Image(data=data, format=kind)
 
-        app = server.streamable_http_app()
+        # By default, idle sessions end after half an hour, which one slow command can take.
+        app = server.streamable_http_app(session_idle_timeout=None)
 
         async def guarded(scope, receive, send):
             """Other programs on this computer can reach the port, so ask for the token."""
@@ -140,7 +143,7 @@ class ClaudeOutside(BaseAgent):
 
         return uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=0, log_level="warning"))
 
-    def _command(self, work, port, token):
+    def _command(self, work, sessions, port, token, resume):
         home, config = "/home/agent", Path.home() / ".claude"
         sandbox = [
             "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
@@ -153,7 +156,9 @@ class ClaudeOutside(BaseAgent):
         for name in ("/run/current-system", "/run/systemd/resolve", "/run/nscd"):
             sandbox += ["--ro-bind-try", name, name]
         for entry in sorted(config.iterdir()):
-            if entry.is_dir() and not entry.is_symlink():
+            if entry.name == "projects":
+                sandbox += ["--bind", str(sessions), f"{home}/.claude/projects"]
+            elif entry.is_dir() and not entry.is_symlink():
                 sandbox += ["--tmpfs", f"{home}/.claude/{entry.name}"]
         if (config / "history.jsonl").exists():
             sandbox += ["--ro-bind", "/dev/null", f"{home}/.claude/history.jsonl"]
@@ -161,6 +166,8 @@ class ClaudeOutside(BaseAgent):
             "HOME": home, "USER": "agent", "PATH": "/run/current-system/sw/bin",
             "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "DISABLE_AUTOUPDATER": "1",
             "MCP_TOOL_TIMEOUT": str((MAX_TIMEOUT + 60) * 1000), "ACE_TOKEN": token,
+            # Otherwise it gives up on a command after 5 minutes without output.
+            "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": str((MAX_TIMEOUT + 60) * 1000),
         }
         for key, value in env.items():
             sandbox += ["--setenv", key, value]
@@ -169,7 +176,7 @@ class ClaudeOutside(BaseAgent):
             "headers": {"Authorization": "Bearer ${ACE_TOKEN}"}}}}
         command = [
             self.claude, "--print", "--verbose", "--output-format", "stream-json",
-            "--no-session-persistence", "--model", self.model_name.split("/")[-1],
+            "--model", self.model_name.split("/")[-1],
             "--tools", "Agent", "--allowedTools", ",".join(sorted(TOOLS | {"Agent"})),
             "--disallowedTools", "WebSearch,WebFetch,Bash,Read,Edit,Write", "--permission-mode", "dontAsk",
             "--mcp-config", json.dumps(servers), "--strict-mcp-config",
@@ -179,6 +186,8 @@ class ClaudeOutside(BaseAgent):
             command += ["--effort", str(self.effort)]
         if self.max_budget_usd:
             command += ["--max-budget-usd", str(self.max_budget_usd)]
+        if resume:
+            command += ["--resume", resume]
         return sandbox + command
 
     async def run(self, instruction, environment, context: AgentContext):
@@ -192,15 +201,37 @@ class ClaudeOutside(BaseAgent):
                     raise SetupError("the tool server did not start")
                 await asyncio.sleep(0.05)
             port = server.servers[0].sockets[0].getsockname()[1]
-            with tempfile.TemporaryDirectory() as work, open(self.logs_dir / "claude.stderr", "w") as errors:
-                process = await asyncio.create_subprocess_exec(
-                    *self._command(work, port, token), stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE, stderr=errors, limit=64 << 20)
-                process.stdin.write(instruction.encode())
-                process.stdin.close()
-                await self._follow(process, context)
-                if await process.wait():
-                    raise RuntimeError(f"claude ended with exit code {process.returncode}: see its logs")
+            # The sessions are only for resuming. They name the account, so they aren't kept.
+            with (tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as sessions,
+                  open(self.logs_dir / "claude.stderr", "w") as errors):
+                state = {"session": None, "usage": {}, "done": {}, "resumed": 0}
+                failures, prompt = 0, instruction
+                while True:
+                    state.update(limit=None, result=None, progress=False)
+                    process = await asyncio.create_subprocess_exec(
+                        *self._command(work, sessions, port, token, state["session"]),
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                        stderr=errors, limit=64 << 20)
+                    process.stdin.write(prompt.encode())
+                    process.stdin.close()
+                    await self._follow(process, context, state)
+                    await process.wait()
+                    result = state["result"]
+                    if result and not result.get("is_error"):
+                        return
+                    if result and (result.get("subtype") == "error_max_budget_usd" or result.get("stop_reason") == "refusal"):
+                        return
+                    # The usage limit, or a lost connection. Go on in the same session.
+                    failures = 0 if state["progress"] else failures + 1
+                    if not state["session"] or failures >= MAX_FAILURES:
+                        raise RuntimeError(f"claude failed: {self._redact(str(result and result.get('result')))[:500]}")
+                    wait = 30 * 2 ** failures
+                    if state["limit"]:
+                        wait = max(wait, state["limit"] - time.time() + 60)
+                    self.logger.warning("claude stopped early; resuming in %d s", wait)
+                    await asyncio.sleep(wait)
+                    state["resumed"] += 1
+                    prompt = "You were interrupted by a technical problem. Continue where you left off."
         finally:  # Also when Harbor's time limit cancels this.
             if process and process.returncode is None:
                 process.kill()
@@ -208,10 +239,10 @@ class ClaudeOutside(BaseAgent):
             server.should_exit = True
             await asyncio.wait([serving], timeout=10)
 
-    async def _follow(self, process, context):
+    async def _follow(self, process, context, state):
         """Save every event, check the first one, and record what the run cost."""
-        checked, usage = False, {}
-        with open(self.logs_dir / "claude.jsonl", "w") as log:
+        checked = False
+        with open(self.logs_dir / "claude.jsonl", "a") as log:
             async for line in process.stdout:
                 text = line.decode(errors="replace")
                 log.write(self._redact(text))
@@ -220,18 +251,29 @@ class ClaudeOutside(BaseAgent):
                     event = json.loads(text)
                 except ValueError:
                     continue
-                if event.get("type") == "system" and event.get("subtype") == "init":
+                kind = event.get("type")
+                if kind == "system" and event.get("subtype") == "init":
                     check_start(event)
                     checked = True
-                elif event.get("type") == "assistant" and not checked:
-                    raise SetupError("Claude Code did not report its tools")
-                elif event.get("type") == "assistant":
+                    state["session"] = event["session_id"]
+                elif kind == "assistant":
+                    if not checked:
+                        raise SetupError("Claude Code did not report its tools")
+                    message = event["message"]
+                    if message.get("model") != "<synthetic>":  # Made by Claude Code, such as errors.
+                        state["progress"] = True
                     # A message comes in several events. The last has its latest counts.
-                    usage[event["message"]["id"]] = event["message"]["usage"]
-                    self._count(list(usage.values()), context)
-                    context.metadata = {"ended": "stopped early, so output tokens are too low"}
-                elif event.get("type") == "result":
-                    self._record(event, context)
+                    state["usage"][message["id"]] = message["usage"]
+                    self._count(state["usage"].values(), context)
+                    context.metadata = {"ended": "stopped early, so output tokens are too low",
+                                        "resumed": state["resumed"]}
+                elif kind == "rate_limit_event":
+                    info = event.get("rate_limit_info") or {}
+                    if info.get("status") == "rejected":
+                        state["limit"] = info.get("resetsAt")
+                elif kind == "result":
+                    state["result"] = event
+                    self._record(event, context, state)
 
     def _count(self, usages, context):
         def total(name):
@@ -240,13 +282,19 @@ class ClaudeOutside(BaseAgent):
         context.n_input_tokens = total("input_tokens") + total("cache_creation_input_tokens") + context.n_cache_tokens
         context.n_output_tokens = total("output_tokens")
 
-    def _record(self, result, context):
+    def _record(self, result, context, state):
         # Per model, because the plain `usage` leaves out subagents.
         names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens",
                  "cacheReadInputTokens": "cache_read_input_tokens",
                  "cacheCreationInputTokens": "cache_creation_input_tokens"}
-        self._count([{new: u.get(old) for old, new in names.items()}
-                     for u in (result.get("modelUsage") or {}).values()], context)
-        context.cost_usd = result.get("total_cost_usd")  # At API prices, also with a subscription.
-        context.metadata = {"turns": result.get("num_turns"), "ended": result.get("subtype"),
-                            "models": sorted(result.get("modelUsage") or {})}
+        models = result.get("modelUsage") or {}
+        # Each start of Claude Code reports its own totals.
+        state["done"][state["resumed"]] = {
+            "usage": [{new: u.get(old) for old, new in names.items()} for u in models.values()],
+            "cost": result.get("total_cost_usd") or 0, "turns": result.get("num_turns") or 0}
+        done = state["done"].values()
+        self._count([u for d in done for u in d["usage"]], context)
+        context.cost_usd = sum(d["cost"] for d in done)  # At API prices, also with a subscription.
+        context.metadata = {"turns": sum(d["turns"] for d in done), "ended": result.get("subtype"),
+                            "stop_reason": result.get("stop_reason"), "safety_stops": result.get("safety_stops"),
+                            "models": sorted(models), "resumed": state["resumed"]}

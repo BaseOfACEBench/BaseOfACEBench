@@ -22,8 +22,9 @@
       };
 
       harbor = import ./nix/harbor.nix {
-        inherit pkgs ace consoles;
+        inherit pkgs ace consoles host;
         toolsFor = c: self.nixosConfigurations."agent-${c}".config.system.path;
+        nixpkgsSource = nixpkgs.outPath;
       };
     in
     {

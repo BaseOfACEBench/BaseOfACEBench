@@ -41,11 +41,11 @@ def main():
     system = spec["system"]
     with open(os.environ["ACE_HARBOR_IMAGES"]) as f:
         streams = json.load(f)
-    agent, verifier = (load(args.engine, streams[k]) for k in (system, "verifier"))
+    agent, verifier, proxy = (load(args.engine, streams[k]) for k in (system, "verifier", "proxy"))
     values = {
         "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": PLATFORMS[system], "SYSTEM": system,
         "NAME": re.sub(r"[^a-z0-9]+", "-", spec["id"].lower()).strip("-"),
-        "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier,
+        "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier, "PROXY_IMAGE": proxy,
         "AGENT_TIMEOUT": args.agent_hours * 3600,
         # `solve` runs up to 7 times, and then the movies are played.
         "VERIFIER_TIMEOUT": 7.0 * spec.get("solve_timeout", 600) + 7200,

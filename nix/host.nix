@@ -17,6 +17,8 @@ in
 assert lib.assertMsg (lib.hasInfix ".${lib.substring 0 12 nixpkgsRev}" release)
   "nix/host.nix: the package allowlist does not match the locked nixpkgs revision";
 rec {
+  inherit storePaths;
+
   cache-proxy = script "ace-cache-proxy" ../host/cache_proxy.py;
 
   local-vms = lib.mapAttrs (system: image: pkgs.writeShellApplication {

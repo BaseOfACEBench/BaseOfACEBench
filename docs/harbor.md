@@ -17,19 +17,21 @@ Harbor needs `docker-compose`, also with Podman. It was tested with Harbor 0.31.
 **The Harbor task contains the ROM and BIOS.** Don't publish it to a registry. Don't run
 it with a cloud sandbox either, which uploads it there. Homebrew tasks are the exception.
 
-The first export of a console loads images of about 4 GB, which takes minutes.
+The first export of a console loads images of about 4 GB, which can take 10 minutes.
 
 ## What runs where
 
 | Container | Has | Network |
 |---|---|---|
-| Agent | The game, the console's document and the same tools as the agent VM | None by default |
+| Agent | The game, the console's document and the same tools as the agent VM | None, only a socket to the package proxy |
+| Package proxy | Prebuilt packages of our nixpkgs release, with [the same rules](architecture.md) as for the VM | Internet |
 | Grader | The submission, hidden payloads and the reward | None |
 | Solver | `solve`, which is untrusted, and one payload at a time from the grader | None |
 
 The solver gets its work through a socket. It has no privileges and can't see the
 grader's files. The grader gives a reward of 1 or 0, and none if it could not reach a verdict.
-`report.json`, the movies and the payloads are in the trial's `verifier/` folder.
+`report.json`, the movies and the payloads are in the trial's `verifier/` folder. Everything
+the agent asked the package proxy for is in `artifacts/log/network.jsonl`.
 
 To test the setup without a model, export with `--solution <submission>` and run
 Harbor's agent `oracle`. It hands in that submission. Never test a model on a task
@@ -57,13 +59,18 @@ It uses the login of the installed Claude Code. `--ak effort=high` and
 plugins: a wrapper script that adds some is refused.
 
 - **The agent only acts in the container.** Its tools are `bash` and `view_image`, which run
-  there, and subagents, which have the same tools. The container has no network and
+  there, and subagents, which have the same tools. The container has no network card and
   never sees a login.
 - **It is kept off this computer twice.** The run stops if Claude Code reports any other tool or
   plugin. Claude Code also runs in a sandbox that hides this computer's files, except its login
   and its other files at the top of `~/.claude`.
 - **It doesn't get your setup:** no `CLAUDE.md`, memories, skills or connectors. Claude Code
   does tell the model the account's email address. That is removed from the saved log.
+- **It survives interruptions.** After a lost connection or a used-up plan limit, it waits and
+  continues in the same session. The waiting counts toward the time limit. It stops after 5
+  failures in a row without progress.
+- **Refusals:** the trial's `result.json` has `stop_reason` and `safety_stops`. Check them before
+  calling a run a failure.
 - Every step is saved in the trial's `agent/claude.jsonl`. Costs are at API prices, also with a subscription.
 
 First run: Claude Opus 5.6 solved the homebrew Game Boy task in 42 seconds and 4 turns, for
@@ -72,13 +79,10 @@ $0.25. That task only tests the setup, and says nothing about real games.
 ## Known gaps
 
 - **Only Claude models.** Other models need their own harness, or one that works for all.
-- **Long runs are untested,** including context compaction, usage limits and lost connections.
-- **Refusals are not counted separately.** Look for them in the log before calling a run a failure.
+- **Long runs are untested,** including context compaction.
 - **Agents that Harbor installs in the container** need a network route to their provider, and may
   not start in an image without the usual system folders. None has been tried.
 - **The Claude Code version isn't pinned,** so record it with a result.
-- **No package proxy.** Agents only have the installed tools, unlike in the
-  [VM](local-runs.md).
 - **Containers isolate less than VMs.** They share this computer's kernel.
 - Emulators run in the grader's container, on movies made by untrusted code. A movie that
   took over an emulator could write the reward. `nix run .#grader` has the same gap, on the host.

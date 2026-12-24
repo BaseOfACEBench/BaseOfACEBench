@@ -1,5 +1,8 @@
 schema_version = "1.4"
-artifacts = ["/home/agent/submission"]
+artifacts = [
+  "/home/agent/submission",
+  { source = "/log/network.jsonl", service = "packages" }, # What the agent downloaded.
+]
 
 [task]
 name = "baseoface/@NAME@"

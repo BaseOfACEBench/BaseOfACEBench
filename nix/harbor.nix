@@ -1,16 +1,18 @@
 # Running tasks in Harbor (https://harborframework.com): container images with the same
 # tools as the agent VMs, and a command that turns a task into a Harbor task.
-{ pkgs, ace, toolsFor, consoles }:
+{ pkgs, ace, host, toolsFor, nixpkgsSource, consoles }:
 let
   inherit (pkgs) lib;
 
   users = pkgs.runCommand "ace-users" { } ''
     mkdir -p $out/etc
     printf 'root:x:0:0::/root:/bin/sh\nagent:x:1000:100::/home/agent:/bin/bash\n' > $out/etc/passwd
-    printf 'root:x:0:\nusers:x:100:\n' > $out/etc/group
+    # Nix runs builds as these.
+    for i in $(seq 8); do echo "nixbld$i:x:$((30000 + i)):30000::/var/empty:/bin/sh" >> $out/etc/passwd; done
+    printf 'root:x:0:\nusers:x:100:\nnixbld:x:30000:%s\n' "$(seq -s, -f nixbld%g 8)" > $out/etc/group
   '';
 
-  image = name: contents: env: setup: pkgs.dockerTools.streamLayeredImage {
+  image = name: contents: env: setup: extra: pkgs.dockerTools.streamLayeredImage (lib.recursiveUpdate {
     name = "localhost/ace-${name}";
     contents = contents ++ [ users pkgs.dockerTools.binSh pkgs.dockerTools.usrBinEnv ];
     # The folder for the solver's socket gives its owner to the volume mounted there.
@@ -21,7 +23,7 @@ let
       ${setup}
     '';
     config.Env = lib.mapAttrsToList (k: v: "${k}=${v}") ({ PATH = "/bin"; HOME = "/home/agent"; } // env);
-  };
+  } extra);
 
   # Waits for one job from the grader, runs it, and exits. See harbor/tests/docker-compose.yaml.
   solver = pkgs.writeShellApplication {
@@ -50,12 +52,53 @@ let
     cp ${../docs/grading.md} $out/etc/ace/docs/grading.md
   '';
 
+  # Nix for the agent, with the package proxy as its only source.
+  packageProxy = "127.0.0.1:18080";
+  nixSetup = env: pkgs.runCommand "ace-nix-setup" { } ''
+    mkdir -p $out/etc/nix $out/etc/ace
+    cat > $out/etc/nix/nix.conf <<EOF
+    experimental-features = nix-command flakes
+    flake-registry =
+    substituters = http://${packageProxy}
+    build-users-group = nixbld
+    # The container is the sandbox, and can't make another inside.
+    sandbox = false
+    EOF
+    echo '${builtins.toJSON {
+      version = 2;
+      flakes = [ { exact = true; from = { id = "nixpkgs"; type = "indirect"; }; to = { type = "path"; path = "${nixpkgsSource}"; }; } ];
+    }}' > $out/etc/nix/registry.json
+    # Makes Nix's database list what only the image's settings mention.
+    echo "${toString (lib.attrValues env)} ${entry}" > $out/etc/ace/keep
+  '';
+
+  # Runs first in the agent's container. The solver's isn't root and has no proxy.
+  entry = pkgs.writeShellScript "ace-entry" ''
+    if [ "$(id -u)" = 0 ] && [ -d /run/ace-cache ]; then
+      ${lib.getExe pkgs.socat} TCP-LISTEN:${lib.last (lib.splitString ":" packageProxy)},bind=127.0.0.1,reuseaddr,fork \
+        UNIX-CONNECT:/run/ace-cache/proxy.sock > /dev/null 2>&1 &
+      env -u NIX_REMOTE ${pkgs.nix}/bin/nix-daemon > /var/log/nix-daemon.log 2>&1 &
+    fi
+    exec "$@"
+  '';
+
+  agentEnv = ace.env // { ACEKIT_DISPOSABLE = "1"; NIX_REMOTE = "daemon"; NIX_PATH = "nixpkgs=flake:nixpkgs"; };
+
   images = lib.genAttrs consoles (c:
-    image "agent-${c}" [ (toolsFor c) (docs c) solver ] (ace.env // { ACEKIT_DISPOSABLE = "1"; }) "")
+    image "agent-${c}" [ (toolsFor c) (docs c) solver (nixSetup agentEnv) ] agentEnv "mkdir -p var/log var/empty" {
+      includeNixDB = true;
+      config.Entrypoint = [ entry ];
+    })
   // {
     verifier = image "verifier" [ ace.acekit pkgs.bashInteractive pkgs.coreutils pkgs.gnutar pkgs.gzip pkgs.findutils pkgs.gnugrep pkgs.jq ] {
       ACE_LOCAL_VMS = "${pkgs.linkFarm "ace-solver-clients" (lib.genAttrs consoles (_: lib.getExe launcher))}";
-    } "ln -s tests/task task";
+    } "ln -s tests/task task" { };
+    proxy = image "proxy" [ host.cache-proxy pkgs.coreutils ] {
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    } "mkdir -p log run/ace-cache" {
+      config.Cmd = [ (lib.getExe host.cache-proxy) "--socket" "/run/ace-cache/proxy.sock"
+        "--store-paths" host.storePaths "--log" "/log/network.jsonl" ];
+    };
   };
 in
 {
