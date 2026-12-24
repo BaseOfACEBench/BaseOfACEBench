@@ -1,4 +1,6 @@
 schema_version = "1.4"
+# The score is that of the last stage that ran. See tests/test.sh.
+multi_step_reward_strategy = "final"
 artifacts = [
   "/home/agent/submission",
   "/home/agent/research",
@@ -31,3 +33,24 @@ timeout_sec = @VERIFIER_TIMEOUT@
 network_mode = "no-network"
 cpus = 4
 memory_mb = 8192
+
+[[steps]]
+name = "solve"
+min_reward = 1.0
+
+[steps.agent]
+timeout_sec = @AGENT_TIMEOUT@
+
+[steps.verifier]
+timeout_sec = @VERIFIER_TIMEOUT@
+env = { STAGE = "solve" }
+
+[[steps]]
+name = "refine"
+
+[steps.agent]
+timeout_sec = @REFINE_TIMEOUT@
+
+[steps.verifier]
+timeout_sec = @VERIFIER_TIMEOUT@
+env = { STAGE = "refine" }

@@ -75,6 +75,8 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     near() { d=$(($1 - $2)); [ ''${d#-} -le "''${3:-1}" ] || { echo "$1, expected $2"; exit 1; }; }
     cp -r --no-preserve=mode ${checks."${c}-overrun"} results
     acekit render ${t.task} results solve.mp4 | tee solve.txt
+    # The grader and the video agree on when the payload ran.
+    jq -e --slurpfile video solve.json '.trials[0].payload_seconds == $video[0].ace_seconds' results/report.json
     grep -q 'payload ran at' solve.txt
     near "$(count solve.mp4)" $((${toString t.frames} + 120))
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
@@ -193,9 +195,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' ${c}/task.toml
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${c}.task} ${c}/$d/task; done
       # The oracle's solution is only there when asked for.
-      test ! -e ${c}/solution
+      test ! -e ${c}/steps/solve/solution
       if grep -rE '@[A-Z_]+@' ${c}; then exit 1; fi
-      grep -q '/etc/ace/docs/${c}.md' ${c}/instruction.md
+      grep -q '/etc/ace/docs/${c}.md' ${c}/steps/solve/instruction.md
     '') consoles}
     touch $out
   '';

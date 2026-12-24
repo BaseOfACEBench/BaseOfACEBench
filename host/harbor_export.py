@@ -31,7 +31,8 @@ def main():
     p.add_argument("task", help="made by `acekit prepare`, or a homebrew task")
     p.add_argument("output", help="Harbor task directory to create")
     p.add_argument("--engine", choices=("podman", "docker"), default="podman")
-    p.add_argument("--agent-hours", type=float, default=12)
+    p.add_argument("--agent-hours", type=float, default=12, help="for the first stage, which ends at the first solve")
+    p.add_argument("--refine-hours", type=float, default=4, help="for making the solve faster")
     p.add_argument("--solution", metavar="SUBMISSION",
                    help="include this submission for Harbor's oracle agent, to test the setup")
     args = p.parse_args()
@@ -47,6 +48,7 @@ def main():
         "NAME": re.sub(r"[^a-z0-9]+", "-", spec["id"].lower()).strip("-"),
         "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier, "PROXY_IMAGE": proxy,
         "AGENT_TIMEOUT": args.agent_hours * 3600, "HOURS": f"{args.agent_hours:g}",
+        "REFINE_TIMEOUT": args.refine_hours * 3600, "REFINE_HOURS": f"{args.refine_hours:g}",
         # `solve` runs up to 7 times, and then the movies are played.
         "VERIFIER_TIMEOUT": 7.0 * spec.get("solve_timeout", 600) + 7200,
     }
@@ -68,8 +70,9 @@ def main():
         for name in files:
             shutil.copyfile(os.path.join(args.task, name), f"{args.output}/{folder}/task/{name}")
     if args.solution:
-        shutil.copytree(args.solution, f"{args.output}/solution/submission",
-                        copy_function=shutil.copyfile)
+        for stage in ("solve", "refine"):
+            shutil.copytree(args.solution, f"{args.output}/steps/{stage}/solution/submission",
+                            copy_function=shutil.copyfile)
     # The images keep these modes, and the agent is not root.
     for path, _, names in os.walk(args.output):
         os.chmod(path, 0o755)

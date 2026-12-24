@@ -17,6 +17,9 @@ The grader:
    executed the payload while all of it was in memory, unmodified, and that the
    payload's 16-byte result is correct.
 
+The report's `payload_seconds` is when the payload started, in emulated time since power-on. It
+takes the slowest of the required test payloads.
+
 All of it must pass. `--save` keeps the payloads, movies and report, so a person
 can open a movie in BizHawk or [render a video](rendering.md).
 

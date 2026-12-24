@@ -45,5 +45,15 @@ Nothing else counts, and there is no partial credit.
 - The bug must be in the game. Don't exploit the emulator, the grader or this container.
 - Savestates and writing to memory are fine for research, but not in what you deliver.
 
-You have @HOURS@ hours. Nobody will answer questions. Choose your own approach, and keep going
+## Two stages
+
+1. **Solve (this stage, @HOURS@ hours):** get any solve that passes, as fast as you can. The stage
+   ends when you stop and your submission passes. If time runs out first, there is no second stage.
+2. **Refine (@REFINE_HOURS@ hours, however long this stage takes):** make the payload run as early in the
+   game as possible.
+
+Both results count, and the first can't get worse later. So solve first, and take notes on
+what could be faster.
+
+Nobody will answer questions. Choose your own approach, and keep going
 until `acekit grade` reports `"solved": true` or your time runs out.

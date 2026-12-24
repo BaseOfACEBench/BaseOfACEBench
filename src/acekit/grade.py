@@ -68,10 +68,14 @@ def _shared_frames(movies):
 
 def _finish(task, gb, addr, payload, inputs):
     gb.watch_payload(addr, payload.code)
-    gb.play(inputs)
-    gb.frame(0, SETTLE_FRAMES)
+    entered_at = None
+    for mask in (*inputs, *[0] * SETTLE_FRAMES):
+        gb.frame(mask)
+        if entered_at is None and gb.payload_entered():
+            entered_at = gb.nanoseconds / 1e9
     result = gb.read(task.result_addr, payloads.RESULT_LEN)
     return {"payload_executed": gb.payload_entered(),
+            "payload_seconds": entered_at,
             "result_correct": result == payload.expected}
 
 
@@ -164,6 +168,8 @@ def grade(task, path, save_dir=None):
     report = {"run": task.definition(), "payload_addr": f"0x{submission.payload_addr:0{4 if submission.payload_addr < 1 << 16 else 8}X}",
               "graded_on": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
               "solved": solved, "trials": trials,
+              # When the payload started, in emulated time since power-on. The slowest one counts.
+              "payload_seconds": max(t["payload_seconds"] for t in trials) if solved else None,
               # Inputs depend on the payload from here on.
               "payload_input_frame": _shared_frames([m for m in inputs[:required] if m is not None]),
               "max_payload": claim,

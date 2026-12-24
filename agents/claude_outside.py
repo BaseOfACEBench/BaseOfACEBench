@@ -23,6 +23,7 @@ from pathlib import Path
 
 import uvicorn
 from harbor.agents.base import BaseAgent
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.agent.context import AgentContext
 from mcp.server.mcpserver import Image, MCPServer
 from starlette.responses import Response
@@ -85,6 +86,8 @@ def private_strings():
 
 
 class ClaudeOutside(BaseAgent):
+    capabilities = AgentCapabilities(resume=True)
+
     @staticmethod
     def name():
         return "claude-outside"
@@ -94,6 +97,10 @@ class ClaudeOutside(BaseAgent):
         self.claude = str(Path(shutil.which(claude) or claude).resolve())
         self.effort, self.max_budget_usd = effort, max_budget_usd
         self.private = private_strings()
+        self.stage = -1  # Which of the task's stages is running.
+        self.session, self.spent, self.totals, self.before = None, 0, {}, {}
+        # Claude Code's sessions are only for resuming. They name the account, so they aren't kept.
+        self.sessions = tempfile.TemporaryDirectory()
 
     def version(self):
         return None
@@ -150,7 +157,7 @@ class ClaudeOutside(BaseAgent):
 
         return uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=0, log_level="warning"))
 
-    def _command(self, work, sessions, port, token, state):
+    def _command(self, work, port, token):
         home, config = "/home/agent", Path.home() / ".claude"
         sandbox = [
             "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
@@ -164,7 +171,7 @@ class ClaudeOutside(BaseAgent):
             sandbox += ["--ro-bind-try", name, name]
         for entry in sorted(config.iterdir()):
             if entry.name == "projects":
-                sandbox += ["--bind", str(sessions), f"{home}/.claude/projects"]
+                sandbox += ["--bind", self.sessions.name, f"{home}/.claude/projects"]
             elif entry.is_dir() and not entry.is_symlink():
                 sandbox += ["--tmpfs", f"{home}/.claude/{entry.name}"]
         if (config / "history.jsonl").exists():
@@ -193,18 +200,35 @@ class ClaudeOutside(BaseAgent):
             command += ["--effort", str(self.effort)]
         if self.max_budget_usd:
             # Each start counts its budget from zero.
-            command += ["--max-budget-usd", str(max(0.001, float(self.max_budget_usd) - state["cost"]))]
-        if state["session"]:
-            command += ["--resume", state["session"]]
+            command += ["--max-budget-usd", str(max(0.001, float(self.max_budget_usd) - self.spent))]
+        if self.session:
+            command += ["--resume", self.session]
         return sandbox + command
 
-    async def _passes(self, environment):
-        """Whether the submission passes the grader that the agent has too."""
-        result = await environment.exec(
-            "test -e submission/solve && timeout 7200 acekit grade /task submission", timeout_sec=7300)
-        return '"solved": true' in (result.stdout or "")
+    async def _grade(self, environment, state):
+        """When the submission's payload runs, by the grader that the agent has too. None if it fails."""
+        files = await environment.exec("find submission -type f -exec sha1sum {} + | sort", timeout_sec=120)
+        if files.stdout != state["graded"]:
+            state["graded"] = files.stdout
+            result = await environment.exec(
+                "test -e submission/solve && timeout 7200 acekit grade /task submission 2> /dev/null", timeout_sec=7300)
+            try:
+                report = json.loads(without_podman_error(result.stdout or ""))
+            except ValueError:
+                report = {}
+            state["payload_seconds"] = report.get("payload_seconds")
+        return state["payload_seconds"]
+
+    async def resume(self, instruction, environment, context: AgentContext):
+        """The next stage, in the same conversation. Harbor calls `run` instead for a fresh one."""
+        await self._run_stage(instruction, environment, context)
 
     async def run(self, instruction, environment, context: AgentContext):
+        self.session = None
+        await self._run_stage(instruction, environment, context)
+
+    async def _run_stage(self, instruction, environment, context: AgentContext):
+        self.stage += 1
         token = secrets.token_urlsafe(32)
         server = self._server(environment, token)
         serving = asyncio.create_task(server.serve())
@@ -212,22 +236,26 @@ class ClaudeOutside(BaseAgent):
         started = time.monotonic()
         # Harbor enforces this limit but doesn't tell the agent. Its timeout multipliers aren't counted.
         task = tomllib.loads((environment.environment_dir.parent / "task.toml").read_text())
-        time_limit = task["agent"]["timeout_sec"]
+        stage = task["steps"][self.stage]
+        time_limit = stage["agent"]["timeout_sec"]
+        until_solved = self.stage == 0  # The other stage improves a solve, so it takes all its time.
         try:
             while not server.started:
                 if serving.done():
                     raise SetupError("the tool server did not start")
                 await asyncio.sleep(0.05)
             port = server.servers[0].sockets[0].getsockname()[1]
-            # The sessions are only for resuming. They name the account, so they aren't kept.
-            with (tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as sessions,
-                  open(self.logs_dir / "claude.stderr", "w") as errors):
-                state = {"session": None, "usage": {}, "turns": 0, "cost": 0, "resumed": 0, "stops": []}
+            log = self.logs_dir / f"claude-{stage['name']}.jsonl"
+            with (tempfile.TemporaryDirectory() as work,
+                  open(log.with_suffix(".stderr"), "w") as errors):
+                state = {"log": log, "usage": {}, "turns": 0, "resumed": 0, "stops": [],
+                         "graded": None, "payload_seconds": None}
+                self.before = self.totals if self.session else {}
                 failures, idle, prompt = 0, 0, instruction
                 while True:
                     state.update(limit=None, result=None, progress=False, acted=False)
                     process = await asyncio.create_subprocess_exec(
-                        *self._command(work, sessions, port, token, state),
+                        *self._command(work, port, token),
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                         stderr=errors, limit=64 << 20)
                     process.stdin.write(prompt.encode())
@@ -238,26 +266,28 @@ class ClaudeOutside(BaseAgent):
                     if result and (result.get("subtype") == "error_max_budget_usd" or result.get("stop_reason") == "refusal"):
                         return
                     if result and not result.get("is_error"):
-                        # The model thinks it is done, or gave up. Only a passing solve ends the run early.
+                        # The model thinks it is done, or gave up. Only a first solve ends a stage early.
                         stop = {"seconds": round(time.monotonic() - started), "cost_usd": context.cost_usd,
                                 "turns": context.metadata["turns"]}
-                        stop["passed"] = await self._passes(environment)
+                        stop["payload_seconds"] = await self._grade(environment, state)
                         state["stops"].append(stop)
                         idle = 0 if state["acted"] else idle + 1
-                        if stop["passed"] or idle >= MAX_IDLE_STOPS:
+                        if (until_solved and stop["payload_seconds"] is not None) or idle >= MAX_IDLE_STOPS:
                             return
-                        if self.max_budget_usd and state["cost"] >= float(self.max_budget_usd):
+                        if self.max_budget_usd and self.spent >= float(self.max_budget_usd):
                             context.metadata["ended"] = "budget spent"
                             return
                         failures = 0
                         state["resumed"] += 1
                         left = max(0, time_limit - (time.monotonic() - started))
-                        prompt = (f"There is no submission that passes `acekit grade` yet, and you have "
-                                  f"{int(left // 3600)} h {int(left % 3600 // 60)} min left. Keep working on the task.")
+                        status = ("There is no submission that passes `acekit grade`" if stop["payload_seconds"] is None
+                                  else f"Your submission passes, and its payload runs at {stop['payload_seconds']:.3f} s")
+                        prompt = (f"{status}. You have {int(left // 3600)} h {int(left % 3600 // 60)} min left. "
+                                  "Keep working on the task.")
                         continue
                     # The usage limit, or a lost connection. Go on in the same session.
                     failures = 0 if state["progress"] else failures + 1
-                    if not state["session"] or failures >= MAX_FAILURES:
+                    if not self.session or failures >= MAX_FAILURES:
                         raise RuntimeError(f"claude failed: {self._redact(str(result and result.get('result')))[:500]}")
                     wait = 30 * 2 ** failures
                     if state["limit"]:
@@ -276,7 +306,7 @@ class ClaudeOutside(BaseAgent):
     async def _follow(self, process, context, state):
         """Save every event, check the first one, and record what the run cost."""
         checked = False
-        with open(self.logs_dir / "claude.jsonl", "a") as log:
+        with open(state["log"], "a") as log:
             async for line in process.stdout:
                 text = line.decode(errors="replace")
                 log.write(self._redact(text))
@@ -289,7 +319,7 @@ class ClaudeOutside(BaseAgent):
                 if kind == "system" and event.get("subtype") == "init":
                     check_start(event)
                     checked = True
-                    state["session"] = event["session_id"]
+                    self.session = event["session_id"]
                 elif kind == "assistant":
                     if not checked:
                         raise SetupError("Claude Code did not report its tools")
@@ -322,11 +352,15 @@ class ClaudeOutside(BaseAgent):
         names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens",
                  "cacheReadInputTokens": "cache_read_input_tokens",
                  "cacheCreationInputTokens": "cache_creation_input_tokens"}
-        # After a resume these include everything before it, but `num_turns` doesn't.
+        # After a resume these include everything before it, so also the stage before.
+        # `num_turns` doesn't.
         models = result.get("modelUsage") or {}
-        self._count([{new: u.get(old) for old, new in names.items()} for u in models.values()], context)
-        context.cost_usd = result.get("total_cost_usd") or 0  # At API prices, also with a subscription.
-        state["cost"] = context.cost_usd
+        self.totals = {new: sum(u.get(old) or 0 for u in models.values()) for old, new in names.items()}
+        self.totals["cost"] = result.get("total_cost_usd") or 0
+        stage = {k: v - self.before.get(k, 0) for k, v in self.totals.items()}
+        self._count([stage], context)
+        self.spent += stage["cost"] - (context.cost_usd or 0)
+        context.cost_usd = stage["cost"]  # At API prices, also with a subscription.
         state["turns"] += result.get("num_turns") or 0
         context.metadata = {"turns": state["turns"], "ended": result.get("subtype"),
                             "stop_reason": result.get("stop_reason"), "safety_stops": result.get("safety_stops"),
