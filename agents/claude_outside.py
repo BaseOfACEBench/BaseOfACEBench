@@ -241,7 +241,12 @@ class ClaudeOutside(BaseAgent):
         context.n_output_tokens = total("output_tokens")
 
     def _record(self, result, context):
-        self._count([result.get("usage") or {}], context)
+        # Per model, because the plain `usage` leaves out subagents.
+        names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens",
+                 "cacheReadInputTokens": "cache_read_input_tokens",
+                 "cacheCreationInputTokens": "cache_creation_input_tokens"}
+        self._count([{new: u.get(old) for old, new in names.items()}
+                     for u in (result.get("modelUsage") or {}).values()], context)
         context.cost_usd = result.get("total_cost_usd")  # At API prices, also with a subscription.
         context.metadata = {"turns": result.get("num_turns"), "ended": result.get("subtype"),
                             "models": sorted(result.get("modelUsage") or {})}
