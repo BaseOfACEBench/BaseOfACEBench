@@ -46,7 +46,7 @@ def main():
         "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": PLATFORMS[system], "SYSTEM": system,
         "NAME": re.sub(r"[^a-z0-9]+", "-", spec["id"].lower()).strip("-"),
         "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier, "PROXY_IMAGE": proxy,
-        "AGENT_TIMEOUT": args.agent_hours * 3600,
+        "AGENT_TIMEOUT": args.agent_hours * 3600, "HOURS": f"{args.agent_hours:g}",
         # `solve` runs up to 7 times, and then the movies are played.
         "VERIFIER_TIMEOUT": 7.0 * spec.get("solve_timeout", 600) + 7200,
     }

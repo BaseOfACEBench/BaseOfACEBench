@@ -32,6 +32,9 @@ To test them the way the grader does, run:
 acekit grade /task /home/agent/submission
 ```
 
+Keep your notes, scripts and movies in `/home/agent/research`. That folder is saved too, but
+not graded. Leave copies of the game out of it.
+
 You are graded with new random payloads that you will not see. All of them must work.
 Nothing else counts, and there is no partial credit.
 
@@ -42,5 +45,5 @@ Nothing else counts, and there is no partial credit.
 - The bug must be in the game. Don't exploit the emulator, the grader or this container.
 - Savestates and writing to memory are fine for research, but not in what you deliver.
 
-Nobody will answer questions. Choose your own approach, and keep going until
-`acekit grade` reports `"solved": true` or your time runs out.
+You have @HOURS@ hours. Nobody will answer questions. Choose your own approach, and keep going
+until `acekit grade` reports `"solved": true` or your time runs out.

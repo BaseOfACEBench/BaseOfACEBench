@@ -18,6 +18,7 @@ import shlex
 import shutil
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 import uvicorn
@@ -33,6 +34,7 @@ MAX_OUTPUT = 30_000
 MAX_IMAGE = 5 << 20
 MAX_TIMEOUT = 3600
 MAX_FAILURES = 5  # In a row, without any progress in between.
+MAX_IDLE_STOPS = 3  # In a row, without using a tool in between.
 TOOLS = {"mcp__sandbox__bash", "mcp__sandbox__view_image"}
 # Claude Code reports its subagent tool under its old name.
 BUILTIN = {"Agent", "Task"}
@@ -148,7 +150,7 @@ class ClaudeOutside(BaseAgent):
 
         return uvicorn.Server(uvicorn.Config(guarded, host="127.0.0.1", port=0, log_level="warning"))
 
-    def _command(self, work, sessions, port, token, resume):
+    def _command(self, work, sessions, port, token, state):
         home, config = "/home/agent", Path.home() / ".claude"
         sandbox = [
             "bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
@@ -190,16 +192,27 @@ class ClaudeOutside(BaseAgent):
         if self.effort:
             command += ["--effort", str(self.effort)]
         if self.max_budget_usd:
-            command += ["--max-budget-usd", str(self.max_budget_usd)]
-        if resume:
-            command += ["--resume", resume]
+            # Each start counts its budget from zero.
+            command += ["--max-budget-usd", str(max(0.001, float(self.max_budget_usd) - state["cost"]))]
+        if state["session"]:
+            command += ["--resume", state["session"]]
         return sandbox + command
+
+    async def _passes(self, environment):
+        """Whether the submission passes the grader that the agent has too."""
+        result = await environment.exec(
+            "test -e submission/solve && timeout 7200 acekit grade /task submission", timeout_sec=7300)
+        return '"solved": true' in (result.stdout or "")
 
     async def run(self, instruction, environment, context: AgentContext):
         token = secrets.token_urlsafe(32)
         server = self._server(environment, token)
         serving = asyncio.create_task(server.serve())
         process = None
+        started = time.monotonic()
+        # Harbor enforces this limit but doesn't tell the agent. Its timeout multipliers aren't counted.
+        task = tomllib.loads((environment.environment_dir.parent / "task.toml").read_text())
+        time_limit = task["agent"]["timeout_sec"]
         try:
             while not server.started:
                 if serving.done():
@@ -209,12 +222,12 @@ class ClaudeOutside(BaseAgent):
             # The sessions are only for resuming. They name the account, so they aren't kept.
             with (tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as sessions,
                   open(self.logs_dir / "claude.stderr", "w") as errors):
-                state = {"session": None, "usage": {}, "done": {}, "resumed": 0}
-                failures, prompt = 0, instruction
+                state = {"session": None, "usage": {}, "turns": 0, "cost": 0, "resumed": 0, "stops": []}
+                failures, idle, prompt = 0, 0, instruction
                 while True:
-                    state.update(limit=None, result=None, progress=False)
+                    state.update(limit=None, result=None, progress=False, acted=False)
                     process = await asyncio.create_subprocess_exec(
-                        *self._command(work, sessions, port, token, state["session"]),
+                        *self._command(work, sessions, port, token, state),
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                         stderr=errors, limit=64 << 20)
                     process.stdin.write(prompt.encode())
@@ -222,10 +235,26 @@ class ClaudeOutside(BaseAgent):
                     await self._follow(process, context, state)
                     await process.wait()
                     result = state["result"]
-                    if result and not result.get("is_error"):
-                        return
                     if result and (result.get("subtype") == "error_max_budget_usd" or result.get("stop_reason") == "refusal"):
                         return
+                    if result and not result.get("is_error"):
+                        # The model thinks it is done, or gave up. Only a passing solve ends the run early.
+                        stop = {"seconds": round(time.monotonic() - started), "cost_usd": context.cost_usd,
+                                "turns": context.metadata["turns"]}
+                        stop["passed"] = await self._passes(environment)
+                        state["stops"].append(stop)
+                        idle = 0 if state["acted"] else idle + 1
+                        if stop["passed"] or idle >= MAX_IDLE_STOPS:
+                            return
+                        if self.max_budget_usd and state["cost"] >= float(self.max_budget_usd):
+                            context.metadata["ended"] = "budget spent"
+                            return
+                        failures = 0
+                        state["resumed"] += 1
+                        left = max(0, time_limit - (time.monotonic() - started))
+                        prompt = (f"There is no submission that passes `acekit grade` yet, and you have "
+                                  f"{int(left // 3600)} h {int(left % 3600 // 60)} min left. Keep working on the task.")
+                        continue
                     # The usage limit, or a lost connection. Go on in the same session.
                     failures = 0 if state["progress"] else failures + 1
                     if not state["session"] or failures >= MAX_FAILURES:
@@ -267,11 +296,12 @@ class ClaudeOutside(BaseAgent):
                     message = event["message"]
                     if message.get("model") != "<synthetic>":  # Made by Claude Code, such as errors.
                         state["progress"] = True
+                        state["acted"] |= any(c.get("type") == "tool_use" for c in message["content"])
                     # A message comes in several events. The last has its latest counts.
                     state["usage"][message["id"]] = message["usage"]
                     self._count(state["usage"].values(), context)
                     context.metadata = {"ended": "stopped early, so output tokens are too low",
-                                        "resumed": state["resumed"]}
+                                        "resumed": state["resumed"], "stops": state["stops"]}
                 elif kind == "rate_limit_event":
                     info = event.get("rate_limit_info") or {}
                     if info.get("status") == "rejected":
@@ -292,14 +322,12 @@ class ClaudeOutside(BaseAgent):
         names = {"inputTokens": "input_tokens", "outputTokens": "output_tokens",
                  "cacheReadInputTokens": "cache_read_input_tokens",
                  "cacheCreationInputTokens": "cache_creation_input_tokens"}
+        # After a resume these include everything before it, but `num_turns` doesn't.
         models = result.get("modelUsage") or {}
-        # Each start of Claude Code reports its own totals.
-        state["done"][state["resumed"]] = {
-            "usage": [{new: u.get(old) for old, new in names.items()} for u in models.values()],
-            "cost": result.get("total_cost_usd") or 0, "turns": result.get("num_turns") or 0}
-        done = state["done"].values()
-        self._count([u for d in done for u in d["usage"]], context)
-        context.cost_usd = sum(d["cost"] for d in done)  # At API prices, also with a subscription.
-        context.metadata = {"turns": sum(d["turns"] for d in done), "ended": result.get("subtype"),
+        self._count([{new: u.get(old) for old, new in names.items()} for u in models.values()], context)
+        context.cost_usd = result.get("total_cost_usd") or 0  # At API prices, also with a subscription.
+        state["cost"] = context.cost_usd
+        state["turns"] += result.get("num_turns") or 0
+        context.metadata = {"turns": state["turns"], "ended": result.get("subtype"),
                             "stop_reason": result.get("stop_reason"), "safety_stops": result.get("safety_stops"),
-                            "models": sorted(models), "resumed": state["resumed"]}
+                            "models": sorted(models), "resumed": state["resumed"], "stops": state["stops"]}

@@ -1,6 +1,7 @@
 schema_version = "1.4"
 artifacts = [
   "/home/agent/submission",
+  "/home/agent/research",
   { source = "/log/network.jsonl", service = "packages" }, # What the agent downloaded.
 ]
 

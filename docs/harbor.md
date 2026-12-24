@@ -31,7 +31,8 @@ The first export of a console loads images of about 4 GB, which can take 10 minu
 The solver gets its work through a socket. It has no privileges and can't see the
 grader's files. The grader gives a reward of 1 or 0, and none if it could not reach a verdict.
 `report.json`, the movies and the payloads are in the trial's `verifier/` folder. Everything
-the agent asked the package proxy for is in `artifacts/log/network.jsonl`.
+the agent asked the package proxy for is in `artifacts/log/network.jsonl`, and its own notes and scripts in
+`artifacts/home/agent/research/`.
 
 To test the setup without a model, export with `--solution <submission>` and run
 Harbor's agent `oracle`. It hands in that submission. Never test a model on a task
@@ -69,6 +70,10 @@ plugins: a wrapper script that adds some is refused.
 - **It survives interruptions.** After a lost connection or a used-up plan limit, it waits and
   continues in the same session. The waiting counts toward the time limit. It stops after 5
   failures in a row without progress.
+- **It doesn't let the model stop early.** When the model stops without a submission that passes
+  `acekit grade`, it is told how much time is left and to go on. The run ends at the time limit,
+  at `max_budget_usd`, or after 3 stops in a row without any tool use. `stops` in the trial's
+  `result.json` lists the time and cost at each stop, so the first one shows when it gave up.
 - **Refusals:** the trial's `result.json` has `stop_reason` and `safety_stops`. Check them before
   calling a run a failure.
 - Every step is saved in the trial's `agent/claude.jsonl`. Costs are at API prices, also with a subscription.
@@ -76,15 +81,12 @@ plugins: a wrapper script that adds some is refused.
 First run: Claude Opus 5.6 solved the homebrew Game Boy task in 42 seconds and 4 turns, for
 $0.25. That task only tests the setup, and says nothing about real games.
 
-First real game: Claude Opus 5.6 did not solve Castlevania: Harmony of Dissonance. It gave up
+First real game, before the harness made models go on: Claude Opus 5.6 did not solve Castlevania: Harmony of Dissonance. It gave up
 after 3 of 12 hours, 138 turns and $17.25, without submitting anything.
 
 ## Known gaps
 
 - **Only Claude models.** Other models need their own harness, or one that works for all.
-- **A model can stop early.** The run then ends, however much time is left. The prompt doesn't
-  say how long it has.
-- **Only the submission is collected.** Other files the agent leaves in the container are lost.
 - **Context compaction and plan limits are untested.** The longest run so far took 3 hours.
 - **Agents that Harbor installs in the container** need a network route to their provider, and may
   not start in an image without the usual system folders. None has been tried.
