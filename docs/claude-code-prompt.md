@@ -118,34 +118,43 @@ Get any working route first. Make it faster afterward.
 
 ## How to organize yourself
 
-You are the lead. Keep the overall picture, choose what to pursue, and check results.
-Use subagents, and workflows where they fit, for work that can run separately.
+**You are the lead, and delegating is your default for the whole run,** not only at the
+start. Your job is to keep the overall picture, choose what to pursue, and check results.
+Subagents do the reading, experiments and tool building. Do something yourself only if it
+takes a few commands, or if it is the one delicate step that everything else waits for.
 
-- Start with a broad survey: about four subagents, each on a different part of the
-  game. Afterward, keep two or three *different* approaches alive until one has
-  control of the program counter. Then put most of the effort there.
-- Give each subagent one question, the files and notes to read, what is already ruled
-  out, what to return, and these rules. It knows nothing else.
-- Ask for evidence: addresses, the script that reproduces it, and how sure it is. Rerun
-  the script yourself before you build on an important claim.
-- Before you drop a promising approach or accept a big claim, have a fresh subagent
-  try to prove you wrong. Don't tell it what you expect.
-- Give agents that run at the same time separate files. Keep to about six heavy
-  processes at once, since I use this computer too.
+- **Survey first.** Start four to six subagents in one message, each on a different part
+  of the game.
+- **Then keep three to five running at all times,** in the background, until the game is
+  solved. When one returns, record its result and start the next one or give it a
+  follow-up. If fewer than three are running, write down why in `STATUS.md`.
+- **Keep different approaches alive** until one has control of the program counter. Then
+  put most of the effort there, and split it: the loader, the route to the bug, a second
+  way in, checking claims, the show-off payload, the narration.
+- **Continue a subagent** with `SendMessage` when the next question builds on what it just
+  learned. Start a fresh one when you want a new view.
+- **Brief each one fully.** It knows nothing else: one question, the files and notes to
+  read, what is already ruled out, what to return, and the rules in this file.
+- **Ask for evidence:** addresses, the script that reproduces it, and how sure it is.
+  Rerun the script yourself before you build on an important claim.
+- **Have big claims attacked.** Before you drop a promising approach or accept a big
+  claim, have a fresh subagent try to prove you wrong. Don't tell it what you expect.
+- **Share the computer.** I use it too. Give agents separate files. All of you together
+  get about six heavy processes, so tell each subagent its share. Reading code needs none.
   Other projects run here as well: stop only processes you started, by process ID,
   never by name with `pkill` or `killall`.
 
 **Keep notes on disk,** because your context will be compacted:
 
-- `notes/STATUS.md`: the best route so far, current approaches, next steps. Keep it
+- `notes/STATUS.md`: the best route so far, current approaches and who is on each, next steps. Keep it
   short and current. Read it first after every compaction.
 - `notes/findings.md`: proven facts, with addresses and the script that shows each
 - `notes/dead-ends.md`: what failed, why, and what would make it worth another look
 
 **Loop** until the job is done:
 
-1. Read `STATUS.md`. Choose the experiment that would teach you the most.
-2. Run it, or hand it out. Do something else useful while slow work runs.
+1. Read `STATUS.md`. Choose the experiments that would teach you the most.
+2. Hand them out, several at a time. While they run, check results and plan the next ones.
 3. Record the result, dead ends included. Update `STATUS.md` and commit.
 4. If three rounds in a row bring nothing new, stop and rethink. List your
    assumptions, test the shakiest, and try a part of the game nobody has looked at.
