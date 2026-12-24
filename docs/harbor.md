@@ -76,10 +76,16 @@ plugins: a wrapper script that adds some is refused.
 First run: Claude Opus 5.6 solved the homebrew Game Boy task in 42 seconds and 4 turns, for
 $0.25. That task only tests the setup, and says nothing about real games.
 
+First real game: Claude Opus 5.6 did not solve Castlevania: Harmony of Dissonance. It gave up
+after 3 of 12 hours, 138 turns and $17.25, without submitting anything.
+
 ## Known gaps
 
 - **Only Claude models.** Other models need their own harness, or one that works for all.
-- **Long runs are untested,** including context compaction.
+- **A model can stop early.** The run then ends, however much time is left. The prompt doesn't
+  say how long it has.
+- **Only the submission is collected.** Other files the agent leaves in the container are lost.
+- **Context compaction and plan limits are untested.** The longest run so far took 3 hours.
 - **Agents that Harbor installs in the container** need a network route to their provider, and may
   not start in an image without the usual system folders. None has been tried.
 - **The Claude Code version isn't pinned,** so record it with a result.

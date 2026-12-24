@@ -55,6 +55,11 @@ def shorten(text):
     return f"{text[:half]}\n[... {len(text) - 2 * half} characters left out ...]\n{text[-half:]}"
 
 
+def without_podman_error(text):
+    """Podman ends a failed command's output with its own call, which has paths on this computer."""
+    return re.sub(r"\n?Error: executing \S*docker-compose .*\Z", "", text, flags=re.S)
+
+
 def check_start(event):
     """Stop unless Claude Code has exactly the tools we gave it."""
     tools = set(event["tools"])
@@ -116,7 +121,7 @@ class ClaudeOutside(BaseAgent):
             # `timeout` ends the command in the container too, not only our wait for it.
             result = await environment.exec(
                 f"timeout -k 5 {limit} bash -c {shlex.quote(command)}", timeout_sec=limit + 30)
-            output = "\n".join(t for t in (result.stdout, result.stderr) if t)
+            output = "\n".join(t for t in map(without_podman_error, (result.stdout or "", result.stderr or "")) if t)
             return shorten(output) + (f"\n[exit code {result.return_code}]" if result.return_code else "")
 
         @server.tool()
