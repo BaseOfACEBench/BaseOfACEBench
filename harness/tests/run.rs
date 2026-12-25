@@ -134,9 +134,9 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
             if command.contains("#REAL") || command.contains("kill -0") {
-                let (input, command, id) = (input.clone(), command.to_string(), message["id"].clone());
+                let (input, command, id, home) = (input.clone(), command.to_string(), message["id"].clone(), folder.clone());
                 thread::spawn(move || {
-                    let o = Command::new("bash").args(["-c", &command]).output().unwrap();
+                    let o = Command::new("bash").args(["-c", &command]).current_dir(home).output().unwrap();
                     let answer = json!({"id": id, "stdout": String::from_utf8_lossy(&o.stdout), "stderr": "", "code": o.status.code()});
                     let _ = writeln!(input.lock().unwrap(), "{answer}"); // The program may have ended.
                 });
@@ -364,7 +364,7 @@ fn mail_interrupts_a_command() {
     assert!(brief.contains("THE TASK") && brief.contains("DIG HERE") && brief.contains("1 h 59 min"), "{brief}");
     let seen = r.seen("main", 1);
     assert!(seen.contains("tool: digger is running.\ntool: Mail came, so this now runs in the background, as job 1."), "{seen}");
-    assert!(seen.ends_with("user: [Agent digger is done]\nFOUND\n") && !seen.contains("LATE\n"), "{seen}");
+    assert!(seen.ends_with("user: [Agent digger is done, $0.50 spent]\nFOUND\n") && !seen.contains("LATE\n"), "{seen}");
     let seen = r.seen("main", 2);
     assert!(seen.contains("tool: Mail came.\nuser: [Job 1 ended after ") && seen.ends_with("LATE\n\n"), "{seen}");
     assert_eq!((&r.report["turns"], &r.report["usage"]["cost_usd"]), (&json!(4), &json!(2.0)));
@@ -394,7 +394,7 @@ fn messages_reach_busy_and_finished_agents_also_in_the_next_stage() {
     let seen = r.seen("digger", 3);
     assert!(seen.contains("BEFORE") && seen.ends_with("assistant: FIRST\nuser: [Message from main]\nMORE\n"), "{seen}");
     assert!(r.seen("main", 2).contains("There is no agent \"nobody\". There are: digger."));
-    assert!(r.seen("main", 4).ends_with("tool: Sent.\ntool: Mail came.\nuser: [Agent digger is done]\nSECOND\n"));
+    assert!(r.seen("main", 4).ends_with("tool: Sent.\ntool: Mail came.\nuser: [Agent digger is done, $2.00 spent]\nSECOND\n"));
 
     let main = vec![calls(&[message("AGAIN"), ("wait", json!({}))]), text("a"), text("b"), text("c"), text("d")];
     let options = json!({"instruction": "STAGE TWO", "until_solved": false});
@@ -453,4 +453,40 @@ fn a_failing_subagent_does_not_end_the_run() {
     assert_eq!(r.report["subagents"]["one"]["refusal"], "I can't.");
     let seen = r.seen("main", 4);
     assert!(seen.contains("[Agent one ended: the model refused") && seen.contains("[Agent two failed]") && seen.contains("402: sorry"), "{seen}");
+}
+
+#[test]
+fn some_messages_wait_for_commands() {
+    let later = ("send_message", json!({"to": "main", "text": "NEWS", "interrupt": false}));
+    let main = vec![calls(&[spawn("digger"), bash("sleep 3; echo WHOLE")]), text("Done.")];
+    let digger = vec![calls(&[later, bash("sleep 300")])];
+    let r = run_all("later", json!({}), main, vec![("digger", digger)], vec![solved(); 2]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("tool: WHOLE\n") && seen.ends_with("user: [Message from digger]\nNEWS\n"), "{seen}");
+}
+
+#[test]
+fn subagents_have_their_own_folder_and_cost_limit() {
+    let to_digger = |more: Value| ("send_message", json!({"to": "digger", "text": "GO ON", "add_cost_usd": more}));
+    let wait = ("wait", json!({}));
+    let main = vec![
+        calls(&[("spawn_agent", json!({"name": "digger", "instructions": "DIG", "max_cost_usd": 0.9})), wait.clone()]),
+        calls(&[to_digger(Value::Null), ("status", json!({}))]),
+        calls(&[to_digger(json!(5)), wait]),
+        text("Done."),
+    ];
+    // Each answer costs $0.50, so the third request is the last one.
+    let digger = vec![calls(&[bash("pwd")]), calls(&[bash("true")]), text("SO FAR"), text("ALL")];
+    let r = run_all("limit", json!({"budget_usd": 50}), main, vec![("digger", digger)], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    assert!(r.commands[0].contains(" research/digger; cd research/digger; "), "{}", r.commands[0]);
+    assert!(r.seen("digger", 1).contains("/research/digger\n"));
+    assert!(r.seen("digger", 2).contains("This is your last message"));
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("[Agent digger reached its cost limit, $1.50 of its $0.90 spent.") && seen.ends_with("SO FAR\n"), "{seen}");
+    let seen = r.seen("main", 2);
+    assert!(seen.contains("digger has spent its money") && seen.contains("$2.50 of $50.00 spent by all agents"), "{seen}");
+    assert!(seen.ends_with("- agent digger: done, send_message continues it, $1.50 of its $0.90 spent\n"), "{seen}");
+    assert!(r.seen("main", 3).ends_with("[Agent digger is done, $2.00 of its $5.90 spent]\nALL\n"), "{}", r.seen("main", 3));
 }

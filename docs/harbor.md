@@ -85,15 +85,21 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 | Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
 
 - **Tools:** `bash` and `view_image` act in the container. `wait` and `stop` are for background jobs.
-  `spawn_agent` and `send_message` are for subagents. Calls made together run at the same time. Models
+  `spawn_agent`, `send_message` and `status` are for subagents. Calls made together run at the same time. Models
   that can't see images don't get `view_image`.
 - **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends.
 - **Subagents** have the same model and container, and their own conversation. At most 4 run at the same time
   (`subagents`, 0 for none). They get the task's text and the main agent's instructions, and can't start agents
   themselves. One that is done keeps its conversation, and a message continues it, also in the next stage.
+- **Folders:** a subagent's commands start in `~/research/<name>`. All agents can read each other's files.
+  Subagents are told to change only their own, and not `~/submission`, but nothing enforces that.
+- **Costs:** the main agent sees what each subagent spent, and the run's budget if there is one. It can give a
+  subagent a limit. At the limit, the subagent gets one more request to write down what it found, so it ends a
+  little over. The main agent can then give it more.
 - **Mail** has job outputs, messages and what subagents write at their end. An agent gets it before
   its next request to the model. It also ends any waiting for commands: after 1 second, those that still
-  run go to the background. So no command or subagent can block an agent that has mail. Only
+  run go to the background. So no command or subagent can block an agent that has mail. A
+  message sent with `interrupt: false` is the exception: it waits until the commands are done. Only
   a request to the model and the grading at a stop aren't interrupted.
 - **Stopping** a job ends its processes in the container. A stopped subagent ends its jobs too, but
   a request to the model that it is waiting for is finished and paid. When a stage ends, everything is stopped.

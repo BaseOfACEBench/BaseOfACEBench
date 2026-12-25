@@ -111,6 +111,7 @@ async fn run() -> Result<()> {
         _ => bail!("unknown provider {name:?}. Use openrouter or bedrock."),
     };
     let limits = provider.limits().await.context("looking up the model")?;
+    let costs_known = name == "openrouter" || start.prices.is_some();
     let context = start.context.or(limits.context).unwrap_or(200_000);
     let max_output = start.max_output.min(limits.output.unwrap_or(u64::MAX)).min(context / 4);
     // The same for every model, unless its context is too small for that.
@@ -119,7 +120,7 @@ async fn run() -> Result<()> {
 
     let shared = Arc::new(Shared {
         provider, container, hub: Hub::new(start.subagents), images, max_output, compact_at,
-        budget_usd: start.budget_usd,
+        budget_usd: start.budget_usd, costs_known,
         time_limit: Duration::from_secs(start.time_limit_seconds),
         until_solved: start.until_solved,
         retry_seconds: start.retry_seconds,

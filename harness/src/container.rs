@@ -70,10 +70,10 @@ impl Container {
         self.exec_raw(&limited(command, seconds), seconds).await
     }
 
-    /// The same, but `kill` can end it.
-    pub async fn exec_job(&self, id: u64, command: &str, seconds: u64) -> Result<Output> {
+    /// The same, but `kill` can end it. `start_in` is made if it isn't there.
+    pub async fn exec_job(&self, id: u64, start_in: &str, command: &str, seconds: u64) -> Result<Output> {
         let (folder, command) = (&self.folder, limited(command, seconds));
-        self.exec_raw(&format!("mkdir -p {folder}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
+        self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
     }
 
     /// End jobs with everything they started, and wait until they are gone. `timeout` passes the

@@ -11,11 +11,16 @@ pub const MAX_BACKGROUND_SECONDS: u64 = 12 * 3600;
 
 /// For the main agent or a subagent. `subagents` is whether there can be any.
 pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
-    let tool = |name, description, parameters| Tool { name, description, parameters };
+    let tool = |name, description: String, parameters| Tool { name, description, parameters };
     let mut tools = vec![tool(
         "bash",
-        "Run a shell command in the task's container and return its output.\n\n\
-            Each call is a new shell, starting in the home directory. Calls made together run at the \
+        if main {
+            "Run a shell command in the task's container and return its output. Each call is a new shell, starting in \
+                the home directory.\n\n"
+        } else {
+            "Run a shell command in the task's container and return its output. Each call is a new shell, starting in \
+                your own folder.\n\n"
+        }.to_string() + "Calls made together run at the \
             same time. With `background`, the call returns at once and you can go on. The output then comes \
             as mail when the command ends. To see it earlier, send it to a file. If mail comes while you wait for a \
             command, the command goes on in the background, so that you can read the mail.",
@@ -33,10 +38,10 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
     if images {
         tools.push(tool(
             "view_image",
-            "Look at a PNG or JPEG file in the task's container, such as a screenshot.",
+            "Look at a PNG or JPEG file in the task's container, such as a screenshot.".into(),
             json!({
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {"path": {"type": "string", "description": "The absolute path"}},
                 "required": ["path"],
             }),
         ));
@@ -44,7 +49,7 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
     tools.push(tool(
         "wait",
         "Do nothing until mail comes: the output of a background job, or a message from another agent. \
-            Mail also reaches you while you work, so only use this when you have nothing else to do.",
+            Mail also reaches you while you work, so only use this when you have nothing else to do.".into(),
         json!({
             "type": "object",
             "properties": {"timeout_seconds": {"type": "integer", "description": "600 if left out, at most 3600"}},
@@ -56,7 +61,7 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
             "Stop a background job by its number, or a subagent and its jobs by its name."
         } else {
             "Stop a background job by its number."
-        },
+        }.into(),
         json!({
             "type": "object",
             "properties": {"target": {"type": "string"}},
@@ -68,26 +73,45 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
             "spawn_agent",
             "Start a subagent, which works at the same time as you. It has the same model, tools and container, \
                 but can't start agents. It sees the task you were given and your instructions, and nothing else of \
-                this conversation. What it writes at its end comes to you as mail. After that, it still \
-                knows what it did, and a message continues it.",
+                this conversation. Its commands start in its own folder, `~/research/<name>`. You can read each \
+                other's files. What it writes at its end comes to you as mail. After that, it still \
+                knows what it did, and a message continues it.".into(),
             json!({
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "Lowercase letters, digits and hyphens"},
                     "instructions": {"type": "string"},
+                    "max_cost_usd": {"type": "number", "description": "When it has spent this much, it writes down \
+                        what it found and ends. No limit of its own if left out"},
                 },
                 "required": ["name", "instructions"],
             }),
         ));
     }
+    if subagents && main {
+        tools.push(tool(
+            "status",
+            "List your subagents and background jobs, with what each subagent spent and what everything cost so far.".into(),
+            json!({"type": "object", "properties": {}}),
+        ));
+    }
     if subagents {
+        let mut properties = json!({
+            "to": {"type": "string"},
+            "text": {"type": "string"},
+            "interrupt": {"type": "boolean", "description": "True if left out. With false, the agent gets the message \
+                when it is done with the commands that it waits for. Use that for news that can wait"},
+        });
+        if main {
+            properties["add_cost_usd"] = json!({"type": "number", "description": "Raise the subagent's cost limit by this"});
+        }
         tools.push(tool(
             "send_message",
             "Send a message to another agent by its name. The main agent is `main`. It gets the message soon, also while \
-                it waits for a command. This doesn't wait for an answer, which comes as mail.",
+                it waits for a command. This doesn't wait for an answer, which comes as mail.".into(),
             json!({
                 "type": "object",
-                "properties": {"to": {"type": "string"}, "text": {"type": "string"}},
+                "properties": properties,
                 "required": ["to", "text"],
             }),
         ));
@@ -107,8 +131,23 @@ pub fn seconds(input: &Value, default: u64, max: u64) -> Result<u64, String> {
     Ok(seconds.clamp(1, max))
 }
 
-pub async fn bash(container: &Container, job: u64, command: &str, seconds: u64) -> Outcome {
-    let output = container.exec_job(job, command, seconds).await.map_err(|e| format!("{e:#}"))?;
+/// An amount of money, if there is one.
+pub fn dollars(input: &Value, name: &str) -> Result<Option<f64>, String> {
+    match &input[name] {
+        Value::Null => Ok(None),
+        value => value.as_f64().filter(|v| *v > 0.0).map(Some).ok_or_else(|| format!("`{name}` has to be a number over 0.")),
+    }
+}
+
+pub fn flag(input: &Value, name: &str, default: bool) -> Result<bool, String> {
+    match &input[name] {
+        Value::Null => Ok(default),
+        value => value.as_bool().ok_or_else(|| format!("`{name}` has to be true or false.")),
+    }
+}
+
+pub async fn bash(container: &Container, job: u64, start_in: &str, command: &str, seconds: u64) -> Outcome {
+    let output = container.exec_job(job, start_in, command, seconds).await.map_err(|e| format!("{e:#}"))?;
     let parts: Vec<&str> = [&output.stdout, &output.stderr].into_iter().map(|t| t.as_str()).filter(|t| !t.is_empty()).collect();
     let mut text = shorten(&parts.join("\n"), MAX_OUTPUT);
     if output.code != 0 {

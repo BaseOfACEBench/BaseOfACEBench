@@ -35,7 +35,7 @@ pub struct Image {
 
 pub struct Tool {
     pub name: &'static str,
-    pub description: &'static str,
+    pub description: String,
     pub parameters: Value,
 }
 

@@ -10,13 +10,20 @@ use tokio::sync::{Notify, oneshot};
 use crate::tools::shorten;
 
 pub const MAIN: &str = "main";
+pub const FOREVER: Duration = Duration::from_secs(1 << 30);
 
 /// The output of a command, or why there is none.
 pub type Outcome = Result<String, String>;
 
+struct Mail {
+    text: String,
+    /// Whether it ends the waiting for commands. All mail ends `wait`.
+    interrupts: bool,
+}
+
 #[derive(Default)]
 struct Member {
-    mail: Vec<String>,
+    mail: Vec<Mail>,
     running: bool,
     /// It was told to stop, but may still be waiting for the model's answer.
     stopping: bool,
@@ -56,9 +63,9 @@ pub struct Hub {
 }
 
 impl Inner {
-    fn post(&mut self, to: &str, text: String) {
+    fn post(&mut self, to: &str, text: String, interrupts: bool) {
         if let Some(member) = self.members.get_mut(to) {
-            member.mail.push(text);
+            member.mail.push(Mail { text, interrupts });
             member.notify.notify_one();
         }
     }
@@ -93,7 +100,7 @@ impl Hub {
     }
 
     /// A message from one agent to another. It wakes one that is done.
-    pub fn message(&self, from: &str, to: &str, text: &str) -> Result<(), String> {
+    pub fn message(&self, from: &str, to: &str, text: &str, interrupts: bool) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
         let active = inner.active();
         let Some(member) = inner.members.get_mut(to) else {
@@ -107,12 +114,13 @@ impl Hub {
             return Err(self.full());
         }
         member.running = true;
-        inner.post(to, format!("[Message from {from}]\n{text}"));
+        inner.post(to, format!("[Message from {from}]\n{text}"), interrupts);
         Ok(())
     }
 
     pub fn take_mail(&self, name: &str) -> Vec<String> {
-        std::mem::take(&mut self.inner.lock().unwrap().members.get_mut(name).unwrap().mail)
+        let mail = std::mem::take(&mut self.inner.lock().unwrap().members.get_mut(name).unwrap().mail);
+        mail.into_iter().map(|m| m.text).collect()
     }
 
     pub fn stopping(&self, name: &str) -> bool {
@@ -122,6 +130,11 @@ impl Hub {
     /// Until there is mail or the agent has to stop. False if the time is up first.
     pub async fn wait(&self, name: &str, limit: Duration) -> bool {
         self.wait_for(name, limit, |m| m.stopping || !m.mail.is_empty()).await
+    }
+
+    /// The same, but only for mail that may interrupt commands.
+    pub async fn wait_for_interrupt(&self, name: &str) {
+        self.wait_for(name, FOREVER, |m| m.stopping || m.mail.iter().any(|m| m.interrupts)).await;
     }
 
     pub async fn wait_for_stop(&self, name: &str, limit: Duration) -> bool {
@@ -150,7 +163,7 @@ impl Hub {
         member.running = !member.mail.is_empty();
         let done = !member.running;
         if let Some(report) = report {
-            inner.post(MAIN, report);
+            inner.post(MAIN, report, true);
         }
         done
     }
@@ -213,7 +226,7 @@ impl Hub {
             Deliver::Mail => {
                 let text = outcome.unwrap_or_else(|e| e);
                 let seconds = job.started.elapsed().as_secs();
-                inner.post(&job.owner, format!("[Job {id} ended after {seconds} s: {}]\n{text}", job.command));
+                inner.post(&job.owner, format!("[Job {id} ended after {seconds} s: {}]\n{text}", job.command), true);
             }
         }
     }
@@ -244,12 +257,14 @@ impl Hub {
     }
 
     /// What an agent has to know about the others and its jobs. Empty if there is nothing.
-    pub fn overview(&self, name: &str) -> String {
+    /// `costs` has what each subagent spent, in words.
+    pub fn overview(&self, name: &str, costs: &BTreeMap<String, String>) -> String {
         let inner = self.inner.lock().unwrap();
         let mut lines = vec![];
         if name == MAIN {
             for (agent, member) in inner.members.iter().filter(|(n, _)| *n != MAIN) {
-                lines.push(format!("- agent {agent}: {}", if member.active() { "running" } else { "done, send_message continues it" }));
+                let state = if member.active() { "running" } else { "done, send_message continues it" };
+                lines.push(format!("- agent {agent}: {state}{}", costs.get(agent).map(|c| format!(", {c}")).unwrap_or_default()));
             }
         }
         for (id, job) in inner.jobs.iter().filter(|(_, j)| j.owner == name) {

@@ -3,7 +3,7 @@
 //! The main agent and each subagent run this at the same time, and share what is in `Shared`.
 
 use std::{
-    collections::{BTreeMap, BTreeSet}, fs::File, future::Future, io::Write, path::{Path, PathBuf}, pin::{Pin, pin},
+    collections::BTreeMap, fs::File, future::Future, io::Write, path::{Path, PathBuf}, pin::{Pin, pin},
     sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     container::{Container, send},
-    hub::{Hub, MAIN, Outcome},
+    hub::{FOREVER, Hub, MAIN, Outcome},
     model::{Failure, Image, Message, Provider, Reply, Stop, Tool, ToolCall, ToolResult, Usage},
     tools,
 };
@@ -26,9 +26,10 @@ const MAX_CUT_OFF: u32 = 3; // In a row.
 const GRACE: Duration = Duration::from_secs(1);
 /// How long the main agent may do nothing while others work, before it hears how things are.
 const MAX_QUIET: Duration = Duration::from_secs(600);
-const FOREVER: Duration = Duration::from_secs(1 << 30);
 const SYSTEM: &str = "Your tools act in the task's container, as described in the task. \
     Use them for everything, including reading and writing files.";
+const COST_LIMIT: &str = "You have spent the money you were given. This is your last message, so don't use tools. \
+    Write down what you found, how sure you are, what is left to do, and where your files are.";
 const SUMMARIZE: &str = "This conversation is getting too long and will be shortened. Don't use tools now. \
     Write down everything you need to go on with the task: what you found out, with exact addresses, values \
     and file paths, what you tried and why it failed, what is running, and what you planned next. Your next \
@@ -51,7 +52,20 @@ pub struct Ledger {
     pub spent_usd: f64,
     /// The number of the last job.
     pub jobs: u64,
-    pub subagents: BTreeSet<String>,
+    pub subagents: BTreeMap<String, Account>,
+}
+
+/// What a subagent spent in all stages, and may spend.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Account {
+    spent_usd: f64,
+    max_usd: Option<f64>,
+}
+
+impl Account {
+    fn is_empty(&self) -> bool {
+        self.max_usd.is_some_and(|max| self.spent_usd >= max)
+    }
 }
 
 pub struct Shared {
@@ -62,6 +76,8 @@ pub struct Shared {
     pub max_output: u64,
     pub compact_at: u64,
     pub budget_usd: Option<f64>,
+    /// Bedrock has no costs without `prices`.
+    pub costs_known: bool,
     pub time_limit: Duration,
     pub until_solved: bool,
     pub retry_seconds: f64,
@@ -114,6 +130,8 @@ enum End {
     Budget,
     /// The main agent stopped this subagent.
     Stopped,
+    /// This subagent reached its own limit. It has the text that it wrote then.
+    CostLimit(String),
 }
 
 /// The model ended its turn.
@@ -153,6 +171,21 @@ impl Shared {
         format!("{} h {} min", left / 3600, left % 3600 / 60)
     }
 
+    /// What a subagent spent, in words. Empty if we don't know.
+    fn cost(&self, account: &Account) -> String {
+        match account.max_usd {
+            _ if !self.costs_known => String::new(),
+            Some(max) => format!("${:.2} of its ${max:.2} spent", account.spent_usd),
+            None => format!("${:.2} spent", account.spent_usd),
+        }
+    }
+
+    fn overview(&self, name: &str) -> String {
+        let accounts = self.ledger.lock().unwrap().subagents.clone();
+        let costs = accounts.iter().map(|(name, a)| (name.clone(), self.cost(a))).filter(|(_, cost)| !cost.is_empty()).collect();
+        self.hub.overview(name, &costs)
+    }
+
     /// Stop all subagents and everything that agents started with `bash`.
     async fn stop_all(&self) -> Result<()> {
         self.hub.stop_all();
@@ -190,7 +223,9 @@ impl Agent {
         let session = if main { shared.session.clone() } else { format!("{}-{name}", shared.session) };
         let system = if main { SYSTEM.into() } else {
             format!("{SYSTEM}\n\nYou are the subagent {name:?}. You share the container with the main agent and other \
-                subagents, so don't change or stop what isn't yours. When you end your turn, your last \
+                subagents, so don't change or stop what isn't yours. Your commands start in your own folder, \
+                `~/research/{name}`. Keep your files there. You can read the others' files, but copy one before you \
+                change it. Only the main agent changes `~/submission`, unless it asks you to. When you end your turn, your last \
                 message goes to the main agent, which sees nothing else of your work. So put in it what you found, \
                 how sure you are, and where your files are.")
         };
@@ -208,14 +243,14 @@ impl Agent {
         let mut text = instruction.clone();
         if shared.hub.limit > 0 {
             let names = shared.ledger.lock().unwrap().subagents.clone();
-            for name in &names {
+            for name in names.keys() {
                 if let Some(talk) = load(&shared.file(name))? && shared.hub.join(name, false).is_ok() {
                     shared.launch(name, talk, None);
                 }
             }
             if !names.is_empty() {
                 text += &format!("\n\nAll background jobs and subagents were stopped before this stage. \
-                    You can continue the subagents with send_message: {}.", Vec::from_iter(names).join(", "));
+                    You can continue the subagents with send_message: {}.", Vec::from_iter(names.into_keys()).join(", "));
             }
         }
         agent.talk.instructions.push(instruction);
@@ -227,7 +262,7 @@ impl Agent {
                 shared.report.lock().unwrap().refusal = Some(why);
                 "refused".into()
             }
-            Err(End::Stopped) => bail!("the main agent was stopped"),
+            Err(End::Stopped | End::CostLimit(_)) => bail!("only subagents end like this"),
         };
         if let Err(error) = shared.stop_all().await {
             shared.log(MAIN, json!({"type": "error", "error": format!("stopping the jobs: {error:#}")}))?;
@@ -264,7 +299,7 @@ impl Agent {
             if !solved && shared.hub.busy() {
                 if !shared.hub.wait(MAIN, MAX_QUIET).await {
                     self.push(Message::User(format!(
-                        "{status} No mail came for a while. Still there:\n{}", shared.hub.overview(MAIN))))?;
+                        "{status} No mail came for a while. Still there:\n{}", shared.overview(MAIN))))?;
                 }
                 continue;
             }
@@ -308,8 +343,16 @@ impl Agent {
             let killed = shared.container.kill(&shared.hub.abandon_jobs(Some(&self.name))).await;
             let name = &self.name;
             let mut refusal = None;
+            let account = shared.ledger.lock().unwrap().subagents.get(name).copied().unwrap_or_default();
+            let cost = match shared.cost(&account) {
+                cost if cost.is_empty() => cost,
+                cost => format!(", {cost}"),
+            };
             let news = match result {
-                Ok(Ok(turn)) => Some(format!("[Agent {name} is done]\n{}", tools::shorten(&turn.text, tools::MAX_OUTPUT))),
+                Ok(Ok(turn)) => Some(format!("[Agent {name} is done{cost}]\n{}", tools::shorten(&turn.text, tools::MAX_OUTPUT))),
+                Ok(Err(End::CostLimit(text))) => Some(format!(
+                    "[Agent {name} reached its cost limit{cost}. send_message with add_cost_usd continues it]\n{}",
+                    tools::shorten(&text, tools::MAX_OUTPUT))),
                 Ok(Err(End::Stopped)) => None,
                 Ok(Err(End::Budget)) => Some(format!("[Agent {name} ended: the budget is spent]")),
                 Ok(Err(End::Refused(why))) => {
@@ -343,6 +386,28 @@ impl Agent {
             let mail = shared.hub.take_mail(&self.name);
             if !mail.is_empty() {
                 self.push(Message::Mail(mail.join("\n\n")))?;
+            }
+            if self.out_of_money() {
+                self.push(Message::User(COST_LIMIT.into()))?;
+                let mut text = "(It wrote nothing at its end.)".to_string();
+                match self.ask(None).await? {
+                    Ok(Some(reply)) => {
+                        let results: Vec<ToolResult> = reply.calls.iter().map(|c| ToolResult {
+                            id: c.id.clone(), error: true, image: None, text: "Not run: your money is spent.".into(),
+                        }).collect();
+                        self.talk.messages.push(Message::Assistant(reply.message));
+                        if !results.is_empty() {
+                            self.talk.messages.push(Message::Tools(results));
+                        }
+                        self.save()?;
+                        if !reply.text.trim().is_empty() {
+                            text = reply.text;
+                        }
+                    }
+                    Ok(None) => {} // Too long. It is shortened if the agent continues.
+                    Err(end) => return Ok(Err(end)),
+                }
+                return Ok(Err(End::CostLimit(text)));
             }
             if self.talk.tokens > shared.compact_at
                 && let Err(end) = self.compact().await?
@@ -453,10 +518,8 @@ impl Agent {
                 },
                 (Some(input), "stop") => self.stop(input).await,
                 (Some(input), "spawn_agent") if self.name == MAIN && shared.hub.limit > 0 => self.spawn(input),
-                (Some(input), "send_message") if shared.hub.limit > 0 => (|| {
-                    let (to, text) = (tools::string(input, "to")?, tools::string(input, "text")?);
-                    shared.hub.message(&self.name, to, text).map(|()| "Sent.".into())
-                })(),
+                (Some(input), "send_message") if shared.hub.limit > 0 => self.send_message(input),
+                (Some(_), "status") if self.name == MAIN && shared.hub.limit > 0 => Ok(self.status()),
                 (_, name) => Err(format!("There is no tool {name:?}.")),
             };
             outcomes.insert(i, outcome);
@@ -473,7 +536,7 @@ impl Agent {
 
         let waited_for_jobs = !jobs.is_empty();
         let mut interrupted = pin!(async {
-            shared.hub.wait(&self.name, FOREVER).await;
+            shared.hub.wait_for_interrupt(&self.name).await;
             if !shared.hub.stopping(&self.name) {
                 tokio::time::sleep(GRACE).await;
             }
@@ -508,7 +571,7 @@ impl Agent {
             } else if shared.hub.wait(&self.name, Duration::from_secs(seconds)).await {
                 "Mail came.".into()
             } else {
-                format!("No mail came in {seconds} s. Still there:\n{}", shared.hub.overview(&self.name))
+                format!("No mail came in {seconds} s. Still there:\n{}", shared.overview(&self.name))
             };
             outcomes.extend(waits.iter().map(|w| (w.0, Ok(text.clone()))));
         }
@@ -525,10 +588,7 @@ impl Agent {
     #[allow(clippy::type_complexity)]
     fn start_job(&self, input: &Value) -> Result<(u64, Option<tokio::sync::oneshot::Receiver<Outcome>>), String> {
         let command = tools::string(input, "command")?.to_string();
-        let background = match &input["background"] {
-            Value::Null => false,
-            value => value.as_bool().ok_or("`background` has to be true or false.")?,
-        };
+        let background = tools::flag(input, "background", false)?;
         let seconds = if background {
             tools::seconds(input, 3600, tools::MAX_BACKGROUND_SECONDS)?
         } else {
@@ -542,8 +602,10 @@ impl Agent {
         };
         shared.save_ledger().map_err(|e| format!("{e:#}"))?;
         let receiver = shared.hub.start_job(id, &self.name, &command, background).ok_or("The main agent stopped you.")?;
+        // Relative to the home directory. The research folder is saved with the results.
+        let folder = if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) };
         tokio::spawn(async move {
-            let outcome = tools::bash(&shared.container, id, &command, seconds).await;
+            let outcome = tools::bash(&shared.container, id, &folder, &command, seconds).await;
             shared.hub.finish_job(id, outcome);
         });
         Ok((id, (!background).then_some(receiver)))
@@ -571,6 +633,50 @@ impl Agent {
         Ok(format!("{target} and its jobs are stopped. send_message continues it."))
     }
 
+    fn status(&self) -> String {
+        let shared = &self.shared;
+        let mut lines = vec![format!("{} left.", shared.time_left())];
+        if shared.costs_known {
+            let spent = shared.ledger.lock().unwrap().spent_usd;
+            let budget = shared.budget_usd.map(|b| format!(" of ${b:.2}")).unwrap_or_default();
+            lines.push(format!("${spent:.2}{budget} spent by all agents together, you included."));
+        }
+        lines.push(match shared.overview(MAIN) {
+            list if list.is_empty() => "No subagents and no background jobs.".into(),
+            list => list,
+        });
+        lines.join("\n")
+    }
+
+    fn send_message(&self, input: &Value) -> Outcome {
+        let shared = &self.shared;
+        let (to, text) = (tools::string(input, "to")?, tools::string(input, "text")?);
+        let interrupts = tools::flag(input, "interrupt", true)?;
+        let more = if self.name == MAIN { tools::dollars(input, "add_cost_usd")? } else { None };
+        let old = shared.ledger.lock().unwrap().subagents.get(to).copied();
+        if let Some(mut account) = old {
+            if let (Some(max), Some(more)) = (&mut account.max_usd, more) {
+                *max += more;
+            }
+            if account.is_empty() {
+                return Err(format!("{to} has spent its money ({}). Only the main agent can give it more, with add_cost_usd.",
+                    shared.cost(&account)));
+            }
+        }
+        shared.hub.message(&self.name, to, text, interrupts)?;
+        if let Some(more) = more {
+            if let Some(max) = shared.ledger.lock().unwrap().subagents.get_mut(to).and_then(|a| a.max_usd.as_mut()) {
+                *max += more;
+            }
+            shared.save_ledger().map_err(|e| format!("{e:#}"))?;
+        }
+        Ok("Sent.".into())
+    }
+
+    fn out_of_money(&self) -> bool {
+        self.shared.ledger.lock().unwrap().subagents.get(&self.name).is_some_and(Account::is_empty)
+    }
+
     fn spawn(&self, input: &Value) -> Outcome {
         let shared = &self.shared;
         let (name, instructions) = (tools::string(input, "name")?, tools::string(input, "instructions")?);
@@ -579,8 +685,12 @@ impl Agent {
         if !name.starts_with(|c: char| c.is_ascii_lowercase()) || name.len() > 32 || !name.chars().all(valid) {
             return Err("`name` has to be 1 to 32 lowercase letters, digits and hyphens, and start with a letter.".into());
         }
+        let max_usd = tools::dollars(input, "max_cost_usd")?;
+        if max_usd.is_some() && !shared.costs_known {
+            return Err("The costs aren't known here, so max_cost_usd can't be used.".into());
+        }
         shared.hub.join(name, true)?;
-        shared.ledger.lock().unwrap().subagents.insert(name.into());
+        shared.ledger.lock().unwrap().subagents.insert(name.into(), Account { spent_usd: 0.0, max_usd });
         let text = format!(
             "# Background: the main agent's task\n\nThis is what the main agent was asked. Its rules are yours too, but \
              do only your part, which is below.\n\n<task>\n{}\n</task>\n\nThere are {} left for all of it.\n\n# Your part\n\n\
@@ -675,7 +785,7 @@ impl Agent {
         let task = self.talk.instructions.join("\n\n");
         self.talk.messages.clear();
         self.talk.tokens = 0;
-        let running = match self.shared.hub.overview(&self.name) {
+        let running = match self.shared.overview(&self.name) {
             list if list.is_empty() => list,
             list => format!("\n\nRight now there are:\n{list}"),
         };
@@ -706,7 +816,13 @@ impl Agent {
                 report.subagents.entry(self.name.clone()).or_default().usage.add(usage);
             }
         }
-        self.shared.ledger.lock().unwrap().spent_usd += usage.cost_usd.unwrap_or(0.0);
+        {
+            let (mut ledger, cost) = (self.shared.ledger.lock().unwrap(), usage.cost_usd.unwrap_or(0.0));
+            ledger.spent_usd += cost;
+            if let Some(account) = ledger.subagents.get_mut(&self.name) {
+                account.spent_usd += cost;
+            }
+        }
         self.shared.save_ledger()
     }
 
