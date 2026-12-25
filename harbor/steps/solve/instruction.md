@@ -55,5 +55,12 @@ Nothing else counts, and there is no partial credit.
 Both results count, and the first can't get worse later. So solve first, and take notes on
 what could be faster.
 
+## Exploring
+
+- Before you commit to a route, survey the game's main systems for different kinds of bugs.
+- Keep at least two independent approaches open until real inputs give you control of the
+  program counter. Two ways to use the same bug count as one approach.
+- When a route stalls, compare it with the others again before you put more time into it.
+
 Nobody will answer questions. Choose your own approach, and keep going
 until `acekit grade` reports `"solved": true` or your time runs out.

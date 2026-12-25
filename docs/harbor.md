@@ -58,10 +58,13 @@ The agent gets two stages in the same container, using Harbor's multi-step tasks
 ## The prompt
 
 `harbor/steps/<stage>/instruction.md` is what the agent reads. It gives the goal, environment, rules
-and grading, and no advice on how to find bugs or organize the work, like most
-benchmarks. Such advice helps some models and hurts others, so runs with it must be
-reported separately. The [Claude Code prompt](claude-code-prompt.md) has a lot of it, and
-is for informal runs.
+and grading. Its only advice on method is a few lines in the `solve` stage: survey first, and keep
+independent approaches open. They were added after two Castlevania runs spent most of their
+time on one bug. Whether they help is not measured yet.
+
+Keep further advice out: it helps some models and hurts others. Runs with different prompts
+aren't comparable, so report them separately. The [Claude Code prompt](claude-code-prompt.md)
+has a lot more advice, and is for informal runs.
 
 ## Our harness
 
