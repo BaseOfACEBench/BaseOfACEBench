@@ -57,6 +57,9 @@ checked that it is true.
 3. Save its JSON file as `~/.config/ace-upload/client_secret.json`.
 4. The first `--upload` opens a browser. Sign in, then choose the channel.
 
+`nix run .#upload -- --check-sign-in` says whether that sign-in still works. If not, the next
+`--upload` opens the browser again.
+
 The sign-in is kept in `~/.config/ace-upload/token.json`. It can upload videos but
 not read or delete them. YouTube only accepts videos longer than 15 minutes from
 [verified accounts](https://support.google.com/youtube/answer/71673).

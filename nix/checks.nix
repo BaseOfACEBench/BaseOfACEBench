@@ -68,7 +68,10 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
 # One video frame per input frame, with audio, and an honest verdict on failure.
 // perConsole "render" (c: t: pkgs.runCommand "check-${c}-render"
-  { nativeBuildInputs = [ ace.renderer ace.uploader pkgs.ffmpeg-headless pkgs.jq ]; }
+  {
+    nativeBuildInputs = [ ace.renderer ace.uploader pkgs.ffmpeg-headless pkgs.jq ];
+    SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"; # The uploader needs some to start.
+  }
   ''
     # The first GBA frame is short, so a video can be one frame off.
     count() { ffprobe -v error -select_streams v -show_entries stream=nb_frames -of csv=p=0 "$1"; }
@@ -168,6 +171,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
 // {
   harness = self.packages.${pkgs.stdenv.hostPlatform.system}.harness;
+  upload = self.packages.${pkgs.stdenv.hostPlatform.system}.upload;
   bk2 = pkgs.runCommand "check-bk2" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_bk2.py} && touch $out
   '';
@@ -203,8 +207,8 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     touch $out
   '';
 
-  # Titles, descriptions and chapters. Also that the uploader starts.
-  video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader ]; } ''
+  # The old uploader's titles, descriptions and chapters. Also that the uploader starts.
+  video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader-python ]; } ''
     PYTHONPATH=${../src} python3 ${../tests/test_video.py}
     ace-upload --help > /dev/null && touch $out
   '';

@@ -62,8 +62,10 @@ let
     '';
   };
 
-  # Publishing. Separate, so that nothing else here has access to accounts.
-  uploader = pkgs.writeShellApplication {
+  uploader = import ./upload.nix { inherit pkgs; };
+
+  # The old one in Python, until the new one has uploaded a real video.
+  uploader-python = pkgs.writeShellApplication {
     name = "ace-upload";
     text = ''exec ${python.withPackages (p: [ acekit-lib p.google-api-python-client p.google-auth-oauthlib p.requests ])}/bin/python -m acekit.upload "$@"'';
   };
@@ -133,7 +135,7 @@ let
   '';
 in
 {
-  inherit bizhawk kit acekit acekit-lib renderer uploader env python armBinutils m68kBinutils;
+  inherit bizhawk kit acekit acekit-lib renderer uploader uploader-python env python armBinutils m68kBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };

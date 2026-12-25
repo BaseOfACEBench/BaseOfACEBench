@@ -1,0 +1,21 @@
+[package]
+name = "ace-upload"
+version = "0.1.0"
+edition = "2024"
+description = "Uploads a rendered BaseOfACEBench solve to YouTube"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+getrandom = "0.3"
+reqwest = { version = "0.13", features = ["blocking", "form", "json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+tar = "0.4"
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+
+[profile.release]
+strip = true
