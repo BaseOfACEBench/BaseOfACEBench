@@ -10,6 +10,8 @@ use crate::{bedrock::Bedrock, openrouter::OpenRouter};
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Message {
     User(String),
+    /// From other agents and jobs. To the provider, it comes from the user.
+    Mail(String),
     /// The provider's own message, sent back unchanged. It holds the model's reasoning, which
     /// providers sign or encrypt, so nothing in it may be edited.
     Assistant(Value),
@@ -61,6 +63,18 @@ pub struct Usage {
     pub cache_write: u64,
     pub output: u64,
     pub cost_usd: Option<f64>,
+}
+
+impl Usage {
+    pub fn add(&mut self, other: Usage) {
+        self.input += other.input;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        self.output += other.output;
+        if let Some(cost) = other.cost_usd {
+            self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
+        }
+    }
 }
 
 pub struct Reply {
@@ -124,10 +138,10 @@ impl Provider {
 
     /// One request, without retries. Also returns the raw answer, for the log.
     pub async fn ask(
-        &self, system: &str, tools: &[Tool], messages: &[Message], max_output: u64,
+        &self, session: &str, system: &str, tools: &[Tool], messages: &[Message], max_output: u64,
     ) -> (Value, Result<Reply, Failure>) {
         let request = match self {
-            Provider::OpenRouter(p) => Ok(p.request(p.body(system, tools, messages, max_output))),
+            Provider::OpenRouter(p) => Ok(p.request(p.body(session, system, tools, messages, max_output))),
             Provider::Bedrock(p) => p.request(p.body(system, tools, messages, max_output)).await,
         };
         let sent = match request {

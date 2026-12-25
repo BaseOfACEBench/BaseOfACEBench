@@ -84,8 +84,19 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 | OpenRouter | `openrouter/<its name>` | `OPENROUTER_API_KEY` | `upstream`: the one company that may serve the model, by OpenRouter's short name. Otherwise it could change during a run |
 | Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
 
-- **Tools:** `bash` and `view_image`, in the container. Calls made together run at the same time. There
-  are no subagents. Models that can't see images only get `bash`.
+- **Tools:** `bash` and `view_image` act in the container. `wait` and `stop` are for background jobs.
+  `spawn_agent` and `send_message` are for subagents. Calls made together run at the same time. Models
+  that can't see images don't get `view_image`.
+- **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends.
+- **Subagents** have the same model and container, and their own conversation. At most 4 run at the same time
+  (`subagents`, 0 for none). They get the task's text and the main agent's instructions, and can't start agents
+  themselves. One that is done keeps its conversation, and a message continues it, also in the next stage.
+- **Mail** has job outputs, messages and what subagents write at their end. An agent gets it before
+  its next request to the model. It also ends any waiting for commands: after 1 second, those that still
+  run go to the background. So no command or subagent can block an agent that has mail. Only
+  a request to the model and the grading at a stop aren't interrupted.
+- **Stopping** a job ends its processes in the container. A stopped subagent ends its jobs too, but
+  a request to the model that it is waiting for is finished and paid. When a stage ends, everything is stopped.
 - **Reasoning** goes back to the model exactly as the provider sent it.
 - **Long conversations** are shortened the same way for every model. At 200,000 tokens (`compact_at`), or
   less if the model's context is small, the model writes notes. They replace the conversation, and only the
@@ -95,11 +106,13 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 - **Errors** are tried again, with waits of up to 10 minutes. 8 in a row end the run with an error, which is
   not a failed attempt by the model.
 - **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
-- **Early stops, time and budget** work as described for Claude Code below. The budget is checked before
-  each request, so the last one can go a little over.
+- **Early stops, time and budget** work as described for Claude Code below. The budget is for all agents
+  together, and checked before each request, so the last ones can go a little over. Requests that subagents
+  are waiting for when the stage ends are missing in the cost. A main agent that ends its turn while jobs or
+  subagents run hasn't stopped: it gets the next mail, or after 10 minutes without any, a list of what runs.
 - `extra` adds anything to each request, for settings that only one model has.
 - The trial's `result.json` has the settings, cost, stops, retries and the models that answered. Every step
-  is in the trial's `agent/ace-<stage>.jsonl`.
+  is in the trial's `agent/ace-<stage>.jsonl`, with the `agent` that made it.
 
 To work on it: `nix develop .#harness`, then `cargo test` in `harness/`. The tests use a pretend provider.
 The program doesn't depend on Harbor. It talks to whoever starts it in lines of JSON, as described in

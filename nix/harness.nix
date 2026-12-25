@@ -2,7 +2,7 @@
 { pkgs }:
 pkgs.rustPlatform.buildRustPackage {
   pname = "ace-harness";
-  version = "0.1.0";
+  version = "0.2.0";
   src = pkgs.lib.fileset.toSource {
     root = ../harness;
     fileset = pkgs.lib.fileset.unions [ ../harness/Cargo.toml ../harness/Cargo.lock ../harness/src ../harness/tests ];

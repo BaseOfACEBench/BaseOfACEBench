@@ -1,7 +1,7 @@
 //! The task's container. Whoever started this program runs the commands there and answers on
 //! standard input, so this program needs no access to the container or to a container engine.
 
-use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
+use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::Duration};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -17,6 +17,8 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 pub struct Container {
     waiting: Waiting,
     next: AtomicU64,
+    /// Has the process ID of each job, to stop it.
+    folder: String,
 }
 
 pub struct Output {
@@ -26,7 +28,7 @@ pub struct Output {
 }
 
 impl Container {
-    pub fn new(mut input: Lines<BufReader<Stdin>>) -> Self {
+    pub fn new(mut input: Lines<BufReader<Stdin>>, session: &str) -> Self {
         let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
         let answers = waiting.clone();
         tokio::spawn(async move {
@@ -40,16 +42,23 @@ impl Container {
             }
             answers.lock().unwrap().take(); // Nobody will answer, so all requests fail.
         });
-        Self { waiting, next: AtomicU64::new(1) }
+        Self { waiting, next: AtomicU64::new(1), folder: format!("/tmp/{session}") }
     }
 
-    async fn request(&self, mut request: Value) -> Result<Value> {
+    /// Whoever started this program has its own time limit. This one is for when that fails.
+    async fn request(&self, mut request: Value, seconds: u64) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         request["id"] = id.into();
         let (sender, answer) = oneshot::channel();
         self.waiting.lock().unwrap().as_mut().context("lost the container")?.insert(id, sender);
         send(&request);
-        let answer = answer.await.context("lost the container")?;
+        let Ok(answer) = tokio::time::timeout(Duration::from_secs(seconds), answer).await else {
+            if let Some(waiting) = self.waiting.lock().unwrap().as_mut() {
+                waiting.remove(&id);
+            }
+            bail!("no answer from the container");
+        };
+        let answer = answer.context("lost the container")?;
         match answer["error"].as_str() {
             Some(error) => Err(anyhow!("{error}")),
             None => Ok(answer),
@@ -58,14 +67,38 @@ impl Container {
 
     /// Run a command, and end it in the container too when its time is up.
     pub async fn exec(&self, command: &str, seconds: u64) -> Result<Output> {
-        let command = format!("timeout -k 5 {seconds} bash -c '{}'", command.replace('\'', r"'\''"));
-        let answer = self.request(json!({"exec": command, "timeout_seconds": seconds + 30})).await?;
+        self.exec_raw(&limited(command, seconds), seconds).await
+    }
+
+    /// The same, but `kill` can end it.
+    pub async fn exec_job(&self, id: u64, command: &str, seconds: u64) -> Result<Output> {
+        let (folder, command) = (&self.folder, limited(command, seconds));
+        self.exec_raw(&format!("mkdir -p {folder}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
+    }
+
+    /// End jobs with everything they started, and wait until they are gone. `timeout` passes the
+    /// signal on to its process group, and kills what is left after 5 seconds.
+    pub async fn kill(&self, jobs: &[u64]) -> Result<()> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        let jobs: Vec<String> = jobs.iter().map(u64::to_string).collect();
+        let (folder, jobs) = (&self.folder, jobs.join(" "));
+        // A job that just started may not have written its file yet.
+        self.exec(&format!("mkdir -p {folder}; cd {folder}; \
+            for j in {jobs}; do for i in $(seq 30); do test -s $j && break; sleep 0.1; done; done; \
+            p=$(cat {jobs}); kill $p; for i in $(seq 100); do kill -0 $p || break; sleep 0.1; done"), 60).await?;
+        Ok(())
+    }
+
+    async fn exec_raw(&self, command: &str, seconds: u64) -> Result<Output> {
+        let answer = self.request(json!({"exec": command, "timeout_seconds": seconds + 30}), seconds + 60).await?;
         let text = |name: &str| answer[name].as_str().unwrap_or("").to_string();
         Ok(Output { stdout: text("stdout"), stderr: text("stderr"), code: answer["code"].as_i64().unwrap_or(-1) })
     }
 
     pub async fn image(&self, path: &str) -> Result<Image> {
-        let answer = self.request(json!({"read": path})).await?;
+        let answer = self.request(json!({"read": path}), 120).await?;
         let data = BASE64_STANDARD.decode(answer["base64"].as_str().unwrap_or(""))?;
         let format = if data.starts_with(b"\x89PNG") {
             "png"
@@ -79,6 +112,10 @@ impl Container {
         }
         Ok(Image { format: format.into(), base64: BASE64_STANDARD.encode(data) })
     }
+}
+
+fn limited(command: &str, seconds: u64) -> String {
+    format!("timeout -k 5 {seconds} bash -c '{}'", command.replace('\'', r"'\''"))
 }
 
 /// One line of JSON to whoever started this program.

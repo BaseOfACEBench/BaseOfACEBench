@@ -1,80 +1,121 @@
-//! The two tools that every model gets.
+//! The tools that every model gets. `Agent::act` runs them.
 
 use serde_json::{Value, json};
 
-use crate::{container::Container, model::{Tool, ToolCall, ToolResult}};
+use crate::{container::Container, hub::Outcome, model::Tool};
 
-const MAX_OUTPUT: usize = 30_000;
-const MAX_SECONDS: u64 = 3600;
+pub const MAX_OUTPUT: usize = 30_000;
+/// For commands that an agent waits for, and for `wait`.
+pub const MAX_SECONDS: u64 = 3600;
+pub const MAX_BACKGROUND_SECONDS: u64 = 12 * 3600;
 
-pub fn list(images: bool) -> Vec<Tool> {
-    let mut tools = vec![Tool {
-        name: "bash",
-        description: "Run a shell command in the task's container and return its output.\n\n\
+/// For the main agent or a subagent. `subagents` is whether there can be any.
+pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
+    let tool = |name, description, parameters| Tool { name, description, parameters };
+    let mut tools = vec![tool(
+        "bash",
+        "Run a shell command in the task's container and return its output.\n\n\
             Each call is a new shell, starting in the home directory. Calls made together run at the \
-            same time. For slow work, raise timeout_seconds (at most 3600), or start it in the \
-            background with its output in a file: `nohup ... > log 2>&1 &`.",
-        parameters: json!({
+            same time. With `background`, the call returns at once and you can go on. The output then comes \
+            as mail when the command ends. To see it earlier, send it to a file. If mail comes while you wait for a \
+            command, the command goes on in the background, so that you can read the mail.",
+        json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_seconds": {"type": "integer", "description": "120 if left out"},
+                "timeout_seconds": {"type": "integer", "description": "When to end the command. 120 if left out, \
+                    at most 3600. In the background, 3600 if left out and at most 43200"},
+                "background": {"type": "boolean"},
             },
             "required": ["command"],
         }),
-    }];
+    )];
     if images {
-        tools.push(Tool {
-            name: "view_image",
-            description: "Look at a PNG or JPEG file in the task's container, such as a screenshot.",
-            parameters: json!({
+        tools.push(tool(
+            "view_image",
+            "Look at a PNG or JPEG file in the task's container, such as a screenshot.",
+            json!({
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
                 "required": ["path"],
             }),
-        });
+        ));
+    }
+    tools.push(tool(
+        "wait",
+        "Do nothing until mail comes: the output of a background job, or a message from another agent. \
+            Mail also reaches you while you work, so only use this when you have nothing else to do.",
+        json!({
+            "type": "object",
+            "properties": {"timeout_seconds": {"type": "integer", "description": "600 if left out, at most 3600"}},
+        }),
+    ));
+    tools.push(tool(
+        "stop",
+        if main && subagents {
+            "Stop a background job by its number, or a subagent and its jobs by its name."
+        } else {
+            "Stop a background job by its number."
+        },
+        json!({
+            "type": "object",
+            "properties": {"target": {"type": "string"}},
+            "required": ["target"],
+        }),
+    ));
+    if subagents && main {
+        tools.push(tool(
+            "spawn_agent",
+            "Start a subagent, which works at the same time as you. It has the same model, tools and container, \
+                but can't start agents. It sees the task you were given and your instructions, and nothing else of \
+                this conversation. What it writes at its end comes to you as mail. After that, it still \
+                knows what it did, and a message continues it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Lowercase letters, digits and hyphens"},
+                    "instructions": {"type": "string"},
+                },
+                "required": ["name", "instructions"],
+            }),
+        ));
+    }
+    if subagents {
+        tools.push(tool(
+            "send_message",
+            "Send a message to another agent by its name. The main agent is `main`. It gets the message soon, also while \
+                it waits for a command. This doesn't wait for an answer, which comes as mail.",
+            json!({
+                "type": "object",
+                "properties": {"to": {"type": "string"}, "text": {"type": "string"}},
+                "required": ["to", "text"],
+            }),
+        ));
     }
     tools
 }
 
-pub async fn run(container: &Container, call: &ToolCall, images: bool) -> ToolResult {
-    let mut image = None;
-    let result = match (&call.input, call.name.as_str()) {
-        (None, _) => Err("The arguments are not valid JSON, so nothing was run.".to_string()),
-        (Some(input), "bash") => bash(container, input).await,
-        (Some(input), "view_image") if images => match input["path"].as_str() {
-            None => Err("`path` has to be a string.".into()),
-            Some(path) => match container.image(path).await {
-                Ok(data) => {
-                    image = Some(data);
-                    Ok(format!("[image: {path}]"))
-                }
-                Err(e) => Err(format!("{e:#}")),
-            },
-        },
-        (_, name) => Err(format!("There is no tool {name:?}.")),
-    };
-    let error = result.is_err();
-    let mut text = result.unwrap_or_else(|e| e);
-    if text.trim().is_empty() {
-        text = "(no output)".into(); // Some providers refuse blank texts.
-    }
-    ToolResult { id: call.id.clone(), text, error, image }
+pub fn string<'a>(input: &'a Value, name: &str) -> Result<&'a str, String> {
+    input[name].as_str().ok_or_else(|| format!("`{name}` has to be a string."))
 }
 
-async fn bash(container: &Container, input: &Value) -> Result<String, String> {
-    let Some(command) = input["command"].as_str() else {
-        return Err("`command` has to be a string.".into());
-    };
+pub fn seconds(input: &Value, default: u64, max: u64) -> Result<u64, String> {
     let seconds = match &input["timeout_seconds"] {
-        Value::Null => 120,
+        Value::Null => default,
         value => value.as_f64().ok_or("`timeout_seconds` has to be a number.")? as u64,
     };
-    let output = container.exec(command, seconds.clamp(1, MAX_SECONDS)).await.map_err(|e| format!("{e:#}"))?;
+    Ok(seconds.clamp(1, max))
+}
+
+pub async fn bash(container: &Container, job: u64, command: &str, seconds: u64) -> Outcome {
+    let output = container.exec_job(job, command, seconds).await.map_err(|e| format!("{e:#}"))?;
     let parts: Vec<&str> = [&output.stdout, &output.stderr].into_iter().map(|t| t.as_str()).filter(|t| !t.is_empty()).collect();
     let mut text = shorten(&parts.join("\n"), MAX_OUTPUT);
     if output.code != 0 {
         text += &format!("\n[exit code {}]", output.code);
+    }
+    if text.trim().is_empty() {
+        text = "(no output)".into(); // Some providers refuse blank texts.
     }
     Ok(text)
 }

@@ -1,4 +1,6 @@
 //! Runs the real program against a pretend provider and a pretend container.
+//!
+//! The container really runs commands that contain `#REAL`, and those that stop jobs.
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -22,15 +24,18 @@ struct Run {
     folder: PathBuf,
 }
 
-/// Answers each request with the next of `answers`: a status and a body.
+type Answers = Vec<(u16, Value)>;
+
+/// Answers each request with the next of `answers`: a status and a body. Subagents have their own.
 #[allow(clippy::type_complexity)]
-fn serve(answers: Vec<(u16, Value)>) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+fn serve(answers: Answers, subagents: Vec<(&'static str, Answers)>) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(vec![]));
     let log = seen.clone();
     thread::spawn(move || {
         let mut answers = answers.into_iter();
+        let mut subagents: Vec<_> = subagents.into_iter().map(|(name, a)| (name, a.into_iter())).collect();
         for stream in listener.incoming() {
             let mut stream = BufReader::new(stream.unwrap());
             let (mut head, mut length) = (String::new(), 0);
@@ -50,8 +55,11 @@ fn serve(answers: Vec<(u16, Value)>) -> (String, Arc<Mutex<Vec<(String, Value)>>
                 (200, json!({"data": [{"id": "lab/model", "context_length": 100_000, "supported_parameters": ["tools"],
                     "architecture": {"input_modalities": ["text", "image"]}, "top_provider": {"max_completion_tokens": 9000}}]}))
             } else {
-                log.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap()));
-                answers.next().expect("more requests than answers")
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                let own = subagents.iter_mut().find(|(name, _)| is_from(&request, name));
+                let answer = own.map_or(&mut answers, |(_, a)| a).next();
+                log.lock().unwrap().push((head, request));
+                answer.expect("more requests than answers")
             };
             let answer = answer.to_string();
             write!(stream.get_mut(), "HTTP/1.1 {status} X\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}", answer.len()).unwrap();
@@ -60,16 +68,47 @@ fn serve(answers: Vec<(u16, Value)>) -> (String, Arc<Mutex<Vec<(String, Value)>>
     (url, seen)
 }
 
+fn is_from(request: &Value, subagent: &str) -> bool {
+    request["messages"][0]["content"].as_str().is_some_and(|s| s.contains(&format!("subagent {subagent:?}")))
+}
+
+impl Run {
+    /// The text of all messages in one request of the main agent, or of a subagent.
+    fn seen(&self, agent: &str, request: usize) -> String {
+        let own = |r: &&Value| if agent == "main" {
+            !r["messages"][0]["content"].to_string().contains("You are the subagent")
+        } else {
+            is_from(r, agent)
+        };
+        let request = self.requests.iter().filter(own).nth(request).unwrap_or_else(|| panic!("no request {request} of {agent}"));
+        request["messages"].as_array().unwrap().iter()
+            .map(|m| format!("{}: {}\n", m["role"].as_str().unwrap(), m["content"].as_str().unwrap_or(""))).collect()
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let state = std::fs::read(self.folder.join("state")).ok().and_then(|s| serde_json::from_slice::<Value>(&s).ok());
+        if let Some(session) = state.as_ref().and_then(|s| s["session"].as_str()).filter(|s| s.starts_with("ace-")) {
+            let _ = std::fs::remove_dir_all(format!("/tmp/{session}")); // The jobs' process IDs.
+        }
+    }
+}
+
 /// `grades` are the results of `acekit grade`, one for each time the model stops.
-fn run(name: &str, options: Value, answers: Vec<(u16, Value)>, grades: Vec<Value>) -> Run {
+fn run(name: &str, options: Value, answers: Answers, grades: Vec<Value>) -> Run {
+    run_all(name, options, answers, vec![], grades)
+}
+
+fn run_all(name: &str, options: Value, answers: Answers, subagents: Vec<(&'static str, Answers)>, grades: Vec<Value>) -> Run {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
-    run_in(folder, options, answers, grades)
+    run_in(folder, options, answers, subagents, grades)
 }
 
-fn run_in(folder: PathBuf, options: Value, answers: Vec<(u16, Value)>, grades: Vec<Value>) -> Run {
-    let (url, seen) = serve(answers);
+fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'static str, Answers)>, grades: Vec<Value>) -> Run {
+    let (url, seen) = serve(answers, subagents);
     let mut start = json!({"instruction": "THE TASK", "model": "openrouter/lab/model", "upstream": "host",
         "log": folder.join("log"), "state": folder.join("state"), "time_limit_seconds": 7200, "until_solved": true,
         "base_url": url, "retry_seconds": 0.01});
@@ -82,8 +121,8 @@ fn run_in(folder: PathBuf, options: Value, answers: Vec<(u16, Value)>, grades: V
         .env_clear().envs(certificates.into_iter().filter(|(_, v)| !v.is_empty())).env("OPENROUTER_API_KEY", "SECRET").env("AWS_ACCESS_KEY_ID", "AKID")
         .env("AWS_SECRET_ACCESS_KEY", "SECRET").env("AWS_REGION", "us-east-1").env("HOME", &folder)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let mut input = child.stdin.take().unwrap();
-    writeln!(input, "{start}").unwrap();
+    let input = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+    writeln!(input.lock().unwrap(), "{start}").unwrap();
     let (mut report, mut commands, mut grades) = (Value::Null, vec![], grades.into_iter());
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -94,6 +133,15 @@ fn run_in(folder: PathBuf, options: Value, answers: Vec<(u16, Value)>, grades: V
         let mut answer = json!({"stdout": "", "stderr": "", "code": 0});
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
+            if command.contains("#REAL") || command.contains("kill -0") {
+                let (input, command, id) = (input.clone(), command.to_string(), message["id"].clone());
+                thread::spawn(move || {
+                    let o = Command::new("bash").args(["-c", &command]).output().unwrap();
+                    let answer = json!({"id": id, "stdout": String::from_utf8_lossy(&o.stdout), "stderr": "", "code": o.status.code()});
+                    let _ = writeln!(input.lock().unwrap(), "{answer}"); // The program may have ended.
+                });
+                continue;
+            }
             if command.contains("sha1sum") {
                 answer["stdout"] = commands.len().to_string().into(); // Always a new submission.
             } else if command.contains("acekit grade") {
@@ -107,7 +155,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Vec<(u16, Value)>, grades: V
             answer = json!({"error": "no such file"});
         }
         answer["id"] = message["id"].clone();
-        writeln!(input, "{answer}").unwrap();
+        writeln!(input.lock().unwrap(), "{answer}").unwrap();
     }
     let output = child.wait_with_output().unwrap();
     let (headers, requests) = seen.lock().unwrap().iter().cloned().unzip();
@@ -151,7 +199,7 @@ fn tools_and_reasoning() {
     assert_eq!(r.report["stops"][0]["payload_seconds"], 12.5);
     assert_eq!(r.report["models"], json!(["lab/model-1 by Host"]));
     assert!(r.headers[0].to_lowercase().contains("authorization: bearer secret"));
-    assert!(r.commands.contains(&r"timeout -k 5 120 bash -c 'echo '\''hi'\'''".to_string()));
+    assert!(r.commands[0].ends_with(r"/1; exec timeout -k 5 120 bash -c 'echo '\''hi'\'''"));
 
     let request = &r.requests[0];
     assert_eq!(request["reasoning"], json!({"effort": "high"}));
@@ -178,7 +226,7 @@ fn goes_on_until_idle_and_continues_in_the_next_stage() {
     assert!(last.starts_with("There is no submission that passes `acekit grade`. You have 1 h 59 min left."), "{last}");
 
     let options = json!({"instruction": "STAGE TWO", "until_solved": false});
-    let r = run_in(r.folder, options, vec![text("a"), text("b"), text("c")], vec![solved(); 3]);
+    let r = run_in(r.folder.clone(), options, vec![text("a"), text("b"), text("c")], vec![], vec![solved(); 3]);
     assert!(r.ok, "{}", r.errors);
     let first = r.requests[0].to_string();
     assert!(first.contains("THE TASK") && first.contains("No!") && first.contains("STAGE TWO"));
@@ -216,7 +264,7 @@ fn records_refusals() {
 fn stops_at_the_budget_also_in_the_next_stage() {
     let r = run("budget", json!({"budget_usd": 0.9}), vec![text("a"), text("b")], vec![unsolved(); 2]);
     assert_eq!(r.report["ended"], "budget spent");
-    let r = run_in(r.folder, json!({"budget_usd": 0.9}), vec![], vec![]);
+    let r = run_in(r.folder.clone(), json!({"budget_usd": 0.9}), vec![], vec![], vec![]);
     assert_eq!((r.ok, &r.report["ended"], r.requests.len()), (true, &json!("budget spent"), 0));
 }
 
@@ -287,4 +335,122 @@ fn bedrock() {
     let r = run("bedrock-prices", json!({"model": "bedrock/x", "budget_usd": 5}), vec![], vec![]);
     assert!(!r.ok && r.errors.contains("needs `prices`"));
     assert!(!r.log.contains("AKID"));
+}
+
+/// An answer that only calls tools.
+fn calls(list: &[(&str, Value)]) -> (u16, Value) {
+    let calls: Vec<Value> = list.iter().enumerate().map(|(i, (name, input))| call(&i.to_string(), name, &input.to_string())).collect();
+    chat(json!({"role": "assistant", "content": "", "tool_calls": calls}), "tool_calls")
+}
+
+fn bash(command: &str) -> (&'static str, Value) {
+    ("bash", json!({"command": format!("{command} #REAL")}))
+}
+
+fn spawn(name: &str) -> (&'static str, Value) {
+    ("spawn_agent", json!({"name": name, "instructions": "DIG HERE"}))
+}
+
+#[test]
+fn mail_interrupts_a_command() {
+    let main = vec![
+        calls(&[spawn("digger"), bash("sleep 4; echo LATE")]),
+        calls(&[("wait", json!({"timeout_seconds": 60}))]),
+        text("Done."),
+    ];
+    let r = run_all("interrupt", json!({}), main, vec![("digger", vec![text("FOUND")])], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let brief = r.seen("digger", 0);
+    assert!(brief.contains("THE TASK") && brief.contains("DIG HERE") && brief.contains("1 h 59 min"), "{brief}");
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("tool: digger is running.\ntool: Mail came, so this now runs in the background, as job 1."), "{seen}");
+    assert!(seen.ends_with("user: [Agent digger is done]\nFOUND\n") && !seen.contains("LATE\n"), "{seen}");
+    let seen = r.seen("main", 2);
+    assert!(seen.contains("tool: Mail came.\nuser: [Job 1 ended after ") && seen.ends_with("LATE\n\n"), "{seen}");
+    assert_eq!((&r.report["turns"], &r.report["usage"]["cost_usd"]), (&json!(4), &json!(2.0)));
+    let own = &r.report["subagents"]["digger"];
+    assert_eq!((&own["turns"], &own["ends"], &own["usage"]["cost_usd"]), (&json!(1), &json!(1), &json!(0.5)));
+}
+
+#[test]
+fn messages_reach_busy_and_finished_agents_also_in_the_next_stage() {
+    let message = |text: &str| ("send_message", json!({"to": "digger", "text": text}));
+    let main = vec![
+        calls(&[spawn("digger"), bash("sleep 1.5")]),
+        calls(&[message("HURRY"), ("send_message", json!({"to": "nobody", "text": "x"}))]),
+        calls(&[("wait", json!({}))]),
+        calls(&[message("MORE"), ("wait", json!({}))]),
+        text("Done."),
+    ];
+    let digger = vec![
+        calls(&[bash("echo BEFORE; sleep 300")]), calls(&[("stop", json!({"target": "2"}))]), text("FIRST"),
+        text("SECOND"),
+    ];
+    let r = run_all("messages", json!({}), main, vec![("digger", digger)], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("digger", 1);
+    assert!(seen.contains("as job 2.") && seen.ends_with("[Message from main]\nHURRY\n"), "{seen}");
+    assert!(r.seen("digger", 2).contains("tool: Stopped. Its output:\nBEFORE\n"), "{}", r.seen("digger", 2));
+    let seen = r.seen("digger", 3);
+    assert!(seen.contains("BEFORE") && seen.ends_with("assistant: FIRST\nuser: [Message from main]\nMORE\n"), "{seen}");
+    assert!(r.seen("main", 2).contains("There is no agent \"nobody\". There are: digger."));
+    assert!(r.seen("main", 4).ends_with("tool: Sent.\ntool: Mail came.\nuser: [Agent digger is done]\nSECOND\n"));
+
+    let main = vec![calls(&[message("AGAIN"), ("wait", json!({}))]), text("a"), text("b"), text("c"), text("d")];
+    let options = json!({"instruction": "STAGE TWO", "until_solved": false});
+    let r = run_in(r.folder.clone(), options, main, vec![("digger", vec![text("THIRD")])], vec![solved(); 4]);
+    assert!(r.ok, "{}", r.errors);
+    assert!(r.seen("main", 0).ends_with("You can continue the subagents with send_message: digger.\n"));
+    assert!(r.seen("digger", 0).contains("SECOND") && r.seen("main", 1).ends_with("THIRD\n"));
+}
+
+#[test]
+fn stops_agents_with_their_jobs() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    let (one, two) = (folder.join("still-running-1"), folder.join("still-running-2"));
+    let _ = (std::fs::remove_file(&one), std::fs::remove_file(&two));
+    let main = vec![
+        calls(&[spawn("digger"), spawn("other"), spawn("Bad name"), bash("sleep 1.5")]),
+        calls(&[("stop", json!({"target": "digger"})), ("stop", json!({"target": 99}))]),
+        calls(&[("wait", json!({}))]),
+        calls(&[("bash", json!({"command": format!("(sleep 4; touch {}) #REAL", two.display()), "background": true})), bash("sleep 1")]),
+        text("Done."),
+    ];
+    let digger = vec![calls(&[bash(&format!("(sleep 4; touch {})", one.display()))])];
+    let start = std::time::Instant::now();
+    let r = run_all("stop", json!({"subagents": 1}), main, vec![("digger", digger)], vec![solved(); 2]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("1 subagents are running, which is the limit") && seen.contains("`name` has to be"), "{seen}");
+    assert!(r.seen("main", 2).contains("digger and its jobs are stopped") && r.seen("main", 2).contains("no running job 99"));
+    assert!(r.seen("main", 3).ends_with("tool: Nothing is running, so no mail can come.\n"));
+    assert!(r.seen("main", 4).contains("tool: Running in the background as job 3."), "{}", r.seen("main", 4));
+    assert!(start.elapsed().as_secs() < 20);
+    thread::sleep(std::time::Duration::from_secs(5));
+    assert!(!one.exists() && !two.exists());
+}
+
+#[test]
+fn ending_a_turn_waits_for_background_jobs() {
+    let job = ("bash", json!({"command": "sleep 1; echo OUTPUT #REAL", "background": true}));
+    let r = run("background", json!({"subagents": 0}), vec![calls(&[job]), text("I wait."), text("Done.")], vec![unsolved(), solved()]);
+    assert!(r.ok, "{}", r.errors);
+    assert!(r.seen("main", 2).contains("assistant: I wait.\nuser: [Job 1 ended after 1 s: sleep 1; echo OUTPUT #REAL]\nOUTPUT\n"), "{}", r.seen("main", 2));
+    assert_eq!(r.report["stops"].as_array().unwrap().len(), 1);
+    let names: Vec<_> = r.requests[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["bash", "view_image", "wait", "stop"]);
+}
+
+#[test]
+fn a_failing_subagent_does_not_end_the_run() {
+    let refused = chat(json!({"role": "assistant", "content": null, "refusal": "I can't."}), "content_filter");
+    let broken = (402, json!({"error": {"code": 402, "message": "sorry"}}));
+    let wait = || calls(&[("wait", json!({}))]);
+    let r = run_all("subagent-fails", json!({}), vec![calls(&[spawn("one")]), wait(), calls(&[spawn("two")]), wait(), text("Done.")],
+        vec![("one", vec![refused]), ("two", vec![broken])], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    assert_eq!((&r.report["ended"], &r.report["refusal"]), (&json!("solved"), &Value::Null));
+    assert_eq!(r.report["subagents"]["one"]["refusal"], "I can't.");
+    let seen = r.seen("main", 4);
+    assert!(seen.contains("[Agent one ended: the model refused") && seen.contains("[Agent two failed]") && seen.contains("402: sorry"), "{seen}");
 }

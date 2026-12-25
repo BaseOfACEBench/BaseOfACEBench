@@ -80,7 +80,7 @@ impl Bedrock {
         let mut list: Vec<(&str, Vec<Value>)> = vec![];
         for message in messages {
             let (role, content) = match message {
-                Message::User(text) => ("user", vec![json!({"text": text})]),
+                Message::User(text) | Message::Mail(text) => ("user", vec![json!({"text": text})]),
                 Message::Assistant(message) => ("assistant", message["content"].as_array().cloned().unwrap_or_default()),
                 Message::Tools(results) => {
                     let texts = results.iter().map(|r| json!({"toolResult": {

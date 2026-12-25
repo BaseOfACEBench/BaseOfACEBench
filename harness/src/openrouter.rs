@@ -16,14 +16,11 @@ pub struct OpenRouter {
     pub upstream: String,
     pub effort: Option<String>,
     pub extra: Value,
-    /// Keeps the requests of one run together, for caching.
-    pub session: String,
 }
 
 impl OpenRouter {
     pub fn new(
         model: String, upstream: Option<String>, effort: Option<String>, extra: Value, base: Option<String>,
-        session: String,
     ) -> Result<Self> {
         Ok(Self {
             http: http_client()?,
@@ -33,7 +30,6 @@ impl OpenRouter {
             model,
             effort,
             extra,
-            session,
         })
     }
 
@@ -58,11 +54,12 @@ impl OpenRouter {
         self.http.post(format!("{}/chat/completions", self.base)).bearer_auth(&self.key).json(&body)
     }
 
-    pub fn body(&self, system: &str, tools: &[Tool], messages: &[Message], max_output: u64) -> Value {
+    /// `session` keeps the requests of one conversation together, for caching.
+    pub fn body(&self, session: &str, system: &str, tools: &[Tool], messages: &[Message], max_output: u64) -> Value {
         let mut list = vec![json!({"role": "system", "content": system})];
         for message in messages {
             match message {
-                Message::User(text) => list.push(json!({"role": "user", "content": text})),
+                Message::User(text) | Message::Mail(text) => list.push(json!({"role": "user", "content": text})),
                 Message::Assistant(message) => list.push(message.clone()),
                 Message::Tools(results) => {
                     for r in results {
@@ -83,7 +80,7 @@ impl OpenRouter {
             "name": t.name, "description": t.description, "parameters": t.parameters}})).collect();
         let mut body = json!({
             "model": self.model, "messages": list, "tools": tools, "max_tokens": max_output,
-            "session_id": self.session,
+            "session_id": session,
             "provider": {"only": [self.upstream], "allow_fallbacks": false, "require_parameters": true},
         });
         if self.model.starts_with("anthropic/") {

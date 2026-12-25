@@ -8,18 +8,19 @@
 mod agent;
 mod bedrock;
 mod container;
+mod hub;
 mod model;
 mod openrouter;
 mod tools;
 
-use std::{path::PathBuf, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::{agent::{Agent, Report, State}, bedrock::{Bedrock, Prices}, container::Container, model::Provider, openrouter::OpenRouter};
+use crate::{agent::{Agent, Ledger, Report, Shared}, bedrock::{Bedrock, Prices}, container::Container, hub::Hub, model::Provider, openrouter::OpenRouter};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +29,7 @@ struct Start {
     /// The provider and its name for the model, such as `openrouter/openai/gpt-6-sol`.
     model: String,
     log: PathBuf,
-    /// The conversation. If it exists, it is continued.
+    /// The conversation, with more files next to it. If it exists, it is continued.
     state: PathBuf,
     time_limit_seconds: u64,
     /// End as soon as a submission passes.
@@ -49,6 +50,9 @@ struct Start {
     max_output: u64,
     #[serde(default = "compact_at")]
     compact_at: u64,
+    /// How many subagents may run at the same time. With 0 there are none.
+    #[serde(default = "subagents")]
+    subagents: usize,
     /// For tests.
     base_url: Option<String>,
     #[serde(default = "retry_seconds")]
@@ -61,6 +65,10 @@ fn max_output() -> u64 {
 
 fn compact_at() -> u64 {
     200_000
+}
+
+fn subagents() -> usize {
+    4
 }
 
 fn retry_seconds() -> f64 {
@@ -81,23 +89,18 @@ async fn run() -> Result<()> {
     let started = Instant::now();
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     let start: Start = serde_json::from_str(&input.next_line().await?.context("no input")?)?;
-    let container = Container::new(input);
-
-    let mut state = match std::fs::read(&start.state) {
-        Ok(saved) => serde_json::from_slice(&saved).context("reading the saved conversation")?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
-        Err(e) => return Err(e.into()),
-    };
-    if state.session.is_empty() {
+    let mut ledger: Ledger = agent::load(&start.state)?.unwrap_or_default();
+    if ledger.session.is_empty() {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-        state.session = format!("ace-{:x}-{:x}", now.as_nanos(), std::process::id());
+        ledger.session = format!("ace-{:x}-{:x}", now.as_nanos(), std::process::id());
     }
+    let container = Container::new(input, &ledger.session);
 
     let (name, model) = start.model.split_once('/').context("the model has to be <provider>/<model>")?;
     let extra = if start.extra.is_null() { json!({}) } else { start.extra.clone() };
     let provider = match name {
         "openrouter" => Provider::OpenRouter(OpenRouter::new(
-            model.into(), start.upstream, start.effort.clone(), extra.clone(), start.base_url, state.session.clone())?),
+            model.into(), start.upstream, start.effort.clone(), extra.clone(), start.base_url)?),
         "bedrock" => {
             if start.budget_usd.is_some() && start.prices.is_none() {
                 bail!("Bedrock doesn't report costs, so a budget needs `prices`");
@@ -114,20 +117,22 @@ async fn run() -> Result<()> {
     let compact_at = start.compact_at.min((context - max_output) * 4 / 5);
     let images = start.images.or(limits.images).unwrap_or(true);
 
-    let mut agent = Agent {
-        provider, container, tools: tools::list(images), images, max_output, compact_at,
+    let shared = Arc::new(Shared {
+        provider, container, hub: Hub::new(start.subagents), images, max_output, compact_at,
         budget_usd: start.budget_usd,
         time_limit: Duration::from_secs(start.time_limit_seconds),
         until_solved: start.until_solved,
         retry_seconds: start.retry_seconds,
-        state, state_file: start.state,
-        log: std::fs::OpenOptions::new().create(true).append(true).open(&start.log)?,
         started,
-        report: Report::default(),
-        graded: None,
-    };
-    agent.settings(json!({
+        state_file: start.state,
+        session: ledger.session.clone(),
+        ledger: Mutex::new(ledger),
+        log: Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&start.log)?),
+        report: Mutex::new(Report::default()),
+    });
+    shared.settings(json!({
         "version": env!("CARGO_PKG_VERSION"), "model": start.model, "effort": start.effort, "extra": extra,
-        "context": context, "max_output": max_output, "compact_at": compact_at, "images": images}))?;
-    agent.run(start.instruction).await
+        "context": context, "max_output": max_output, "compact_at": compact_at, "images": images,
+        "subagents": start.subagents}))?;
+    Agent::run(shared, start.instruction).await
 }
