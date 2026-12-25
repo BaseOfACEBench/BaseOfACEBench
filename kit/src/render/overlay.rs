@@ -54,6 +54,12 @@ const GENESIS: [Button; 4] = [
     ("a", Round, [236, 68, 52, 52], "A", "A"), ("b", Round, [300, 52, 52, 52], "B", "B"),
     ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
 ];
+const SNES: [Button; 8] = [
+    ("a", Round, [366, 48, 40, 40], "A", "A"), ("b", Round, [326, 84, 40, 40], "B", "B"),
+    ("x", Round, [326, 12, 40, 40], "X", "X"), ("y", Round, [286, 48, 40, 40], "Y", "Y"),
+    ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
+    ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
+];
 
 /// Two pads, for games where the second player takes part.
 const NES_PAIR: [Button; 16] = [
@@ -66,7 +72,32 @@ const NES_PAIR: [Button; 16] = [
     ("p2 a", Round, [380, 44, 36, 36], "A", "A"), ("p2 b", Round, [336, 52, 36, 36], "B", "B"),
     ("p2 select", Pill, [308, 98, 44, 18], "SEL", "s"), ("p2 start", Pill, [358, 98, 44, 18], "STA", "S"),
 ];
-const SECOND_PLAYER: u32 = 0xFF00;
+const SNES_PAIR: [Button; 24] = [
+    ("right", Rect, [52, 50, 26, 26], "▶", "▶"),
+    ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
+    ("up", Rect, [26, 24, 26, 26], "▲", "▲"),
+    ("down", Rect, [26, 76, 26, 26], "▼", "▼"),
+    ("a", Round, [166, 48, 28, 28], "A", "A"),
+    ("b", Round, [138, 72, 28, 28], "B", "B"),
+    ("x", Round, [138, 24, 28, 28], "X", "X"),
+    ("y", Round, [110, 48, 28, 28], "Y", "Y"),
+    ("select", Pill, [84, 104, 40, 16], "SEL", "s"),
+    ("start", Pill, [128, 104, 40, 16], "STA", "S"),
+    ("l", Pill, [84, 8, 40, 14], "L", "L"),
+    ("r", Pill, [128, 8, 40, 14], "R", "R"),
+    ("p2 right", Rect, [276, 50, 26, 26], "▶", "▶"),
+    ("p2 left", Rect, [224, 50, 26, 26], "◀", "◀"),
+    ("p2 up", Rect, [250, 24, 26, 26], "▲", "▲"),
+    ("p2 down", Rect, [250, 76, 26, 26], "▼", "▼"),
+    ("p2 a", Round, [390, 48, 28, 28], "A", "A"),
+    ("p2 b", Round, [362, 72, 28, 28], "B", "B"),
+    ("p2 x", Round, [362, 24, 28, 28], "X", "X"),
+    ("p2 y", Round, [334, 48, 28, 28], "Y", "Y"),
+    ("p2 select", Pill, [308, 104, 40, 16], "SEL", "s"),
+    ("p2 start", Pill, [352, 104, 40, 16], "STA", "S"),
+    ("p2 l", Pill, [308, 8, 40, 14], "L", "L"),
+    ("p2 r", Pill, [352, 8, 40, 14], "R", "R"),
+];
 
 /// Where a line of text goes, the text, its font and its color.
 type Line = (usize, String, (Face, usize), Color);
@@ -135,9 +166,18 @@ impl<'a> Overlay<'a> {
             let path = folder.join(format!("{}.png", game.system));
             Picture::load(&if path.exists() { path } else { folder.join("default.png") })
         }).transpose()?;
-        let two = game.system == "nes" && inputs.iter().any(|mask| mask & SECOND_PLAYER != 0);
-        let one = CROSS.iter().chain(if game.system == "genesis" { &GENESIS[..] } else { &NINTENDO });
-        let all: Vec<&Button> = if two { NES_PAIR.iter().collect() } else { one.collect() };
+        let second = (0..).zip(game.buttons).filter(|(_, b)| b.starts_with("p2 ")).fold(0, |all, (i, _)| all | 1 << i);
+        let two = inputs.iter().any(|mask| mask & second != 0);
+        let one = CROSS.iter().chain(match game.system {
+            "genesis" => &GENESIS[..],
+            "snes" => &SNES,
+            _ => &NINTENDO,
+        });
+        let all: Vec<&Button> = match (two, game.system) {
+            (true, "snes") => SNES_PAIR.iter().collect(),
+            (true, _) => NES_PAIR.iter().collect(),
+            _ => one.collect(),
+        };
         let buttons = all.into_iter().filter_map(|b| Some((1 << game.buttons.iter().position(|n| *n == b.0)?, *b))).collect();
         let mut overlay = Self {
             fonts: Fonts::load(Path::new(&folder))?, brand, payload, inputs, subtitles, heading: vec![], buttons,
@@ -296,7 +336,7 @@ impl<'a> Overlay<'a> {
 
     fn draw_pad(&self, canvas: &mut Canvas, mask: u32) {
         const TOP: usize = 288;
-        if self.buttons.len() == NES_PAIR.len() {
+        if self.buttons.len() >= NES_PAIR.len() {
             for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
                 canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
             }
@@ -342,7 +382,7 @@ impl<'a> Overlay<'a> {
     fn draw_recent(&self, canvas: &mut Canvas) {
         let font = (Face::Sans, 16);
         canvas.text(&self.fonts, (PAD, LOWER), "Recent inputs", font, DIM, Anchor::Left);
-        let step = if self.buttons.len() > 12 { 19 } else { 26 };
+        let step = if self.buttons.len() > 16 { 13 } else if self.buttons.len() > 12 { 19 } else { 26 };
         for (row, &(mask, count)) in self.history.iter().rev().enumerate() {
             let (y, color) = (LOWER + 26 + row * 22, if row == 0 { FG } else { DIM });
             if mask == 0 {

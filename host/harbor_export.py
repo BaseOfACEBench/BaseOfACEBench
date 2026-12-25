@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis", "nes": "NES"}
+PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis", "nes": "NES", "snes": "SNES"}
 
 
 def load(engine, stream):

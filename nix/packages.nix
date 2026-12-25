@@ -14,6 +14,12 @@ let
     '';
   });
 
+  # BizHawk's bsnes, able to report what the SA-1 processor does.
+  bsnes = pkgs.runCommand "bizhawk-bsnes" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./bsnes.nix { inherit pkgs; }}/lib/bsnes.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
   kit = import ./kit.nix { inherit pkgs python; };
 
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
@@ -25,6 +31,8 @@ let
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
+    ACEKIT_BSNES = "${bsnes}/lib";
+    ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
     ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
   };
 
@@ -151,6 +159,22 @@ let
       ${addHash} ${../tasks/nes/overrun/public/task.json} $out/game.nes > $out/task.json
     '';
 
+  overrun-snes = pkgs.runCommand "task-snes-overrun"
+    { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      ca65 -o game.o ${../tasks/snes/overrun/private/overrun.s}
+      ld65 -C ${../tasks/snes/overrun/private/lorom.cfg} -Ln $private/game.sym -o $out/game.sfc game.o
+      ${addHash} ${../tasks/snes/overrun/public/task.json} $out/game.sfc > $out/task.json
+    '';
+
+  overrun-snes-solution = pkgs.runCommand "solution-snes-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/snes/overrun/private/solution} $out
+    addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-snes.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
   overrun-nes-solution = pkgs.runCommand "solution-nes-overrun" { } ''
     cp -r --no-preserve=mode ${../tasks/nes/overrun/private/solution} $out
     addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-nes.private}/game.sym)
@@ -166,5 +190,6 @@ in
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
+    snes = { task = overrun-snes; solution = overrun-snes-solution; };
   };
 }

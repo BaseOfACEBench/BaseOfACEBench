@@ -7,6 +7,7 @@ from . import _native, payloads
 from .genesis import Genesis
 from .mgba import GameBoyAdvance
 from .nes import Nes
+from .snes import Snes
 from .sameboy import GameBoy
 
 
@@ -26,6 +27,7 @@ _TYPES = {
     "gba": (GameBoyAdvance, lambda rom, bios, console: GameBoyAdvance(rom, bios), payloads.arm),
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
+    "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
 }
 SYSTEMS = {name: System(tuple(consoles), *_TYPES[name], tuple(ram), align, size)
            for name, consoles, ram, align, size in _native.all_systems()}

@@ -1,0 +1,11 @@
+{
+  "id": "snes/overrun",
+  "title": "Overrun",
+  "system": "snes",
+  "core": "BSNESv115+",
+  "console": "SNES_US",
+  "rom": {"file": "game.sfc", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x400700",
+  "max_frames": 36000
+}

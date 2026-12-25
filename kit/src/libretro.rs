@@ -42,17 +42,27 @@ library!(Library, "retro_", {
     get_memory_size: unsafe extern "C" fn(c_uint) -> usize,
 });
 
-const SYSTEM_RAM: c_uint = 2;
+pub const SAVE_RAM: c_uint = 0;
+pub const SYSTEM_RAM: c_uint = 2;
 
 /// The bit of our input masks for each libretro joypad button: b, y, select, start, up, down, left, right, a.
-pub type Bits = [Option<u32>; 9];
-pub const GAME_BOY: Bits = [Some(5), None, Some(6), Some(7), Some(2), Some(3), Some(1), Some(0), Some(4)];
-/// The second player's buttons are 8 bits higher.
-pub const NES: Bits = [Some(1), None, Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(0)];
+pub struct Pads {
+    bits: &'static [Option<u32>],
+    players: u32,
+    /// How much higher the second player's bits are.
+    player: u32,
+}
+pub const GAME_BOY: Pads = Pads { bits: &[Some(5), None, Some(6), Some(7), Some(2), Some(3), Some(1), Some(0), Some(4)], players: 1, player: 8 };
+pub const NES: Pads = Pads { bits: &[Some(1), None, Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(0)], players: 2, player: 8 };
+/// The rest are x, l and r.
+pub const SNES: Pads = Pads {
+    bits: &[Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11)],
+    players: 2,
+    player: 12,
+};
 
 struct Setup {
-    players: u32,
-    bits: Bits,
+    pads: Pads,
     folder: CString,
     options: Vec<(CString, CString)>,
 }
@@ -86,14 +96,14 @@ extern "C" fn batch(_: *const i16, count: usize) -> usize {
 extern "C" fn poll() {}
 extern "C" fn input(port: c_uint, device: c_uint, _: c_uint, button: c_uint) -> i16 {
     let Some(setup) = SETUP.get() else { return 0 };
-    match setup.bits.get(button as usize) {
-        Some(Some(bit)) if port < setup.players && device == 1 => (KEYS.load(Ordering::Relaxed) >> (bit + 8 * port) & 1) as i16,
+    match setup.pads.bits.get(button as usize) {
+        Some(Some(bit)) if port < setup.pads.players && device == 1 => (KEYS.load(Ordering::Relaxed) >> (bit + setup.pads.player * port) & 1) as i16,
         _ => 0,
     }
 }
 
 /// Play a movie from power-on. Returns the console's work RAM at the end.
-pub fn play(core: &str, rom: &[u8], file: &str, bits: Bits, players: u32, options: &[(&str, &str)],
+pub fn play(core: &str, rom: &[u8], file: &str, pads: Pads, memory: c_uint, options: &[(&str, &str)],
             inputs: impl Iterator<Item = u32>) -> Result<Vec<u8>> {
     let folder = tempfile::tempdir()?;
     let options = options.iter().map(|(k, v)| Ok((CString::new(*k)?, CString::new(*v)?))).collect::<Result<_>>()?;
@@ -101,7 +111,7 @@ pub fn play(core: &str, rom: &[u8], file: &str, bits: Bits, players: u32, option
     let path = folder.path().join(file);
     std::fs::write(&path, rom)?;
     let file = CString::new(path.as_os_str().as_encoded_bytes())?;
-    let setup = Setup { players, bits, folder: CString::new(folder.path().as_os_str().as_encoded_bytes())?, options };
+    let setup = Setup { pads, folder: CString::new(folder.path().as_os_str().as_encoded_bytes())?, options };
     ensure!(SETUP.set(setup).is_ok(), "one core per process");
     let handle = open_library(core)?;
     // SAFETY: the types match libretro.h, and `rom` outlives the calls.
@@ -120,7 +130,7 @@ pub fn play(core: &str, rom: &[u8], file: &str, bits: Bits, players: u32, option
             KEYS.store(mask, Ordering::Relaxed);
             (core.run)();
         }
-        let (ram, size) = ((core.get_memory_data)(SYSTEM_RAM), (core.get_memory_size)(SYSTEM_RAM));
+        let (ram, size) = ((core.get_memory_data)(memory), (core.get_memory_size)(memory));
         ensure!(!ram.is_null(), "the core has no work RAM");
         Ok(std::slice::from_raw_parts(ram, size).to_vec())
     }

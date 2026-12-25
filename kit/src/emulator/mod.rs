@@ -11,11 +11,13 @@ pub mod genesis;
 pub mod mgba;
 pub mod quicknes;
 pub mod sameboy;
+pub mod snes;
+mod waterbox;
 
 pub const AUDIO_RATE: u32 = 44100;
 pub const MAX_HITS: usize = 4096;
 pub const MAX_WATCHES: usize = 16;
-pub const MAX_REGISTERS: usize = 18;
+pub const MAX_REGISTERS: usize = 21;
 const TRACE_LEN: usize = 65536;
 
 /// The constants of one console.
@@ -114,6 +116,8 @@ pub struct Observer {
     pub frame: u32,
     pub entered: bool,
     pub tracing: bool,
+    /// Added to addresses in the trace, to tell processors apart.
+    trace_mark: u32,
     payload_addr: u32,
     payload: Vec<u8>,
     exec_watches: Vec<u32>,
@@ -126,7 +130,7 @@ pub struct Observer {
 impl Default for Observer {
     fn default() -> Self {
         Self {
-            frame: 0, entered: false, tracing: false, payload_addr: 0, payload: vec![], exec_watches: vec![],
+            frame: 0, entered: false, tracing: false, trace_mark: 0, payload_addr: 0, payload: vec![], exec_watches: vec![],
             write_watches: vec![], hits: Vec::with_capacity(MAX_HITS), // Never grows during a callback.
             trace: vec![0; TRACE_LEN].into(), executed: 0,
         }
@@ -143,7 +147,7 @@ impl Observer {
     #[inline]
     fn on_exec(&mut self, addr: u32, registers: impl Fn() -> [u32; MAX_REGISTERS], read: impl Fn(u32) -> Option<u8>,
                valid: impl Fn() -> bool) {
-        self.trace[self.executed % TRACE_LEN] = addr;
+        self.trace[self.executed % TRACE_LEN] = addr | self.trace_mark;
         self.executed += 1;
         for i in 0..self.exec_watches.len() {
             if self.exec_watches[i] == addr {
@@ -234,8 +238,8 @@ fn setting(name: &str) -> Result<String> {
 /// A struct with the functions of a library, by name.
 macro_rules! library {
     ($name:ident, $prefix:literal, { $($function:ident: $type:ty,)* }) => {
-        #[allow(non_snake_case)]
-        struct $name { $($function: $type,)* }
+        #[allow(non_snake_case, private_interfaces)]
+        pub struct $name { $(pub $function: $type,)* }
         impl $name {
             /// `find` returns the address of a name, or null.
             ///

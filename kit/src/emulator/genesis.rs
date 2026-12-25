@@ -1,8 +1,7 @@
 //! Genesis: the Genesis Plus GX core that ships with BizHawk.
 //!
-//! BizHawk ships this core in "Waterbox" form: a program that runs inside a host library, which gives
-//! it the same memory layout and starting state every time. The host is what this file talks to. Its
-//! interface is described in BizHawk's WaterboxHostNative.cs, and the core's in GPGX.cs and LibGPGX.cs.
+//! It runs inside BizHawk's Waterbox: see waterbox.rs. The core's interface is in BizHawk's GPGX.cs and
+//! LibGPGX.cs.
 //!
 //! Addresses are the 68000's. The sound processor, a Z80, can't be watched. A write watch also
 //! reports writes that start up to 3 bytes before the address, as the core doesn't say how long a
@@ -14,42 +13,13 @@ use std::{
     sync::OnceLock,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
-use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, open_library, setting};
+use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, setting};
+use super::waterbox::{Host, Layout, Waterbox, active, call, load_host, quietly, read_from, write_to};
 
 const FRAME_CLOCKS: u64 = 3420 * 262; // Of the 53.693175 MHz master clock, for NTSC.
 const KEY_RESET: u32 = 0x100;
-
-#[repr(C)]
-struct Answer {
-    error: [c_char; 1024],
-    data: usize,
-}
-#[repr(C)]
-struct Layout {
-    sbrk: usize,
-    sealed: usize,
-    invisible: usize,
-    plain: usize,
-    mmap: usize,
-}
-type Host = *mut c_void;
-type Reader = extern "C" fn(*mut c_void, *mut u8, usize) -> isize;
-type Writer = extern "C" fn(*mut c_void, *const u8, usize) -> i32;
-
-library!(Waterbox, "wbx_", {
-    create_host: unsafe extern "C" fn(*const Layout, *const c_char, Reader, *mut c_void, *mut Answer),
-    destroy_host: unsafe extern "C" fn(Host, *mut Answer),
-    activate_host: unsafe extern "C" fn(Host, *mut Answer),
-    deactivate_host: unsafe extern "C" fn(Host, *mut Answer),
-    get_proc_addr: unsafe extern "C" fn(Host, *const c_char, *mut Answer),
-    get_callback_addr: unsafe extern "C" fn(Host, *mut c_void, usize, *mut Answer),
-    seal: unsafe extern "C" fn(Host, *mut Answer),
-    save_state: unsafe extern "C" fn(Host, Writer, *mut c_void, *mut Answer),
-    load_state: unsafe extern "C" fn(Host, Reader, *mut c_void, *mut Answer),
-    set_always_evict_blocks: unsafe extern "C" fn(u8),
-});
 
 #[repr(C)]
 #[derive(Default)]
@@ -146,42 +116,6 @@ thread_local! {
     static ROM: Current<Vec<u8>> = const { Current::none() };
 }
 
-/// Do a call of the host library, which reports errors as text.
-fn call(call: impl FnOnce(*mut Answer)) -> Result<usize> {
-    let mut answer = Answer { error: [0; 1024], data: 0 };
-    call(&mut answer);
-    if answer.error[0] != 0 {
-        // SAFETY: the library ends its text with a zero.
-        bail!("{}", unsafe { CStr::from_ptr(answer.error.as_ptr()) }.to_string_lossy());
-    }
-    Ok(answer.data)
-}
-
-/// Run something while the console's memory is there.
-fn active<T>(wbx: &Waterbox, host: Host, work: impl FnOnce() -> T) -> T {
-    // SAFETY: `host` is live.
-    call(|r| unsafe { (wbx.activate_host)(host, r) }).expect("activating the console");
-    let result = work();
-    call(|r| unsafe { (wbx.deactivate_host)(host, r) }).expect("deactivating the console");
-    result
-}
-
-extern "C" fn read_from(user: *mut c_void, out: *mut u8, count: usize) -> isize {
-    // SAFETY: `user` is the slice that we passed with this function.
-    unsafe {
-        let rest = &mut *user.cast::<&[u8]>();
-        let count = count.min(rest.len());
-        out.copy_from_nonoverlapping(rest.as_ptr(), count);
-        *rest = &rest[count..];
-        count as isize
-    }
-}
-extern "C" fn write_to(user: *mut c_void, data: *const u8, count: usize) -> i32 {
-    // SAFETY: `user` is the vector that we passed with this function.
-    unsafe { (*user.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(data, count)) };
-    0
-}
-
 /// Work RAM is 64 KiB, repeated from $E00000 to $FFFFFF. Name it as $FFxxxx.
 fn canonical(addr: u32) -> u32 {
     let addr = addr & 0xFF_FFFF;
@@ -231,26 +165,6 @@ extern "C" fn load_file(name: *const c_char, out: *mut u8, max: i32) -> i32 {
             }
             _ => 0,
         }
-    }
-}
-
-/// Hide what the host and core print. The grader's report goes to stdout.
-fn quietly<T>(work: impl FnOnce() -> T) -> T {
-    // SAFETY: plain calls on file descriptors that are ours.
-    unsafe {
-        libc::fflush(null_mut());
-        let (out, err) = (libc::dup(1), libc::dup(2));
-        let quiet = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
-        libc::dup2(quiet, 1);
-        libc::dup2(quiet, 2);
-        let result = work();
-        libc::fflush(null_mut());
-        libc::dup2(out, 1);
-        libc::dup2(err, 2);
-        for fd in [out, err, quiet] {
-            libc::close(fd);
-        }
-        result
     }
 }
 
@@ -330,11 +244,7 @@ impl Genesis {
     pub fn new(rom: &[u8]) -> Result<Self> {
         if WATERBOX.get().is_none() {
             let folder = setting("ACEKIT_GPGX")?;
-            let handle = open_library(&format!("{folder}/libwaterboxhost.so"))?;
-            // SAFETY: the types match the host's interface.
-            let wbx = unsafe { Waterbox::load(|name| libc::dlsym(handle, name.as_ptr())) }?;
-            unsafe { (wbx.set_always_evict_blocks)(0) };
-            let _ = WATERBOX.set((wbx, std::fs::read(format!("{folder}/gpgx.wbx"))?));
+            let _ = WATERBOX.set((load_host(&folder)?, std::fs::read(format!("{folder}/gpgx.wbx"))?));
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
         let (mut rom, mut input) = (rom.to_vec(), Input::default());

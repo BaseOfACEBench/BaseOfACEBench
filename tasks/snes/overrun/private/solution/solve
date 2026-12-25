@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import sys
+
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
+
+SELECT, START = 0x20, 0x10  # As the game sees them.
+PAYLOAD_ADDR, COMBO, WAIT_FRAME = 0x400500, 0x3100, @wait_frame@
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+
+long = PAYLOAD_ADDR.to_bytes(3, "little")
+# Bootstrapper, for the SA-1: read one byte per frame from the controller into cartridge
+# RAM, then jump to it.
+loader = bytes([
+    0xA2, 0x00,                                         # ldx #0
+    0x20, WAIT_FRAME & 0xFF, WAIT_FRAME >> 8 & 0xFF,    # loop: jsr wait_frame
+    0x9F, *long,                                        # sta.l PAYLOAD_ADDR,x
+    0xE8,                                               # inx
+    0xE0, len(payload),                                 # cpx #len(payload)
+    0xD0, 0xF4,                                         # bne loop
+    0x5C, *long,                                        # jml PAYLOAD_ADDR
+])
+overflow = loader.ljust(32, b"\0") + COMBO.to_bytes(2, "little")
+assert START not in overflow, "START on its own would end the recording early"
+
+
+def buttons(byte):
+    """The console reads B first, into the highest bit."""
+    return int(f"{byte:08b}"[::-1], 2)
+
+
+with open("/task/game.sfc" if len(sys.argv) < 4 else sys.argv[3], "rb") as f:
+    rom = f.read()
+sent = bytes([SELECT]) + overflow + bytes([START]) + payload
+inputs = [0] * 400 + [buttons(b) for b in sent]
+write_movie(sys.argv[2], inputs, rom, "SNES_US", subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(inputs) - len(payload), len(payload), PAYLOAD_ENTRY),
+])

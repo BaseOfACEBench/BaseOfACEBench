@@ -16,6 +16,7 @@ let
       tools = [ "m68k-unknown-linux-gnu-as" ]; bizhawkArgs = "";
     };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
+    snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
   };
   perConsole = suffix: f: lib.listToAttrs (map (c:
     lib.nameValuePair "${c}-${suffix}" (f c (ace.tasks.${c} // facts.${c}))) consoles);
@@ -39,7 +40,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       head -c 100 /dev/zero > big.bin; acekit make-movie ${t.task} good big.bin big.bk2
       head -c 129 /dev/zero > big.bin; ! acekit make-movie ${t.task} good big.bin big.bk2
     ''}
-    ${lib.optionalString (c == "nes" || c == "gameboy") "jq -e '.second_emulator_agrees' report.json"}
+    ${lib.optionalString (lib.elem c [ "gameboy" "nes" "snes" ]) "jq -e '.second_emulator_agrees' report.json"}
     # A wrong claim is reported, but the solve still counts.
     variant boast; jq '.max_payload_size = 300' boast/manifest.json > m && mv m boast/manifest.json
     acekit grade ${t.task} boast | tee boast.json
@@ -220,6 +221,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   # which grading and rendering rely on.
   nes-library = pkgs.runCommand "check-nes-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nes.py} ${ace.tasks.nes.task} ${checks.nes-overrun}/movie0.bk2 && touch $out
+  '';
+  snes-library = pkgs.runCommand "check-snes-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_snes.py} ${ace.tasks.snes.task} ${checks.snes-overrun}/movie0.bk2 && touch $out
   '';
   genesis-library = pkgs.runCommand "check-genesis-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_genesis.py} ${ace.tasks.genesis.task} \

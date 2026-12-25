@@ -4,8 +4,8 @@ import sys
 
 code = open(sys.argv[2], "rb").read()
 out = bytearray()
-if sys.argv[1] in ("gameboy", "nes"):
-    seed, first = (10, 22) if sys.argv[1] == "gameboy" else (9, 29)
+if sys.argv[1] in ("gameboy", "nes", "snes"):
+    seed, first = {"gameboy": (10, 22), "nes": (9, 29), "snes": (15, 38)}[sys.argv[1]]
     a = code[seed]
     for k in code[first : first + 16]:
         a ^= k

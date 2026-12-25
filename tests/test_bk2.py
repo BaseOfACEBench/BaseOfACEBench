@@ -90,6 +90,14 @@ for console, c in CONSOLES.items():
             "region not stated": edit(good, "SyncSettings.json", lambda t: t.replace('"Region": 1, ', "")),
             "merged groups": log("|..|", "|..."),
         }
+    elif c.platform == "SNES":
+        bad |= {
+            "fast coprocessors": sync(FastCoprocessors=True),
+            "random RAM": sync(Entropy=1),
+            "one pad": sync(RightPort=0),
+            "real-time clock": sync(UseRealTime=True),
+            "coprocessors not stated": edit(good, "SyncSettings.json", lambda t: t.replace('"FastCoprocessors": false, ', "")),
+        }
     else:
         bad |= {
             "other console": sync(ConsoleMode=0x104),

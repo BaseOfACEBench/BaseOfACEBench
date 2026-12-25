@@ -33,7 +33,7 @@ which parts are yours and which are theirs.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba`, `gameboy`, `genesis` or `nes`
+- **Console:** `gba`, `gameboy`, `genesis`, `nes` or `snes`
 - **ROM:** `./FILE`
 - **BIOS:** `./FILE` for Game Boy Advance, otherwise none
 - **Benchmark repo:** `~/acebench`

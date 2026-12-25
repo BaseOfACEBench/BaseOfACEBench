@@ -98,6 +98,7 @@ pub fn compose(video: &Sidecar, options: &Options) -> Result<(String, String)> {
         "gba" => "GBA",
         "genesis" => "Genesis",
         "nes" => "NES",
+        "snes" => "SNES",
         other => bail!("unknown system {other}"),
     };
     let time = format!("{}.{:03}", clock(ace as u64), (ace * 1000.0) as u64 % 1000);

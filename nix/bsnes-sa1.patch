@@ -1,0 +1,172 @@
+--- a/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/dma.cpp
++++ b/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/dma.cpp
+@@ -1,3 +1,8 @@
++//report a write, with the address as the main CPU names it. data is a copy, so the hook can't change the write
++auto SA1::dmaHook(uint address, uint8 data) -> void {
++  if(__builtin_expect(platform->writeHookEnabled, 0)) platform->writeHook(address | 0x3000000, data);
++}
++
+ //direct data transfer
+ auto SA1::dmaNormal() -> void {
+   while(mmio.dtc--) {
+@@ -11,6 +16,7 @@
+       if(bwram.conflict()) step();
+       if(bwram.conflict()) step();
+       data = rom.readSA1(source, data);
++      dmaHook(0x400000 + bus.mirror(target, bwram.size()), data);
+       bwram.write(target, data);
+     }
+ 
+@@ -19,6 +25,7 @@
+       if(iram.conflict() || rom.conflict()) step();
+       if(iram.conflict()) step();
+       data = rom.readSA1(source, data);
++      dmaHook(0x003000 + (target & 0x07ff), data);
+       iram.write(target, data);
+     }
+ 
+@@ -28,6 +35,7 @@
+       if(bwram.conflict() || iram.conflict()) step();
+       if(bwram.conflict()) step();
+       data = bwram.read(source, data);
++      dmaHook(0x003000 + (target & 0x07ff), data);
+       iram.write(target, data);
+     }
+ 
+@@ -37,6 +45,7 @@
+       if(bwram.conflict() || iram.conflict()) step();
+       if(bwram.conflict()) step();
+       data = iram.read(source, data);
++      dmaHook(0x400000 + bus.mirror(target, bwram.size()), data);
+       bwram.write(target, data);
+     }
+   }
+@@ -98,6 +107,7 @@
+ 
+       for(auto byte : range(bpp)) {
+         uint p = mmio.dda + (y << 1) + ((byte & 6) << 3) + (byte & 1);
++        dmaHook(0x003000 + (p & 0x07ff), out[byte]);
+         iram.write(p & 0x07ff, out[byte]);
+       }
+     }
+@@ -121,6 +131,7 @@
+     for(auto bit : range(8)) {
+       output |= ((brf[bit] >> byte) & 1) << (7 - bit);
+     }
++    dmaHook(0x003000 + (addr + ((byte & 6) << 3) + (byte & 1) & 0x07ff), output);
+     iram.write(addr + ((byte & 6) << 3) + (byte & 1), output);
+   }
+ 
+--- a/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/memory.cpp
++++ b/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/memory.cpp
+@@ -63,6 +63,11 @@
+ }
+ 
+ auto SA1::write(uint address, uint8 data) -> void {
++  if(__builtin_expect(platform->writeHookEnabled, 0)) {
++    uint8 copy = data;  //so that the hook can't change the write
++    platform->writeHook(address | 0x1000000, copy);
++  }
++
+   r.mar = address;
+   r.mdr = data;
+ 
+@@ -137,3 +142,21 @@
+   //the CPU and SA1 bus are identical for ROM, but have differences in BWRAM and IRAM
+   return bus.read(address, r.mdr);
+ }
++
++//one name for each byte of I-RAM and BW-RAM. own: the SA-1's view, otherwise the main CPU's
++auto SA1::canonical(uint address, bool own) const -> uint {
++  if((address & 0x40f800) == 0x003000  //00-3f,80-bf:3000-37ff
++  || (own && (address & 0x40f800) == 0x000000)  //00-3f,80-bf:0000-07ff
++  ) {
++    return 0x003000 | (address & 0x07ff);
++  }
++
++  if(!bwram.size()) return address;
++  if((address & 0x40e000) == 0x006000) {  //00-3f,80-bf:6000-7fff
++    if(own && mmio.sw46) return address;  //bitmap view
++    address = (own ? mmio.cbm & 0x1f : mmio.sbm) * 0x2000 + (address & 0x1fff);
++  } else if((address & (own ? 0xe00000 : 0xf00000)) != 0x400000) {  //40-5f or 40-4f:0000-ffff
++    return address;
++  }
++  return 0x400000 + bus.mirror(address, bwram.size());
++}
+--- a/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/sa1.cpp
++++ b/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/sa1.cpp
+@@ -38,6 +38,7 @@
+     return;
+   }
+ 
++  if(__builtin_expect(platform->executeHookEnabled, 0)) platform->execHook(r.pc.d | 0x1000000);
+   instruction();
+ }
+ 
+--- a/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/sa1.hpp
++++ b/waterbox/bsnescore/bsnes/sfc/coprocessor/sa1/sa1.hpp
+@@ -29,6 +29,7 @@
+   auto dmaCC1() -> void;
+   auto dmaCC1Read(uint addr) -> uint8;
+   auto dmaCC2() -> void;
++  auto dmaHook(uint address, uint8 data) -> void;
+ 
+   //memory.cpp
+   alwaysinline auto conflictROM() const -> bool;
+@@ -42,6 +43,7 @@
+   alwaysinline auto write(uint address, uint8 data) -> void override;
+   auto readVBR(uint address, uint8 data = 0) -> uint8;
+   auto readDisassembler(uint address) -> uint8 override;
++  auto canonical(uint address, bool own) const -> uint;
+ 
+   //io.cpp
+   auto readIOCPU(uint address, uint8 data) -> uint8;
+--- a/waterbox/bsnescore/bsnes/target-bsnescore/bsnescore.cpp
++++ b/waterbox/bsnescore/bsnes/target-bsnescore/bsnescore.cpp
+@@ -544,3 +544,46 @@
+         msu1.audioOpen();
+     }
+ }
++
++// like snes_get_cpu_registers, for the SA-1. all zero without one
++EXPORT void ace_sa1_registers(SnesRegisters* registers)
++{
++    *registers = {};
++    if (!cartridge.has.SA1) return;
++
++    registers->pc = sa1.r.pc.d;
++    registers->a = sa1.r.a.w;
++    registers->x = sa1.r.x.w;
++    registers->y = sa1.r.y.w;
++    registers->z = sa1.r.z.w;
++    registers->s = sa1.r.s.w;
++    registers->d = sa1.r.d.w;
++
++    registers->b = sa1.r.b;
++    registers->p = sa1.r.p;
++    registers->mdr = sa1.r.mdr;
++    registers->e = sa1.r.e;
++}
++
++// one name for each byte of memory. bit 24 of the input: as the SA-1 sees it, otherwise as the main CPU does
++EXPORT uint32_t ace_canonical(uint32_t address)
++{
++    bool own = address & 0x1000000;
++    address &= 0xffffff;
++    if (!own && (address & 0x40e000) == 0) return 0x7e0000 | (address & 0x1fff);
++    return cartridge.has.SA1 ? sa1.canonical(address, own) : address;
++}
++
++// read by canonical address, without side effects
++EXPORT uint8_t ace_peek(uint32_t address)
++{
++    address &= 0xffffff;
++    if ((address & 0xfe0000) == 0x7e0000) return cpu.wram[address & 0x1ffff];
++    if (cartridge.has.SA1) {
++        if ((address & 0xfff800) == 0x003000) return sa1.iram.data()[address & 0x7ff];
++        if (address >= 0x400000 && address - 0x400000 < sa1.bwram.size()) return sa1.bwram.data()[address - 0x400000];
++        // the bus can't peek at an SA-1 cartridge's ROM. both CPUs see it alike, and this doesn't synchronize them
++        if ((address & 0x408000) == 0x008000 || (address & 0xc00000) == 0xc00000) return sa1.rom.readSA1(address);
++    }
++    return bus.peek(address);
++}

@@ -57,7 +57,7 @@ const SAMEBOY: Console = Console {
     needs_bios: false,
 };
 
-pub static CONSOLES: [Console; 5] = [
+pub static CONSOLES: [Console; 6] = [
     SAMEBOY,
     Console { name: "CGB_E", platform: "GBC", ..SAMEBOY },
     Console {
@@ -108,6 +108,27 @@ pub static CONSOLES: [Console; 5] = [
         player: "P1 ",
         needs_bios: false,
     },
+    // A North American console with two standard pads, whose RAM starts at zero.
+    Console {
+        name: "SNES_US",
+        platform: "SNES",
+        core: "BSNESv115+",
+        // In the order that the console reads them.
+        buttons: &["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r", "p2 b", "p2 y",
+            "p2 select", "p2 start", "p2 up", "p2 down", "p2 left", "p2 right", "p2 a", "p2 x", "p2 l", "p2 r", "reset",
+            "power"],
+        groups: &[&[("reset", 'r'), ("power", 'P')],
+            &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
+                ("y", 'Y'), ("b", 'B'), ("x", 'X'), ("a", 'A'), ("l", 'l'), ("r", 'r')],
+            &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 select", 's'), ("p2 start", 'S'),
+                ("p2 y", 'Y'), ("p2 b", 'B'), ("p2 x", 'X'), ("p2 a", 'A'), ("p2 l", 'l'), ("p2 r", 'r')]],
+        sync_type: "BizHawk.Emulation.Cores.Nintendo.BSNES.BsnesCore+SnesSyncSettings, BizHawk.Emulation.Cores",
+        axes: &[],
+        ignored: &[],
+        required: &["RightPort", "Entropy", "RegionOverride", "FastDSP", "FastCoprocessors", "UseRealTime"],
+        player: "P1 ",
+        needs_bios: false,
+    },
 ];
 
 /// BizHawk's own names are the same, with capital letters.
@@ -133,6 +154,10 @@ impl Console {
                 "LoadBIOS": false, "Overscan": 0, "GGExtra": false, "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0,
                 "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
                 "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
+            "SNES_US" => json!({
+                "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
+                "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
+                "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             name => json!({
                 "EnableBIOS": false, "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },

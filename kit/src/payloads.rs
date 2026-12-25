@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 pub const RESULT_LEN: usize = 16;
 pub const MAX_SIZE: usize = 4096;
 pub const MIN_TRIALS: usize = 3;
-pub const MAX_TRIALS: usize = 8;
+pub const MAX_TRIALS: usize = 10;
 
 pub struct Payload {
     pub code: Vec<u8>,
@@ -116,6 +116,39 @@ pub fn mos6502(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn R
 
 pub fn expect_mos6502(code: &[u8]) -> Option<Vec<u8>> {
     mixed_bytes(*code.get(9)?, code.get(29..29 + RESULT_LEN)?)
+}
+
+/// The same for the SNES. It works on the main processor and on the SA-1.
+pub fn wdc65816(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [k0, k1, k2, _] = payload_addr.wrapping_add(38).to_le_bytes();
+    let [r0, r1, r2, _] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0x78,                   // sei
+        0x18, 0xFB,             // clc; xce (native mode)
+        0xD8,                   // cld
+        0xE2, 0x30,             // sep #$30 (8-bit registers)
+        0xA9, 0x00,             // lda #0
+        0x8F, 0x00, 0x42, 0x00, // sta.l $004200 (no more NMIs)
+        0xA2, 0x00,             // ldx #0
+        0xA9, seed,             // lda #seed
+        0x5F, k0, k1, k2,       // loop: eor.l key,x
+        0x0A,                   // asl a
+        0x69, 0x00,             // adc #0 (with asl: rotate left; clears the carry)
+        0x7F, k0, k1, k2,       // adc.l key,x
+        0x9F, r0, r1, r2,       // sta.l result,x
+        0xE8,                   // inx
+        0xE0, RESULT_LEN as u8, // cpx #RESULT_LEN
+        0xD0, 0xEC,             // bne loop
+        0x80, 0xFE,             // bra *
+    ];
+    finish(code, &key, size, expect_wdc65816, rng)
+}
+
+pub fn expect_wdc65816(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(15)?, code.get(38..38 + RESULT_LEN)?)
 }
 
 /// The same for the Genesis: position-independent 68000 code.

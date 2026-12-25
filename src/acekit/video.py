@@ -11,7 +11,8 @@ MIN_CHAPTER, MIN_CHAPTERS = 10, 3  # YouTube ignores all chapters otherwise.
 
 # Short and full names.
 PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advance"),
-             "genesis": ("Genesis", "Sega Genesis"), "nes": ("NES", "Nintendo Entertainment System")}
+             "genesis": ("Genesis", "Sega Genesis"), "nes": ("NES", "Nintendo Entertainment System"),
+             "snes": ("SNES", "Super Nintendo Entertainment System")}
 
 
 def _text(value, name, limit):
