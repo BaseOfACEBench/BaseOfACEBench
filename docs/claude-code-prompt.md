@@ -95,7 +95,7 @@ broken, tell me.
 
 3. `nix develop ~/acebench#<console>` has the emulator library (`acekit`), an assembler,
    radare2, and Python with capstone, unicorn, keystone and numpy. Run scripts as
-   `nix develop ~/acebench#<console> -c python3 script.py`. Get other tools, such as Ghidra,
+   `nix develop ~/acebench#<console> -c python3 script.py`. Get other tools, such as Ghidra and PyGhidra,
    from nixpkgs.
 4. Run `git init`. Commit each finished piece of work. Never commit the ROM or BIOS.
 

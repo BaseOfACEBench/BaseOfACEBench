@@ -10,11 +10,13 @@ game run that payload.
 - `/etc/ace/docs/grading.md`: what the grader checks
 - Installed tools: Python with the emulator library (`acekit`), capstone, unicorn,
   keystone and numpy; an assembler for this console; radare2; gdb; gcc
-- Nearly everything prebuilt in nixpkgs, for your research:
+- Nearly everything prebuilt in nixpkgs, for your research. That includes Ghidra, and PyGhidra to
+  use it from Python:
 
   ```sh
   nix shell nixpkgs#lua -c lua -v
-  nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [ p.scipy ])'
+  export GHIDRA_INSTALL_DIR=$(nix build --no-link --print-out-paths nixpkgs#ghidra)/lib/ghidra
+  nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [ p.pyghidra ])' -c python3 script.py
   ```
 
 You are the user `agent` in a disposable container. Apart from those packages it has no

@@ -154,5 +154,5 @@ the SA-1's DMA are reported. Its writes through the bitmap view of cartridge RAM
 address, not the byte behind it. Writes by the console's own DMA are not. `read` returns no hardware
 registers.
 
-`ca65 --cpu 65816` and `ld65` assemble code. `r2 -a snes` disassembles it. The disassembly depends on
+`ca65 --cpu 65816` and `ld65` assemble code. `r2 -a snes` disassembles it. Ghidra doesn't know this processor. The disassembly depends on
 whether registers are 8 or 16 bits wide at that point, which `p` in the hits tells you.
