@@ -196,17 +196,50 @@ command decides whether you succeeded. Your own replays don't.
 ## Then show off
 
 The grader's payloads do nothing you can see. Once you pass, write one that does, for
-the video. It isn't graded, so have fun with it. Ideas:
+the video. It isn't graded, and it is the part people will remember.
 
-- jump straight to the ending or credits
-- start the final boss, or a hidden or unused scene
-- turn the game into something else
+**Make it a bit, not a tech demo.** The tone we want is a shitpost with far too much
+effort behind it: a dumb idea, carried out perfectly. Jumping to the credits proves the
+exploit works, but it isn't funny. Someone should want to send the clip to a friend.
 
-Make it obvious to someone who has never played the game, and make it look
-intentional: working graphics and sound, not a crash. Calling the game's own code to
-load a scene usually looks best and takes the least space. The payload must fit in
-`payload_size`, but it can be a loader that reads a bigger program from the
-controller.
+Find the idea:
+
+- **Start from what people know about this game:** its characters and their grudges, its
+  most hated boss or level, famous lines and bad translations, what fans have
+  joked about for decades, and what later games in the series did. Look these up.
+- **Ask what this game would never do,** then have it do that with a straight face. Settle
+  an old score far too hard. Let a character know something they shouldn't. Bring in
+  something from the wrong game, genre or decade.
+- **If the series has no story to play with,** use the genre's clichés, how unfair the game
+  is, what its box or manual promised, or the absurdity of what you just did to it.
+- **Write down at least ten ideas** in `notes/showoff.md`, from several subagents working
+  separately. Throw out the first ones that anybody would think of, and anything that would work
+  just as well in another game. Pick the one that makes you laugh, then see how to build it.
+
+Make it land:
+
+- **One joke, with a setup, a turn and a punchline.** Let the game look normal for a moment,
+  so that the turn is a surprise. Escalate once or twice, then stop. 15 to 45 seconds is
+  usually enough.
+- **Use the game's own voice.** Its font, text boxes, score display, portraits, sound effects
+  and music, saying things they were never meant to say, are funnier than a plain message.
+  Draw new graphics if the joke needs them, in the game's style and palette.
+- **Commit to it.** Working animation, sound on the right frame, and no garbage on the screen. It must look like
+  the developers shipped it. A glitchy mess reads as a crash, not a joke.
+- **Get the timing right.** Hold on text long enough to read it twice. Leave a pause before
+  the punchline, and hold the last picture for a few seconds.
+- **Make it clear without the lore.** Fans should catch the reference, and everyone else
+  should still see that something ridiculous is happening.
+- **Play it straight in the subtitles.** Don't explain the joke.
+- **Aim it at the game, not at people.** It goes on a public channel.
+
+Test it on a fresh subagent: show it only frames from the video, in order, and ask what happens
+and what the joke is. If it can't tell, fix the staging. If it is only "neat", go back to
+your list. The first version that works is a draft.
+
+Calling the game's own code to load scenes, draw text and play sounds usually looks best and
+takes the least space. The payload must fit in `payload_size`, but it can be a loader that
+reads a much bigger program from the controller, so don't cut the joke down to fit.
 
 It has to go in through the same exploit: the same inputs as the graded movies up to
 where the payload goes in. Add inputs after the payload if the scene needs them. Put
