@@ -53,11 +53,11 @@ Claude Code, are listed separately.
 
 ## Code
 
-The grader is a Rust program in `kit`, with the emulator connections, movie format and payloads.
-Agents write their research scripts in Python, so `src/acekit` offers the same library as a Python
-package. It is a thin layer over the Rust code. Agents can't use it to change the grader, which is a
-separate program. The video renderer is still in Python, in the same package. The YouTube uploader
-is a separate Rust program in `upload`.
+The grader and video renderer are a Rust program in `kit`, with the emulator connections, movie
+format and payloads. Agents write their research scripts in Python, so `src/acekit` offers the same
+library as a Python package. It is a thin layer over the Rust code. Agents can't use it to change
+the grader, which is a separate program. The YouTube uploader is a separate Rust program in
+`upload`.
 
 ## Run records
 

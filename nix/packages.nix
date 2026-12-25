@@ -48,7 +48,7 @@ let
     cp $out/gba.png $out/default.png
   '';
 
-  # `acekit` plus the `render` command, which is still in Python. Kept out of agent images for size.
+  # `acekit` plus what its `render` command needs. Kept out of agent images for size.
   renderer = pkgs.writeShellApplication {
     name = "acekit";
     runtimeInputs = [ pkgs.ffmpeg-headless ];
@@ -56,10 +56,7 @@ let
       ACEKIT_BRANDING = "${branding}";
       ACEKIT_FONTS = "${pkgs.dejavu_fonts}/share/fonts/truetype";
     };
-    text = ''
-      if [ "''${1-}" != render ]; then exec ${lib.getExe kit} "$@"; fi
-      exec ${python.withPackages (p: [ acekit-lib p.pillow ])}/bin/python -m acekit "''${@:2}"
-    '';
+    text = ''exec ${lib.getExe kit} "$@"'';
   };
 
   uploader = import ./upload.nix { inherit pkgs; };

@@ -1,0 +1,442 @@
+//! The side panel: what game this is, the time, and what is happening.
+
+use std::{collections::HashMap, ops::Range, path::{Path, PathBuf}};
+
+use anyhow::{Context, Result, bail};
+
+use super::canvas::{Anchor, Canvas, Color, Face, Fonts, Picture, SCALE};
+use crate::{bk2::{ACE_START, PAYLOAD_ENTRY, Subtitle}, grade::SETTLE_FRAMES, video::platform};
+
+pub const WIDTH: usize = 1280;
+pub const HEIGHT: usize = 720;
+pub const GAME_WIDTH: usize = 800;
+const PAD: usize = GAME_WIDTH + 32;
+const PANEL: usize = WIDTH - PAD - 32; // Usable width.
+const LOWER: usize = 452; // Where the recent inputs or the payload go.
+const HISTORY: usize = 4;
+/// Frames the payload may take to run after the last of it went in.
+const GRACE: usize = 120;
+/// How long the payload stays on screen after it runs, in nanoseconds.
+const LINGER: u64 = 5_000_000_000;
+const HOUR: u64 = 3_600_000_000_000;
+/// The strip below this belongs to the channel's branding.
+const BRAND_TOP: usize = HEIGHT - 130;
+
+pub const BG: Color = [18, 18, 24];
+const FG: Color = [235, 235, 240];
+const DIM: Color = [120, 120, 135];
+const IDLE: Color = [48, 48, 60];
+const PRESSED: Color = [255, 196, 61];
+const GOOD: Color = [84, 214, 122];
+const BAD: Color = [240, 96, 96];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Rect,
+    Round,
+    Pill,
+}
+use Shape::{Pill, Rect, Round};
+
+/// A button's name, shape, position and size relative to the pad, and its two labels.
+type Button = (&'static str, Shape, [usize; 4], &'static str, &'static str);
+
+const CROSS: [Button; 4] = [
+    ("right", Rect, [88, 48, 36, 36], "▶", "▶"), ("left", Rect, [16, 48, 36, 36], "◀", "◀"),
+    ("up", Rect, [52, 12, 36, 36], "▲", "▲"), ("down", Rect, [52, 84, 36, 36], "▼", "▼"),
+];
+const NINTENDO: [Button; 6] = [
+    ("a", Round, [348, 24, 56, 56], "A", "A"), ("b", Round, [280, 60, 56, 56], "B", "B"),
+    ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
+    ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
+];
+const GENESIS: [Button; 4] = [
+    ("a", Round, [236, 68, 52, 52], "A", "A"), ("b", Round, [300, 52, 52, 52], "B", "B"),
+    ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
+];
+
+/// Where a line of text goes, the text, its font and its color.
+type Line = (usize, String, (Face, usize), Color);
+
+pub struct Payload {
+    pub code: Vec<u8>,
+    pub addr: u32,
+    /// The grader's verdict on the result, if there is one.
+    pub correct: Option<bool>,
+}
+
+pub fn clock(ns: u64) -> String {
+    let ms = ns / 1_000_000;
+    let (hours, minutes) = (ms / 3_600_000, ms / 60_000 % 60);
+    let start = if hours > 0 { format!("{hours}:{minutes:02}") } else { minutes.to_string() };
+    format!("{start}:{:02}.{:03}", ms / 1000 % 60, ms % 1000)
+}
+
+/// When the movie says something happens: its first frame, and for how many. The first of each kind counts.
+pub fn mark(subtitles: &[Subtitle], message: &str) -> Option<(usize, usize)> {
+    subtitles.iter().find(|s| s.message == message).map(|s| (s.first as usize, s.count as usize))
+}
+
+/// What the panel says about the game. It never changes.
+pub struct Game<'a> {
+    pub title: &'a str,
+    pub system: &'a str,
+    pub region: Option<&'a str>,
+    pub revision: Option<&'a str>,
+    /// Bit n of an input mask is `buttons[n]`.
+    pub buttons: &'a [&'a str],
+    pub by: Option<&'a str>,
+}
+
+/// One frame, as the console was after it.
+pub struct Moment<'a> {
+    pub index: usize,
+    pub nanoseconds: u64,
+    /// When the payload first ran.
+    pub executed_at: Option<u64>,
+    /// What the payload's memory holds.
+    pub memory: &'a [u8],
+    /// What it held before the payload went in.
+    pub before: Option<&'a [u8]>,
+}
+
+pub struct Overlay<'a> {
+    fonts: Fonts,
+    brand: Option<Picture>,
+    payload: Option<&'a Payload>,
+    inputs: &'a [u32],
+    subtitles: &'a [Subtitle],
+    heading: Vec<Line>,
+    /// With their bits of the input mask.
+    buttons: Vec<(u32, Button)>,
+    /// The last few distinct inputs and how long each lasted, oldest first.
+    history: Vec<(u32, usize)>,
+    status_lines: HashMap<String, (usize, Vec<String>)>,
+}
+
+impl<'a> Overlay<'a> {
+    pub fn new(game: &Game, payload: Option<&'a Payload>, inputs: &'a [u32], subtitles: &'a [Subtitle], start: usize) -> Result<Self> {
+        let folder = std::env::var_os("ACEKIT_FONTS")
+            .context("ACEKIT_FONTS is not set: use `nix run .#grader -- render`")?;
+        let brand = std::env::var_os("ACEKIT_BRANDING").map(PathBuf::from).map(|folder| {
+            let path = folder.join(format!("{}.png", game.system));
+            Picture::load(&if path.exists() { path } else { folder.join("default.png") })
+        }).transpose()?;
+        let all = CROSS.iter().chain(if game.system == "genesis" { &GENESIS[..] } else { &NINTENDO });
+        let buttons = all.filter_map(|b| Some((1 << game.buttons.iter().position(|n| *n == b.0)?, *b))).collect();
+        let mut overlay = Self {
+            fonts: Fonts::load(Path::new(&folder))?, brand, payload, inputs, subtitles, heading: vec![], buttons,
+            history: vec![], status_lines: HashMap::new(),
+        };
+        overlay.heading = overlay.make_heading(game)?;
+        // Go back only as far as the history shows.
+        let mut from = start;
+        let mut distinct = 0;
+        while from > 0 && distinct <= HISTORY {
+            from -= 1;
+            distinct += usize::from(from == 0 || inputs[from - 1] != inputs[from]);
+        }
+        inputs[from..start].iter().for_each(|&mask| overlay.remember(mask));
+        Ok(overlay)
+    }
+
+    fn remember(&mut self, mask: u32) {
+        match self.history.last_mut() {
+            Some((last, count)) if *last == mask => *count += 1,
+            _ => {
+                self.history.push((mask, 1));
+                if self.history.len() > HISTORY {
+                    self.history.remove(0);
+                }
+            }
+        }
+    }
+
+    /// Split text into at most this many lines, or return None if it doesn't fit.
+    fn wrap(&self, text: &str, face: Face, size: usize, lines: usize) -> Option<Vec<String>> {
+        let mut out = vec![String::new()];
+        for word in text.split_whitespace() {
+            let last = out.last_mut()?;
+            let longer = if last.is_empty() { word.to_string() } else { format!("{last} {word}") };
+            if self.fonts.fits(face, size, &longer, PANEL) {
+                *last = longer;
+            } else if !last.is_empty() && self.fonts.fits(face, size, word, PANEL) {
+                out.push(word.into());
+            } else {
+                return None;
+            }
+        }
+        (out.len() <= lines).then_some(out)
+    }
+
+    /// The largest size that fits, trying these numbers of lines in turn.
+    fn try_fit(&self, text: &str, face: Face, sizes: Range<usize>, lines: &[usize]) -> Option<(usize, Vec<String>)> {
+        lines.iter().find_map(|&lines| {
+            sizes.clone().rev().find_map(|size| Some((size, self.wrap(text, face, size, lines)?)))
+        })
+    }
+
+    fn make_heading(&self, game: &Game) -> Result<Vec<Line>> {
+        let about = [Some(platform(game.system).1), game.region, game.revision];
+        let about: Vec<&str> = about.into_iter().flatten().filter(|t| !t.is_empty()).collect();
+        let mut rows = vec![
+            (game.title.to_string(), Face::SansBold, 22..31, &[1, 2][..], FG, None),
+            (about.join(" · "), Face::Sans, 12..19, &[1], DIM, Some(28)),
+        ];
+        if let Some(by) = game.by.filter(|b| !b.is_empty()) {
+            rows.push((format!("Exploit by {by}"), Face::Sans, 14..17, &[1, 2], DIM, Some(20)));
+        }
+        let (mut heading, mut y) = (vec![], 24);
+        for (text, face, sizes, lines, color, height) in rows {
+            let Some((size, lines)) = self.try_fit(&text, face, sizes, lines) else {
+                bail!("too long for the video: {text:?}");
+            };
+            for line in lines {
+                heading.push((y, line, (face, size), color));
+                y += height.unwrap_or(size + 8);
+            }
+        }
+        Ok(heading)
+    }
+
+    fn entering(&self, index: usize) -> bool {
+        mark(self.subtitles, PAYLOAD_ENTRY).is_some_and(|(first, count)| (first..first + count + GRACE).contains(&index))
+    }
+
+    pub fn draw(&mut self, canvas: &mut Canvas, now: &Moment) {
+        let mask = self.inputs[now.index];
+        self.remember(mask);
+        canvas.rectangle((GAME_WIDTH, 0), (WIDTH, HEIGHT), BG);
+        for (y, text, font, color) in &self.heading {
+            canvas.text(&self.fonts, (PAD, *y), text, *font, *color, Anchor::Left);
+        }
+        let done = now.executed_at.filter(|at| now.nanoseconds >= *at);
+        let shown = done.unwrap_or(now.nanoseconds);
+        let size = if shown < HOUR { 56 } else { 48 };
+        let color = if done.is_some() { GOOD } else { FG };
+        canvas.text(&self.fonts, (PAD, 164), &clock(shown), (Face::MonoBold, size), color, Anchor::Left);
+
+        let (text, color) = self.status(now.index, done.is_some());
+        let (size, lines) = self.fit_status(&text);
+        for (row, line) in lines.iter().enumerate() {
+            canvas.text(&self.fonts, (PAD, 232 + row * (size + 6)), line, (Face::SansBold, size), color, Anchor::Left);
+        }
+        self.draw_pad(canvas, mask);
+        // The payload is only worth a look around the moment it takes over.
+        let show = done.map_or_else(|| self.entering(now.index), |at| now.nanoseconds < at + LINGER);
+        match (self.payload, now.before) {
+            (Some(payload), Some(before)) if show => self.draw_memory(canvas, payload, now.memory, before, done.is_some()),
+            _ => self.draw_recent(canvas),
+        }
+        canvas.rectangle((GAME_WIDTH, BRAND_TOP - 4), (WIDTH, BRAND_TOP), IDLE);
+        let reach = GAME_WIDTH + (WIDTH - GAME_WIDTH) * (now.index + 1) / self.inputs.len();
+        canvas.rectangle((GAME_WIDTH, BRAND_TOP - 4), (reach, BRAND_TOP), if done.is_some() { GOOD } else { PRESSED });
+        if let Some(brand) = &self.brand {
+            canvas.paste(brand, GAME_WIDTH * SCALE, BRAND_TOP * SCALE);
+        }
+    }
+
+    fn status(&self, index: usize, done: bool) -> (String, Color) {
+        if done {
+            return match self.payload.and_then(|p| p.correct) {
+                Some(false) => ("Payload ran, wrong result".into(), BAD),
+                _ => ("Arbitrary code execution!".into(), GOOD),
+            };
+        }
+        if self.payload.is_some() && index + SETTLE_FRAMES / 2 >= self.inputs.len() {
+            return ("Payload did not run".into(), BAD);
+        }
+        if self.entering(index) {
+            return ("Entering the payload".into(), PRESSED);
+        }
+        let setup = mark(self.subtitles, ACE_START).map_or(self.inputs.len(), |(first, _)| first);
+        // The latest message wins. During the setup, one stays until the next. Falling back to
+        // "Setting up the exploit" in every gap would flicker.
+        let message = self.subtitles.iter().rev().find(|s| {
+            let (first, count) = (s.first as usize, s.count as usize);
+            s.message != ACE_START && s.message != PAYLOAD_ENTRY && first <= index && (index < first + count || first >= setup)
+        });
+        let otherwise = if index >= setup { "Setting up the exploit" } else { "Playing the game" };
+        (message.map_or(otherwise, |s| &s.message).into(), FG)
+    }
+
+    fn fit_status(&mut self, text: &str) -> (usize, Vec<String>) {
+        if let Some(fitted) = self.status_lines.get(text) {
+            return fitted.clone();
+        }
+        let mut shown = text.to_string();
+        let fitted = loop {
+            // Two large lines read better than one small one.
+            if let Some(fitted) = self.try_fit(&shown, Face::SansBold, 24..27, &[1])
+                .or_else(|| self.try_fit(&shown, Face::SansBold, 16..24, &[2])) {
+                break fitted;
+            }
+            let mut shorter = shown.trim_end_matches('…').to_string();
+            shorter.pop();
+            shown = shorter.trim_end().to_string() + "…";
+        };
+        self.status_lines.insert(text.into(), fitted.clone());
+        fitted
+    }
+
+    fn draw_pad(&self, canvas: &mut Canvas, mask: u32) {
+        const TOP: usize = 288;
+        for &(bit, (_, shape, [x, y, w, h], label, _)) in &self.buttons {
+            let (fill, ink) = if mask & bit != 0 { (PRESSED, BG) } else { (IDLE, DIM) };
+            let radius = match shape {
+                Rect => 5,
+                Round => w / 2,
+                Pill => h / 2,
+            };
+            canvas.rounded_rectangle((PAD + x, TOP + y), (PAD + x + w + 1, TOP + y + h + 1), radius, fill);
+            let font = (Face::MonoBold, if shape == Pill { 12 } else { 20 });
+            canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), label, font, ink, Anchor::Middle);
+        }
+    }
+
+    fn draw_memory(&self, canvas: &mut Canvas, payload: &Payload, memory: &[u8], before: &[u8], done: bool) {
+        let code = &payload.code[..];
+        // It was intact when it ran, but the memory is often reused right after.
+        let memory = if done { code } else { memory };
+        let arrived = arrived(code, memory, before);
+        let count = |part: &[bool]| part.iter().filter(|a| **a).count();
+        // Only 64 bytes fit, so show the part being filled in, and end on the first one.
+        let mut first = 0;
+        if !done {
+            let parts: Vec<&[bool]> = arrived.chunks(64).collect();
+            let fullest = (0..parts.len()).filter(|&i| count(parts[i]) < parts[i].len())
+                .max_by_key(|&i| (count(parts[i]), std::cmp::Reverse(i)));
+            first = 64 * fullest.unwrap_or(parts.len() - 1);
+            let text = format!("{} / {} bytes", count(&arrived), code.len());
+            canvas.text(&self.fonts, (PAD + PANEL, LOWER), &text, (Face::Sans, 16), DIM, Anchor::Right);
+        }
+        let title = if done { "The payload that ran" } else { "Payload in memory" };
+        canvas.text(&self.fonts, (PAD, LOWER), title, (Face::Sans, 16), DIM, Anchor::Left);
+        for (i, (byte, arrived)) in memory.iter().zip(&arrived).skip(first).take(64).enumerate() {
+            let place = (PAD + i % 16 * 26, LOWER + 26 + i / 16 * 22);
+            let color = if *arrived { GOOD } else { IDLE };
+            canvas.text(&self.fonts, place, &format!("{byte:02X}"), (Face::Mono, 16), color, Anchor::Left);
+        }
+    }
+
+    fn draw_recent(&self, canvas: &mut Canvas) {
+        let font = (Face::Sans, 16);
+        canvas.text(&self.fonts, (PAD, LOWER), "Recent inputs", font, DIM, Anchor::Left);
+        for (row, &(mask, count)) in self.history.iter().rev().enumerate() {
+            let (y, color) = (LOWER + 26 + row * 22, if row == 0 { FG } else { DIM });
+            if mask == 0 {
+                canvas.text(&self.fonts, (PAD, y), "nothing", font, color, Anchor::Left);
+            }
+            for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
+                canvas.text(&self.fonts, (PAD + i * 26, y), button.4, (Face::Mono, 16), color, Anchor::Left);
+            }
+            let text = format!("{count} frame{}", if count == 1 { "" } else { "s" });
+            canvas.text(&self.fonts, (PAD + PANEL, y), &text, font, color, Anchor::Right);
+        }
+    }
+}
+
+/// Which payload bytes have arrived, in whatever order they go in.
+///
+/// A byte that was right all along only counts once everything before it is right.
+fn arrived(code: &[u8], memory: &[u8], before: &[u8]) -> Vec<bool> {
+    let prefix = code.iter().zip(memory).take_while(|(want, now)| want == now).count();
+    (0..code.len()).map(|i| memory[i] == code[i] && (i < prefix || memory[i] != before[i])).collect()
+}
+
+/// Without an emulator. These need the fonts.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMPTY: [u8; 128] = [0; 128];
+
+    /// 128 bytes. Half are zero, like empty memory.
+    fn code() -> Vec<u8> {
+        [1, 0, 2, 0].repeat(32)
+    }
+
+    fn subtitles(list: &[(u32, u32, &str)]) -> Vec<Subtitle> {
+        list.iter().map(|&(first, count, message)| Subtitle { first, count, message: message.into() }).collect()
+    }
+
+    fn overlay<'a>(payload: &'a Payload, subtitles: &'a [Subtitle]) -> Overlay<'a> {
+        let buttons = ["a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "power"];
+        let game = Game { title: "Some Game", system: "gba", region: Some("USA"), revision: None, buttons: &buttons, by: Some("Someone") };
+        Overlay::new(&game, Some(payload), &[0; 5000], subtitles, 0).unwrap()
+    }
+
+    /// What the panel says on a frame.
+    fn texts(panel: &mut Overlay, index: usize, memory: &[u8], executed_at: Option<u64>) -> Vec<String> {
+        let mut canvas = Canvas::new(WIDTH, HEIGHT, BG);
+        panel.draw(&mut canvas, &Moment { index, nanoseconds: 0, executed_at, memory, before: Some(&EMPTY) });
+        canvas.said
+    }
+
+    #[test]
+    fn says_what_happens() {
+        let payload = Payload { code: code(), addr: 0, correct: None };
+        let subtitles = subtitles(&[(50, 20, "Early detour"), (100, 10, ACE_START), (150, 20, "Buying potions"),
+            (300, 20, "Selling potions"), (1000, 200, PAYLOAD_ENTRY)]);
+        let mut panel = overlay(&payload, &subtitles);
+        let has = |said: &[String], text: &str| said.iter().any(|s| s == text);
+        for (index, status) in [
+            (0, "Playing the game"), (50, "Early detour"), (70, "Playing the game"), (100, "Setting up the exploit"),
+            (149, "Setting up the exploit"), (150, "Buying potions"), (299, "Buying potions"), (300, "Selling potions"),
+            (999, "Selling potions"), (1000, "Entering the payload"), (1319, "Entering the payload"),
+            (1320, "Selling potions"), (4940, "Payload did not run"),
+        ] {
+            let said = texts(&mut panel, index, &EMPTY, None);
+            assert!(has(&said, status), "{index} {status} {said:?}");
+            // The payload view only shows while the payload goes in.
+            assert_eq!(has(&said, "Payload in memory"), (1000..1320).contains(&index), "{index}");
+        }
+
+        let backwards = [&EMPTY[..64], &payload.code[64..]].concat();
+        let said = texts(&mut panel, 1100, &backwards, None);
+        assert!(has(&said, "32 / 128 bytes"));
+        assert!(has(&said, "01"), "should show the half that is being filled");
+        // Once it has run, the view keeps showing the payload, even if its memory is reused.
+        let said = texts(&mut panel, 1100, &EMPTY, Some(0));
+        assert!(has(&said, "The payload that ran") && has(&said, "Arbitrary code execution!"));
+        assert_eq!(said.iter().filter(|s| *s == "01").count(), 16);
+    }
+
+    #[test]
+    fn counts_bytes_in_any_order() {
+        let code = code();
+        let count = |memory: &[u8]| arrived(&code, memory, &EMPTY).iter().filter(|a| **a).count();
+        assert_eq!(count(&EMPTY), 0);
+        assert_eq!(count(&[&code[..10], &EMPTY[10..]].concat()), 10);
+        assert_eq!(count(&[&EMPTY[..64], &code[64..]].concat()), 32);
+        assert_eq!(count(&code), 128);
+    }
+
+    #[test]
+    fn fits_any_message() {
+        let payload = Payload { code: code(), addr: 0, correct: None };
+        let mut panel = overlay(&payload, &[]);
+        // Messages that don't fit on one line wrap instead of shrinking.
+        for message in ["Jacking out with the cubes still alive", "Prism + VarSwrd: one swing hits him six times",
+            "The debris frees the wrong slots: cubes survive"] {
+            let (size, lines) = panel.fit_status(message);
+            assert!(size >= 22 && lines.len() == 2, "{size} {lines:?}");
+        }
+        assert_eq!(panel.fit_status("Playing the game"), (26, vec!["Playing the game".to_string()]));
+        for message in ["word ".repeat(40), "x".repeat(200)] {
+            let (size, lines) = panel.fit_status(message.trim());
+            assert!(lines.len() <= 2 && size >= 16, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn shows_the_inputs_before_a_late_start() {
+        let payload = Payload { code: code(), addr: 0, correct: None };
+        let inputs = [vec![1; 9], vec![2; 3], vec![0; 2], vec![4; 1], vec![8; 5], vec![0; 200]].concat();
+        let game = Game { title: "x", system: "gba", region: None, revision: None, buttons: &["a", "b", "select", "start"], by: None };
+        let panel = |start| Overlay::new(&game, Some(&payload), &inputs, &[], start).unwrap().history;
+        assert_eq!(panel(20), [(2, 3), (0, 2), (4, 1), (8, 5)]);
+        assert_eq!(panel(10), [(1, 9), (2, 1)]);
+        assert_eq!(panel(0), []);
+    }
+}

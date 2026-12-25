@@ -1,6 +1,6 @@
 use std::{path::PathBuf, process::ExitCode};
 
-use acekit::{grade, submission::Submission, task::{self, Task}};
+use acekit::{grade, render, submission::Submission, task::{self, Task}};
 use anyhow::{Context, Result};
 use clap::Parser;
 use serde_json::Value;
@@ -45,6 +45,39 @@ enum Command {
         /// .bk2 file to write
         output: PathBuf,
     },
+    /// Make an annotated video of a movie
+    Render(Render),
+}
+
+#[derive(clap::Args)]
+struct Render {
+    task: PathBuf,
+    /// .bk2 file, or a directory made by `grade --save`
+    movie: PathBuf,
+    /// Video file to write (.mp4)
+    output: PathBuf,
+    /// Payload file, to show it arriving and running
+    #[arg(long, requires = "payload_addr")]
+    payload: Option<PathBuf>,
+    /// Such as 0xD000
+    #[arg(long, value_parser = address)]
+    payload_addr: Option<u32>,
+    /// Skip ahead: long movies take a long time to render
+    #[arg(long, default_value_t = 0, value_name = "FRAME")]
+    start: usize,
+    /// Made by `grade --save` for the same solve, to publish a movie with your own payload
+    #[arg(long, value_name = "DIR")]
+    results: Option<PathBuf>,
+    /// Who made the exploit, to show in the video
+    #[arg(long)]
+    by: Option<String>,
+    /// Frames drawn by one process
+    #[arg(long, default_value_t = 3000, value_name = "FRAMES")]
+    segment: usize,
+}
+
+fn address(text: &str) -> Result<u32, String> {
+    task::parse_hex(text).and_then(|a| a.try_into().ok()).ok_or_else(|| "not an address".into())
 }
 
 fn run() -> Result<bool> {
@@ -65,6 +98,11 @@ fn run() -> Result<bool> {
             let payload = submission.fit(std::fs::read(&payload)?, &task)?;
             let movie = submission.solve(&[&payload], &task)?.remove(0).context("solve did not produce a movie")?;
             std::fs::write(&output, movie)?;
+        }
+        Command::Render(r) => {
+            let source = render::Source::load(&r.movie, r.payload.as_deref().zip(r.payload_addr))?;
+            let options = render::Options { start: r.start, segment: r.segment, results: r.results, by: r.by };
+            println!("{}", render::render(&Task::load(&r.task)?, source, &r.output, &options)?);
         }
     }
     Ok(true)

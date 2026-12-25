@@ -13,8 +13,12 @@ pkgs.rustPlatform.buildRustPackage {
   cargoBuildFlags = [ "--workspace" ];
   nativeBuildInputs = [ python pkgs.clippy ];
   env.PYO3_BUILD_EXTENSION_MODULE = "1";
-  # The tests are in nix/checks.nix, with the emulators.
-  checkPhase = "cargo clippy --offline --release --workspace --all-targets -- -D warnings";
+  # What needs the emulators is tested in nix/checks.nix.
+  checkPhase = ''
+    export ACEKIT_FONTS=${pkgs.dejavu_fonts}/share/fonts/truetype
+    cargo clippy --offline --release --workspace --all-targets -- -D warnings
+    cargo test --offline --release
+  '';
   outputs = [ "out" "module" ];
   postInstall = ''
     mkdir $module

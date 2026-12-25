@@ -30,15 +30,3 @@ def forked(fn, *args):
         finally:
             proc.join()
     return result
-
-
-def _shared_frames(movies):
-    """How many frames at the start are the same in every movie."""
-    if len(movies) < 2:
-        return 0
-    count = 0
-    for masks in zip(*movies):
-        if any(m != masks[0] for m in masks):
-            break
-        count += 1
-    return count

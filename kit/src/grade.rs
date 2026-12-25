@@ -40,7 +40,7 @@ fn check_placement(addr: i64, size: usize, task: &Task) -> Result<u32> {
 }
 
 /// How many frames at the start are the same in every movie.
-fn shared_frames(movies: &[&[u32]]) -> usize {
+pub(crate) fn shared_frames(movies: &[&[u32]]) -> usize {
     match movies {
         [first, rest @ ..] if !rest.is_empty() => (0..first.len())
             .take_while(|&i| rest.iter().all(|m| m.get(i) == Some(&first[i]))).count(),

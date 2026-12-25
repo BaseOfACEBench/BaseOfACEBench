@@ -185,13 +185,6 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     python3 ${../tests/test_stall.py} ${../host} && touch $out
   '';
 
-  # What the video's side panel says, and when.
-  overlay = pkgs.runCommand "check-overlay"
-    { nativeBuildInputs = [ (ace.python.withPackages (p: [ ace.acekit-lib p.pillow ])) ]; }
-    ''
-      ACEKIT_FONTS=${pkgs.dejavu_fonts}/share/fonts/truetype python3 ${../tests/test_overlay.py} && touch $out
-    '';
-
   # The Harbor export, without a container engine: only what it writes.
   harbor-export = pkgs.runCommand "check-harbor-export" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     printf '#!${pkgs.runtimeShell}\n[ "$1 $2" = "image inspect" ]\n' > podman; chmod +x podman; export PATH=$PWD:$PATH
