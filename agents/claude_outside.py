@@ -40,7 +40,8 @@ ABOUT = (
     "Your tools act in the task's container, as described in the task. Use "
     "mcp__sandbox__bash for everything there, including reading and writing files. "
     "The working directory and system shown elsewhere in this prompt are not the "
-    "container's. Subagents share the container and have the same tools."
+    "container's. Subagents share the container and have the same tools. To say that you are "
+    "done, end your turn. Then your submission is graded."
 )
 
 

@@ -95,7 +95,7 @@ impl Drop for Run {
     }
 }
 
-/// `grades` are the results of `acekit grade`, one for each time the model stops.
+/// `grades` are the results of `acekit grade`, one for each `submit`.
 fn run(name: &str, options: Value, answers: Answers, grades: Vec<Value>) -> Run {
     run_all(name, options, answers, vec![], grades)
 }
@@ -133,7 +133,8 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
         let mut answer = json!({"stdout": "", "stderr": "", "code": 0});
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
-            if command.contains("#REAL") || command.contains("kill -0") {
+            let copies = command.contains("cp -a") && folder.join("submission").exists();
+            if command.contains("#REAL") || command.contains("kill -0") || copies {
                 let (input, command, id, home) = (input.clone(), command.to_string(), message["id"].clone(), folder.clone());
                 thread::spawn(move || {
                     let o = Command::new("bash").args(["-c", &command]).current_dir(home).output().unwrap();
@@ -142,10 +143,21 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
                 });
                 continue;
             }
-            if command.contains("sha1sum") {
-                answer["stdout"] = commands.len().to_string().into(); // Always a new submission.
+            if command.contains("cp -a") {
+                // Copies the submission, or puts it back. Nothing to do if the test has none.
+            } else if command.contains("tail -c") {
+                answer["stdout"] = "GRADER LOG".into();
             } else if command.contains("acekit grade") {
                 answer["stdout"] = grades.next().expect("more gradings than results").to_string().into();
+                if folder.join("submission").exists() {
+                    let (input, id) = (input.clone(), message["id"].clone());
+                    answer["id"] = id;
+                    thread::spawn(move || {
+                        thread::sleep(std::time::Duration::from_secs(2));
+                        let _ = writeln!(input.lock().unwrap(), "{answer}");
+                    });
+                    continue;
+                }
             } else {
                 answer = json!({"stdout": "x".repeat(40_000), "stderr": "oops", "code": 3});
             }
@@ -178,6 +190,11 @@ fn call(id: &str, name: &str, arguments: &str) -> Value {
     json!({"id": id, "type": "function", "function": {"name": name, "arguments": arguments}})
 }
 
+/// The model says that it is done.
+fn done() -> (u16, Value) {
+    chat(json!({"role": "assistant", "content": "", "tool_calls": [call("done", "submit", "{}")]}), "tool_calls")
+}
+
 fn solved() -> Value {
     json!({"solved": true, "payload_seconds": 12.5})
 }
@@ -192,11 +209,11 @@ fn tools_and_reasoning() {
         "reasoning_details": [{"type": "reasoning.encrypted", "data": "abc", "index": 0}],
         "tool_calls": [call("1", "bash", r#"{"command":"echo 'hi'"}"#), call("2", "view_image", r#"{"path":"/good.png"}"#),
             call("3", "view_image", r#"{"path":"/bad.png"}"#), call("4", "bash", "{broken"), call("5", "fly", "{}")]});
-    let r = run("tools", json!({"effort": "high"}), vec![chat(first.clone(), "tool_calls"), text("Done.")], vec![solved()]);
+    let r = run("tools", json!({"effort": "high"}), vec![chat(first.clone(), "tool_calls"), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!(r.report["ended"], "solved");
     assert_eq!(r.report["usage"], json!({"input": 200, "cache_read": 120, "cache_write": 0, "output": 20, "cost_usd": 1.0}));
-    assert_eq!(r.report["stops"][0]["payload_seconds"], 12.5);
+    assert_eq!(r.report["submits"][0]["payload_seconds"], 12.5);
     assert_eq!(r.report["models"], json!(["lab/model-1 by Host"]));
     assert!(r.headers[0].to_lowercase().contains("authorization: bearer secret"));
     assert!(r.commands[0].ends_with(r"/1; exec timeout -k 5 120 bash -c 'echo '\''hi'\'''"));
@@ -219,25 +236,24 @@ fn tools_and_reasoning() {
 
 #[test]
 fn goes_on_until_idle_and_continues_in_the_next_stage() {
-    let r = run("idle", json!({}), vec![text("I give up."), text("No."), text("No!")], vec![unsolved(); 3]);
+    let r = run("idle", json!({}), vec![text("I give up."), text("No."), text("No!")], vec![]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!(r.report["ended"], "stopped");
     let last = r.requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
-    assert!(last.starts_with("There is no submission that passes `acekit grade`. You have 1 h 59 min left."), "{last}");
+    assert!(last.starts_with("You have 1 h 59 min left. Keep working on the task."), "{last}");
 
     let options = json!({"instruction": "STAGE TWO", "until_solved": false});
-    let r = run_in(r.folder.clone(), options, vec![text("a"), text("b"), text("c")], vec![], vec![solved(); 3]);
+    let r = run_in(r.folder.clone(), options, vec![text("a"), text("b"), text("c")], vec![], vec![]);
     assert!(r.ok, "{}", r.errors);
     let first = r.requests[0].to_string();
     assert!(first.contains("THE TASK") && first.contains("No!") && first.contains("STAGE TWO"));
-    assert!(r.requests[1].to_string().contains("passes, and its payload runs at 12.500 s"));
 }
 
 #[test]
 fn retries_and_stops_for_good_on_other_errors() {
     let error = |code: u16| (code, json!({"error": {"code": code, "message": "sorry"}}));
     let late = (200, json!({"error": {"code": 502, "message": "died"}, "usage": {"cost": 0.25}}));
-    let r = run("retry", json!({}), vec![error(429), error(503), late, text("Done.")], vec![solved()]);
+    let r = run("retry", json!({}), vec![error(429), error(503), late, done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!((&r.report["retries"], &r.report["usage"]["cost_usd"]), (&json!(3), &json!(0.75)));
     assert_eq!(r.requests[0], r.requests[3]);
@@ -262,7 +278,7 @@ fn records_refusals() {
 
 #[test]
 fn stops_at_the_budget_also_in_the_next_stage() {
-    let r = run("budget", json!({"budget_usd": 0.9}), vec![text("a"), text("b")], vec![unsolved(); 2]);
+    let r = run("budget", json!({"budget_usd": 0.9}), vec![text("a"), text("b")], vec![]);
     assert_eq!(r.report["ended"], "budget spent");
     let r = run_in(r.folder.clone(), json!({"budget_usd": 0.9}), vec![], vec![], vec![]);
     assert_eq!((r.ok, &r.report["ended"], r.requests.len()), (true, &json!("budget spent"), 0));
@@ -271,7 +287,7 @@ fn stops_at_the_budget_also_in_the_next_stage() {
 #[test]
 fn does_not_run_calls_that_were_cut_off() {
     let cut = chat(json!({"role": "assistant", "content": "", "tool_calls": [call("1", "bash", r#"{"command":"rm"}"#)]}), "length");
-    let r = run("cut", json!({}), vec![cut, chat(json!({"role": "assistant", "content": "I was"}), "length"), text("Done.")], vec![solved()]);
+    let r = run("cut", json!({}), vec![cut, chat(json!({"role": "assistant", "content": "I was"}), "length"), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert!(!r.commands.iter().any(|c| c.contains("rm")));
     assert!(r.requests[1].to_string().contains("Not run") && r.requests[2].to_string().contains("Go on."));
@@ -282,7 +298,7 @@ fn shortens_long_conversations() {
     let work = |id| chat(json!({"role": "assistant", "content": "", "tool_calls": [call(id, "bash", r#"{"command":"ls"}"#)]}), "tool_calls");
     let mut long = work("1");
     long.1["usage"]["prompt_tokens"] = 90_000.into();
-    let r = run("compact", json!({}), vec![long, text("MY NOTES"), text("Done.")], vec![solved()]);
+    let r = run("compact", json!({}), vec![long, text("MY NOTES"), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert!(r.requests[1].to_string().contains("will be shortened"));
     let messages = r.requests[2]["messages"].as_array().unwrap();
@@ -292,7 +308,7 @@ fn shortens_long_conversations() {
 
     // The provider says that it is too long already.
     let full = (400, json!({"error": {"code": 400, "message": "maximum context length is 100000 tokens"}}));
-    let r = run("full", json!({}), vec![work("1"), work("2"), full.clone(), full, text("MY NOTES"), text("Done.")], vec![solved()]);
+    let r = run("full", json!({}), vec![work("1"), work("2"), full.clone(), full, text("MY NOTES"), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!(r.report["compactions"], 1);
     let messages = r.requests[4]["messages"].as_array().unwrap();
@@ -309,7 +325,7 @@ fn bedrock() {
     let options = json!({"model": "bedrock/us.anthropic.claude-x-v1:0", "effort": "high", "prices": [4, 0.2, 5, 20], "budget_usd": 5,
         "extra": {"inferenceConfig": {"stopSequences": ["x"]}}});
     let r = run("bedrock", options.clone(), vec![
-        (429, json!({"message": "Too many tokens, please wait"})), answer(content, "tool_use"), answer(json!([]), "end_turn")], vec![solved()]);
+        (429, json!({"message": "Too many tokens, please wait"})), answer(content, "tool_use"), answer(json!([use_("c", "submit", json!({}))]), "tool_use")], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!((&r.report["retries"], &r.report["usage"]["input"]), (&json!(1), &json!(16_000)));
     let cost = r.report["usage"]["cost_usd"].as_f64().unwrap();
@@ -356,7 +372,7 @@ fn mail_interrupts_a_command() {
     let main = vec![
         calls(&[spawn("digger"), bash("sleep 4; echo LATE")]),
         calls(&[("wait", json!({"timeout_seconds": 60}))]),
-        text("Done."),
+        done(),
     ];
     let r = run_all("interrupt", json!({}), main, vec![("digger", vec![text("FOUND")])], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
@@ -380,7 +396,7 @@ fn messages_reach_busy_and_finished_agents_also_in_the_next_stage() {
         calls(&[message("HURRY"), ("send_message", json!({"to": "nobody", "text": "x"}))]),
         calls(&[("wait", json!({}))]),
         calls(&[message("MORE"), ("wait", json!({}))]),
-        text("Done."),
+        done(),
     ];
     let digger = vec![
         calls(&[bash("echo BEFORE; sleep 300")]), calls(&[("stop", json!({"target": "2"}))]), text("FIRST"),
@@ -398,7 +414,7 @@ fn messages_reach_busy_and_finished_agents_also_in_the_next_stage() {
 
     let main = vec![calls(&[message("AGAIN"), ("wait", json!({}))]), text("a"), text("b"), text("c"), text("d")];
     let options = json!({"instruction": "STAGE TWO", "until_solved": false});
-    let r = run_in(r.folder.clone(), options, main, vec![("digger", vec![text("THIRD")])], vec![solved(); 4]);
+    let r = run_in(r.folder.clone(), options, main, vec![("digger", vec![text("THIRD")])], vec![]);
     assert!(r.ok, "{}", r.errors);
     assert!(r.seen("main", 0).ends_with("You can continue the subagents with send_message: digger.\n"));
     assert!(r.seen("digger", 0).contains("SECOND") && r.seen("main", 1).ends_with("THIRD\n"));
@@ -414,11 +430,11 @@ fn stops_agents_with_their_jobs() {
         calls(&[("stop", json!({"target": "digger"})), ("stop", json!({"target": 99}))]),
         calls(&[("wait", json!({}))]),
         calls(&[("bash", json!({"command": format!("(sleep 4; touch {}) #REAL", two.display()), "background": true})), bash("sleep 1")]),
-        text("Done."),
+        done(),
     ];
     let digger = vec![calls(&[bash(&format!("(sleep 4; touch {})", one.display()))])];
     let start = std::time::Instant::now();
-    let r = run_all("stop", json!({"subagents": 1}), main, vec![("digger", digger)], vec![solved(); 2]);
+    let r = run_all("stop", json!({"subagents": 1}), main, vec![("digger", digger)], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     let seen = r.seen("main", 1);
     assert!(seen.contains("1 subagents are running, which is the limit") && seen.contains("`name` has to be"), "{seen}");
@@ -433,12 +449,12 @@ fn stops_agents_with_their_jobs() {
 #[test]
 fn ending_a_turn_waits_for_background_jobs() {
     let job = ("bash", json!({"command": "sleep 1; echo OUTPUT #REAL", "background": true}));
-    let r = run("background", json!({"subagents": 0}), vec![calls(&[job]), text("I wait."), text("Done.")], vec![unsolved(), solved()]);
+    let r = run("background", json!({"subagents": 0}), vec![calls(&[job]), text("I wait."), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert!(r.seen("main", 2).contains("assistant: I wait.\nuser: [Job 1 ended after 1 s: sleep 1; echo OUTPUT #REAL]\nOUTPUT\n"), "{}", r.seen("main", 2));
-    assert_eq!(r.report["stops"].as_array().unwrap().len(), 1);
+    assert_eq!((r.report["stops"].as_array().unwrap().len(), r.report["submits"].as_array().unwrap().len()), (0, 1));
     let names: Vec<_> = r.requests[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["bash", "view_image", "wait", "stop"]);
+    assert_eq!(names, ["bash", "view_image", "wait", "stop", "submit"]);
 }
 
 #[test]
@@ -446,7 +462,7 @@ fn a_failing_subagent_does_not_end_the_run() {
     let refused = chat(json!({"role": "assistant", "content": null, "refusal": "I can't."}), "content_filter");
     let broken = (402, json!({"error": {"code": 402, "message": "sorry"}}));
     let wait = || calls(&[("wait", json!({}))]);
-    let r = run_all("subagent-fails", json!({}), vec![calls(&[spawn("one")]), wait(), calls(&[spawn("two")]), wait(), text("Done.")],
+    let r = run_all("subagent-fails", json!({}), vec![calls(&[spawn("one")]), wait(), calls(&[spawn("two")]), wait(), done()],
         vec![("one", vec![refused]), ("two", vec![broken])], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!((&r.report["ended"], &r.report["refusal"]), (&json!("solved"), &Value::Null));
@@ -458,9 +474,9 @@ fn a_failing_subagent_does_not_end_the_run() {
 #[test]
 fn some_messages_wait_for_commands() {
     let later = ("send_message", json!({"to": "main", "text": "NEWS", "interrupt": false}));
-    let main = vec![calls(&[spawn("digger"), bash("sleep 3; echo WHOLE")]), text("Done.")];
+    let main = vec![calls(&[spawn("digger"), bash("sleep 3; echo WHOLE")]), done()];
     let digger = vec![calls(&[later, bash("sleep 300")])];
-    let r = run_all("later", json!({}), main, vec![("digger", digger)], vec![solved(); 2]);
+    let r = run_all("later", json!({}), main, vec![("digger", digger)], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     let seen = r.seen("main", 1);
     assert!(seen.contains("tool: WHOLE\n") && seen.ends_with("user: [Message from digger]\nNEWS\n"), "{seen}");
@@ -474,7 +490,7 @@ fn subagents_have_their_own_folder_and_cost_limit() {
         calls(&[("spawn_agent", json!({"name": "digger", "instructions": "DIG", "max_cost_usd": 0.9})), wait.clone()]),
         calls(&[to_digger(Value::Null), ("status", json!({}))]),
         calls(&[to_digger(json!(5)), wait]),
-        text("Done."),
+        done(),
     ];
     // Each answer costs $0.50, so the third request is the last one.
     let digger = vec![calls(&[bash("pwd")]), calls(&[bash("true")]), text("SO FAR"), text("ALL")];
@@ -489,4 +505,25 @@ fn subagents_have_their_own_folder_and_cost_limit() {
     assert!(seen.contains("digger has spent its money") && seen.contains("$2.50 of $50.00 spent by all agents"), "{seen}");
     assert!(seen.ends_with("- agent digger: done, send_message continues it, $1.50 of its $0.90 spent\n"), "{seen}");
     assert!(r.seen("main", 3).ends_with("[Agent digger is done, $2.00 of its $5.90 spent]\nALL\n"), "{}", r.seen("main", 3));
+}
+
+#[test]
+fn a_passing_submission_ends_the_stage() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("submit");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("submission")).unwrap();
+    std::fs::write(folder.join("submission/solve"), "submitted\n").unwrap();
+    let background = ("submit", json!({"background": true}));
+    let main = vec![done(), calls(&[background.clone(), background, bash("sleep 0.5; echo changed > submission/solve; sleep 300")])];
+    let start = std::time::Instant::now();
+    let r = run_in(folder.clone(), json!({}), main, vec![], vec![unsolved(), solved()]);
+    assert!(r.ok && start.elapsed().as_secs() < 30, "{}", r.errors);
+    assert!(r.seen("main", 1).contains("tool: Your submission doesn't pass. The report:\n{\"solved\":false"), "{}", r.seen("main", 1));
+    assert!(r.seen("main", 1).ends_with("\nGRADER LOG\n"));
+    assert!(r.log.contains("is still grading your last submission"));
+    assert_eq!((&r.report["ended"], &r.report["submits"][0]["payload_seconds"], &r.report["submits"][1]["payload_seconds"]),
+        (&json!("solved"), &Value::Null, &json!(12.5)));
+    assert_eq!(std::fs::read_to_string(folder.join("submission/solve")).unwrap(), "submitted\n");
+    let kept = std::fs::read_dir(folder.join("research")).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read_to_string(kept.join("solve")).unwrap(), "changed\n");
 }

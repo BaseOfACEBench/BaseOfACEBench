@@ -50,7 +50,7 @@ Nothing else counts, and there is no partial credit.
 ## Two stages
 
 1. **Solve (this stage, @HOURS@ hours):** get any solve that passes, as fast as you can. The stage
-   ends when you stop and your submission passes. If time runs out first, there is no second stage.
+   ends when you say that you are done and your submission passes. If time runs out first, there is no second stage.
 2. **Refine (@REFINE_HOURS@ hours, however long this stage takes):** make the payload run as early in the
    game as possible.
 

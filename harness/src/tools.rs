@@ -68,6 +68,16 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
             "required": ["target"],
         }),
     ));
+    if main {
+        tools.push(tool(
+            "submit",
+            "Say that `~/submission` is ready. This runs `acekit grade` on a copy of it, as it is now, and returns the \
+                report. In the solve stage, a pass ends the stage at once, with this copy as your result. Otherwise go on \
+                working. With `background`, or if mail comes first, the report comes as mail. Ending your turn \
+                doesn't submit anything.".into(),
+            json!({"type": "object", "properties": {"background": {"type": "boolean"}}}),
+        ));
+    }
     if subagents && main {
         tools.push(tool(
             "spawn_agent",

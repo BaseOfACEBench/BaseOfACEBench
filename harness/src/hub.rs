@@ -182,6 +182,14 @@ impl Hub {
         Ok(())
     }
 
+    /// The stage is over: the main agent stops at the next chance, like a subagent.
+    pub fn stop_main(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        let member = inner.members.get_mut(MAIN).unwrap();
+        member.stopping = true;
+        member.notify.notify_one();
+    }
+
     pub fn stop_all(&self) {
         let names: Vec<String> = self.inner.lock().unwrap().members.keys().cloned().collect();
         for name in names {
@@ -193,12 +201,6 @@ impl Hub {
     pub fn busy(&self) -> bool {
         let inner = self.inner.lock().unwrap();
         inner.active() > 0 || !inner.members[MAIN].mail.is_empty() || inner.jobs.values().any(|j| j.owner == MAIN)
-    }
-
-    /// Any subagent or job, whoever started it.
-    pub fn anything_runs(&self) -> bool {
-        let inner = self.inner.lock().unwrap();
-        inner.active() > 0 || !inner.jobs.is_empty()
     }
 
     pub fn has_jobs(&self, owner: &str) -> bool {

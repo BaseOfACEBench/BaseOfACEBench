@@ -28,6 +28,7 @@ const GRACE: Duration = Duration::from_secs(1);
 const MAX_QUIET: Duration = Duration::from_secs(600);
 const SYSTEM: &str = "Your tools act in the task's container, as described in the task. \
     Use them for everything, including reading and writing files.";
+const MAX_GRADING_SECONDS: u64 = 7200;
 const COST_LIMIT: &str = "You have spent the money you were given. This is your last message, so don't use tools. \
     Write down what you found, how sure you are, what is left to do, and where your files are.";
 const SUMMARIZE: &str = "This conversation is getting too long and will be shortened. Don't use tools now. \
@@ -87,6 +88,10 @@ pub struct Shared {
     pub ledger: Mutex<Ledger>,
     pub log: Mutex<File>,
     pub report: Mutex<Report>,
+    /// The job that grades a submission now.
+    pub grading: Mutex<Option<u64>>,
+    /// The copy that passed, if that ends the stage.
+    pub solved: Mutex<Option<String>>,
 }
 
 pub struct Agent {
@@ -97,7 +102,6 @@ pub struct Agent {
     system: String,
     tools: Vec<Tool>,
     talk: Conversation,
-    graded: Option<(String, Option<f64>)>,
 }
 
 /// What this stage did and cost so far. The totals include the subagents.
@@ -106,7 +110,10 @@ pub struct Report {
     pub settings: Value,
     pub usage: Usage,
     pub turns: u32,
+    /// When the main agent ended its turn with nothing running.
     pub stops: Vec<Value>,
+    /// Its uses of `submit`, with the result.
+    pub submits: Vec<Value>,
     pub retries: u32,
     pub compactions: u32,
     pub models: Vec<String>,
@@ -128,11 +135,14 @@ pub struct SubagentReport {
 enum End {
     Refused(String),
     Budget,
-    /// The main agent stopped this subagent.
+    /// The main agent stopped this subagent, or the main agent's submission passed.
     Stopped,
     /// This subagent reached its own limit. It has the text that it wrote then.
     CostLimit(String),
 }
+
+/// A job's number, and where its output comes unless it is in the background.
+type Started = (u64, Option<tokio::sync::oneshot::Receiver<Outcome>>);
 
 /// The model ended its turn.
 struct Turn {
@@ -164,6 +174,21 @@ impl Shared {
 
     fn file(&self, agent: &str) -> PathBuf {
         self.state_file.with_extension(format!("{agent}.json"))
+    }
+
+    fn moment(&self, report: &Report) -> Value {
+        json!({"seconds": self.started.elapsed().as_secs(), "cost_usd": report.usage.cost_usd, "turns": report.turns})
+    }
+
+    /// The number for a new job.
+    fn next_job(&self) -> Result<u64, String> {
+        let id = {
+            let mut ledger = self.ledger.lock().unwrap();
+            ledger.jobs += 1;
+            ledger.jobs
+        };
+        self.save_ledger().map_err(|e| format!("{e:#}"))?;
+        Ok(id)
     }
 
     fn time_left(&self) -> String {
@@ -230,7 +255,7 @@ impl Agent {
                 how sure you are, and where your files are.")
         };
         let tools = tools::list(shared.images, shared.hub.limit > 0, main);
-        Self { shared, name: name.into(), session, system, tools, talk, graded: None }
+        Self { shared, name: name.into(), session, system, tools, talk }
     }
 
     /// The main agent, for one stage.
@@ -274,52 +299,49 @@ impl Agent {
         Ok(())
     }
 
-    /// The main agent's work. It goes on until there is a solve, or it does nothing any more.
+    /// The main agent's work. It goes on until a first solve is submitted, or it does nothing any more.
     async fn lead(&mut self) -> Result<Result<&'static str, End>> {
         let shared = self.shared.clone();
         let (mut idle, mut acted) = (0, false);
         loop {
             match self.work().await? {
                 Ok(turn) => acted |= turn.acted,
+                Err(End::Stopped) => {
+                    let Some(copy) = shared.solved.lock().unwrap().take() else { bail!("the main agent was stopped") };
+                    shared.stop_all().await?;
+                    // What passed is the result, also if somebody changed the submission meanwhile.
+                    let command = format!("diff -r submission {copy} || {{ mkdir -p research; \
+                        mv submission research/submission-after-submit-$(date +%s); cp -a {copy} submission; }}");
+                    let output = shared.container.exec(&command, 120).await?;
+                    if output.code != 0 {
+                        bail!("putting the submission back: {}", output.stderr);
+                    }
+                    return Ok(Ok("solved"));
+                }
                 Err(end) => return Ok(Err(end)),
             }
-            // The model thinks it is done, waits for others, or gave up. Only a first solve ends a stage early.
-            let mut payload_seconds = self.grade().await?;
-            if shared.until_solved && payload_seconds.is_some() && shared.hub.anything_runs() {
-                // Others could still change the submission, so look again without them.
-                shared.stop_all().await?;
-                payload_seconds = self.grade().await?;
-            }
-            let solved = shared.until_solved && payload_seconds.is_some();
-            let status = match payload_seconds {
-                None => "There is no submission that passes `acekit grade`".into(),
-                Some(s) => format!("Your submission passes, and its payload runs at {s:.3} s"),
-            };
-            let status = format!("{status}. You have {} left.", shared.time_left());
-            if !solved && shared.hub.busy() {
+            // The model waits for others, or gave up. It uses `submit` when it is done.
+            if shared.hub.busy() {
                 if !shared.hub.wait(MAIN, MAX_QUIET).await {
-                    self.push(Message::User(format!(
-                        "{status} No mail came for a while. Still there:\n{}", shared.overview(MAIN))))?;
+                    self.push(Message::User(format!("No mail came for a while. You have {} left. Still there:\n{}",
+                        shared.time_left(), shared.overview(MAIN))))?;
                 }
                 continue;
             }
             {
                 let mut report = shared.report.lock().unwrap();
-                let stop = json!({
-                    "seconds": shared.started.elapsed().as_secs(), "cost_usd": report.usage.cost_usd,
-                    "turns": report.turns, "payload_seconds": payload_seconds});
+                let stop = shared.moment(&report);
                 report.stops.push(stop);
             }
             shared.send_report();
             idle = if acted { 0 } else { idle + 1 };
             acted = false;
-            if solved {
-                return Ok(Ok("solved"));
-            }
             if idle >= MAX_IDLE_STOPS {
                 return Ok(Ok("stopped"));
             }
-            self.push(Message::User(format!("{status} Keep working on the task.")))?;
+            self.push(Message::User(format!(
+                "You have {} left. Keep working on the task. Use `submit` when you have a submission that passes.",
+                shared.time_left())))?;
         }
     }
 
@@ -450,7 +472,7 @@ impl Agent {
                 let not_run = if length {
                     Some("Not run: your message was cut off at the output limit.")
                 } else if shared.hub.stopping(&self.name) {
-                    Some("Not run: the main agent stopped you.")
+                    Some("Not run: you were stopped.")
                 } else {
                     None
                 };
@@ -494,7 +516,9 @@ impl Agent {
         for (i, call) in calls.iter().enumerate() {
             let outcome = match (&call.input, call.name.as_str()) {
                 (None, _) => Err("The arguments are not valid JSON, so nothing was run.".to_string()),
-                (Some(input), "bash") => match self.start_job(input) {
+                (Some(input), name) if name == "bash" || name == "submit" && self.name == MAIN => match
+                    if name == "bash" { self.start_job(input) } else { self.submit(input).await }
+                {
                     Ok((id, Some(receiver))) => {
                         jobs.push((i, id, receiver));
                         continue;
@@ -554,7 +578,7 @@ impl Agent {
                 }
             }
             let outcome = if shared.hub.stopping(&self.name) {
-                Err("The main agent stopped you, and this with you.".into())
+                Err("You were stopped, and this with you.".into())
             } else if shared.hub.detach(id) {
                 Ok(format!("Mail came, so this now runs in the background, as job {id}. Its output will come as mail."))
             } else {
@@ -584,9 +608,64 @@ impl Agent {
         }).collect()
     }
 
-    /// The job's number, and where its output comes unless it is in the background.
-    #[allow(clippy::type_complexity)]
-    fn start_job(&self, input: &Value) -> Result<(u64, Option<tokio::sync::oneshot::Receiver<Outcome>>), String> {
+    /// Grade a copy of the submission. A pass ends the stage if it is the first one.
+    async fn submit(&self, input: &Value) -> Result<Started, String> {
+        let background = tools::flag(input, "background", false)?;
+        let shared = self.shared.clone();
+        if let Some(id) = *shared.grading.lock().unwrap() {
+            return Err(format!("Job {id} is still grading your last submission. Wait for it, or stop it."));
+        }
+        let id = shared.next_job()?;
+        let copy = format!("{}/submission-{id}", shared.container.folder);
+        let command = format!("mkdir -p {} && test -e submission/solve && cp -a submission {copy}", shared.container.folder);
+        if shared.container.exec(&command, 120).await.map_err(|e| format!("{e:#}"))?.code != 0 {
+            return Err("There is no `~/submission/solve`, or it can't be copied.".into());
+        }
+        let receiver = shared.hub.start_job(id, MAIN, "submit", background).ok_or("You were stopped.")?;
+        *shared.grading.lock().unwrap() = Some(id);
+        tokio::spawn(async move {
+            // Whoever runs the commands may join both outputs, so the errors go to a file.
+            let command = format!("acekit grade /task {copy} 2> {copy}.log");
+            let output = shared.container.exec_job(id, ".", &command, MAX_GRADING_SECONDS).await;
+            let (text, seconds, finished) = match output {
+                Ok(output) => {
+                    let report = serde_json::from_str::<Value>(&output.stdout).unwrap_or_default();
+                    // It has `payload_seconds` only if everything passed.
+                    let mut text = output.stdout;
+                    if report["payload_seconds"].is_null() {
+                        let errors = shared.container.exec(&format!("tail -c 5000 {copy}.log"), 60).await;
+                        text += &errors.map(|e| format!("\n{}", e.stdout)).unwrap_or_default();
+                    }
+                    (tools::shorten(&text, tools::MAX_OUTPUT), report["payload_seconds"].as_f64(), !report.is_null())
+                }
+                Err(e) => (format!("{e:#}"), None, false),
+            };
+            {
+                let mut report = shared.report.lock().unwrap();
+                let mut submit = shared.moment(&report);
+                submit["finished"] = finished.into();
+                submit["payload_seconds"] = seconds.into();
+                report.submits.push(submit);
+            }
+            shared.send_report();
+            *shared.grading.lock().unwrap() = None;
+            if seconds.is_some() && shared.until_solved {
+                *shared.solved.lock().unwrap() = Some(copy);
+                shared.hub.stop_main();
+            } else {
+                let _ = shared.container.exec(&format!("rm -rf {copy} {copy}.log"), 60).await;
+            }
+            let verdict = match seconds {
+                _ if !finished => "The grading didn't finish.".into(),
+                Some(s) => format!("Your submission passes, and its payload runs at {s:.3} s."),
+                None => "Your submission doesn't pass.".into(),
+            };
+            shared.hub.finish_job(id, Ok(format!("{verdict} The report:\n{text}")));
+        });
+        Ok((id, (!background).then_some(receiver)))
+    }
+
+    fn start_job(&self, input: &Value) -> Result<Started, String> {
         let command = tools::string(input, "command")?.to_string();
         let background = tools::flag(input, "background", false)?;
         let seconds = if background {
@@ -595,13 +674,8 @@ impl Agent {
             tools::seconds(input, 120, tools::MAX_SECONDS)?
         };
         let shared = self.shared.clone();
-        let id = {
-            let mut ledger = shared.ledger.lock().unwrap();
-            ledger.jobs += 1;
-            ledger.jobs
-        };
-        shared.save_ledger().map_err(|e| format!("{e:#}"))?;
-        let receiver = shared.hub.start_job(id, &self.name, &command, background).ok_or("The main agent stopped you.")?;
+        let id = shared.next_job()?;
+        let receiver = shared.hub.start_job(id, &self.name, &command, background).ok_or("You were stopped.")?;
         // Relative to the home directory. The research folder is saved with the results.
         let folder = if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) };
         tokio::spawn(async move {
@@ -653,23 +727,25 @@ impl Agent {
         let (to, text) = (tools::string(input, "to")?, tools::string(input, "text")?);
         let interrupts = tools::flag(input, "interrupt", true)?;
         let more = if self.name == MAIN { tools::dollars(input, "add_cost_usd")? } else { None };
-        let old = shared.ledger.lock().unwrap().subagents.get(to).copied();
-        if let Some(mut account) = old {
-            if let (Some(max), Some(more)) = (&mut account.max_usd, more) {
-                *max += more;
-            }
-            if account.is_empty() {
-                return Err(format!("{to} has spent its money ({}). Only the main agent can give it more, with add_cost_usd.",
-                    shared.cost(&account)));
-            }
-        }
-        shared.hub.message(&self.name, to, text, interrupts)?;
-        if let Some(more) = more {
+        // Before the message, because that wakes the agent.
+        let raise = |by: f64| {
             if let Some(max) = shared.ledger.lock().unwrap().subagents.get_mut(to).and_then(|a| a.max_usd.as_mut()) {
-                *max += more;
+                *max += by;
             }
-            shared.save_ledger().map_err(|e| format!("{e:#}"))?;
+        };
+        raise(more.unwrap_or(0.0));
+        let account = shared.ledger.lock().unwrap().subagents.get(to).copied().unwrap_or_default();
+        let sent = if account.is_empty() {
+            Err(format!("{to} has spent its money ({}). Only the main agent can give it more, with add_cost_usd.",
+                shared.cost(&account)))
+        } else {
+            shared.hub.message(&self.name, to, text, interrupts)
+        };
+        if let Err(why) = sent {
+            raise(-more.unwrap_or(0.0));
+            return Err(why);
         }
+        shared.save_ledger().map_err(|e| format!("{e:#}"))?;
         Ok("Sent.".into())
     }
 
@@ -793,19 +869,6 @@ impl Agent {
             "{task}\n\n# Your notes so far\n\nThe earlier conversation was removed to save space. You wrote this \
              about it:\n\n{notes}{running}\n\nContinue with the task.")))?;
         Ok(Ok(()))
-    }
-
-    /// When the submission's payload runs, by the grader that the agent has too. `None` if it fails.
-    async fn grade(&mut self) -> Result<Option<f64>> {
-        let files = self.shared.container.exec("find submission -type f -exec sha1sum {} + | sort", 120).await?.stdout;
-        if let Some((graded, seconds)) = &self.graded && *graded == files {
-            return Ok(*seconds);
-        }
-        let command = "test -e submission/solve && acekit grade /task submission 2> /dev/null";
-        let output = self.shared.container.exec(command, 7200).await?.stdout;
-        let seconds = serde_json::from_str::<Value>(&output).ok().and_then(|r| r["payload_seconds"].as_f64());
-        self.graded = Some((files, seconds));
-        Ok(seconds)
     }
 
     fn count(&self, usage: Usage) -> Result<()> {

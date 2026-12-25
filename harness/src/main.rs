@@ -130,6 +130,8 @@ async fn run() -> Result<()> {
         ledger: Mutex::new(ledger),
         log: Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&start.log)?),
         report: Mutex::new(Report::default()),
+        grading: Mutex::new(None),
+        solved: Mutex::new(None),
     });
     shared.settings(json!({
         "version": env!("CARGO_PKG_VERSION"), "model": start.model, "effort": start.effort, "extra": extra,

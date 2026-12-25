@@ -85,8 +85,13 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 | Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
 
 - **Tools:** `bash` and `view_image` act in the container. `wait` and `stop` are for background jobs.
+  `submit` says that the submission is ready.
   `spawn_agent`, `send_message` and `status` are for subagents. Calls made together run at the same time. Models
   that can't see images don't get `view_image`.
+- **Submitting:** `submit` runs `acekit grade` on a copy of the submission, as a job like any other, and the agent
+  gets the report. In the first stage, a pass ends the stage, with that copy as the result. If the submission was
+  changed meanwhile, the change is kept in `~/research`. Harbor's own grading afterwards is what counts, also
+  for an agent that never submitted. `submits` in the trial's `result.json` lists them.
 - **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends.
 - **Subagents** have the same model and container, and their own conversation. At most 4 run at the same time
   (`subagents`, 0 for none). They get the task's text and the main agent's instructions, and can't start agents
@@ -100,7 +105,7 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   its next request to the model. It also ends any waiting for commands: after 1 second, those that still
   run go to the background. So no command or subagent can block an agent that has mail. A
   message sent with `interrupt: false` is the exception: it waits until the commands are done. Only
-  a request to the model and the grading at a stop aren't interrupted.
+  a request to the model isn't interrupted.
 - **Stopping** a job ends its processes in the container. A stopped subagent ends its jobs too, but
   a request to the model that it is waiting for is finished and paid. When a stage ends, everything is stopped.
 - **Reasoning** goes back to the model exactly as the provider sent it.
@@ -112,7 +117,9 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 - **Errors** are tried again, with waits of up to 10 minutes. 8 in a row end the run with an error, which is
   not a failed attempt by the model.
 - **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
-- **Early stops, time and budget** work as described for Claude Code below. The budget is for all agents
+- **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
+  left, and to go on. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.
+- **Time and budget** work as described for Claude Code below. The budget is for all agents
   together, and checked before each request, so the last ones can go a little over. Requests that subagents
   are waiting for when the stage ends are missing in the cost. A main agent that ends its turn while jobs or
   subagents run hasn't stopped: it gets the next mail, or after 10 minutes without any, a list of what runs.

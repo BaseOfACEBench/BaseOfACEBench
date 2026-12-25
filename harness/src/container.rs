@@ -17,8 +17,8 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 pub struct Container {
     waiting: Waiting,
     next: AtomicU64,
-    /// Has the process ID of each job, to stop it.
-    folder: String,
+    /// Has the process ID of each job, to stop it, and the submissions that are being graded.
+    pub folder: String,
 }
 
 pub struct Output {
