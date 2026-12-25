@@ -5,11 +5,27 @@ them as benchmark results.
 
 1. Make a new folder with the ROM, and the BIOS for Game Boy Advance.
 2. Copy everything below the line into its `CLAUDE.md`, so that it survives context
-   compaction. Fill in the first section.
+   compaction. Fill in the first section. For an open-category run, also swap the
+   paragraph on sources, as described below.
 3. Start `claude` there, and send:
 
 ```text
 /goal Follow CLAUDE.md. Done when the official grader's report for the current submission/ has been shown with "solved": true, and the show-off payload has been shown working in a rendered video made with --results. Until then, keep going.
+```
+
+## Open category
+
+Here the agent may start from anything published, including an existing ACE. Replace the
+paragraph that starts "You have internet access" with:
+
+```text
+**This is an open-category run: any published source is allowed.** That includes known
+glitches, disassemblies, TASes, crash reports, and any existing ACE for this game or its
+relatives. Start by finding out what is already known. Published work is a lead, not
+proof: it may be for another version of the game or another emulator, so reproduce it
+here. Record every source that shaped the exploit in `notes/sources.md`, with a link and
+what you took from it, and credit the people in `submission/video.json`. Say plainly
+which parts are yours and which are theirs.
 ```
 
 ---
@@ -17,7 +33,7 @@ them as benchmark results.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba`, `gameboy` or `genesis`
+- **Console:** `gba`, `gameboy`, `genesis` or `nes`
 - **ROM:** `./FILE`
 - **BIOS:** `./FILE` for Game Boy Advance, otherwise none
 - **Benchmark repo:** `~/acebench`
