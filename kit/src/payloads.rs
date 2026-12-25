@@ -78,11 +78,44 @@ pub fn sm83(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Rand
 }
 
 pub fn expect_sm83(code: &[u8]) -> Option<Vec<u8>> {
-    let mut a = *code.get(10)?;
-    Some(code.get(22..22 + RESULT_LEN)?.iter().map(|&k| {
+    mixed_bytes(*code.get(10)?, code.get(22..22 + RESULT_LEN)?)
+}
+
+fn mixed_bytes(mut a: u8, key: &[u8]) -> Option<Vec<u8>> {
+    Some(key.iter().map(|&k| {
         a = (a ^ k).rotate_left(1).wrapping_add(k);
         a
     }).collect())
+}
+
+/// The same for the NES.
+pub fn mos6502(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [key_low, key_high, ..] = payload_addr.wrapping_add(29).to_le_bytes();
+    let [result_low, result_high, ..] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0x78,                           // sei
+        0xA9, 0x00,                     // lda #0
+        0x8D, 0x00, 0x20,               // sta $2000 (no more NMIs)
+        0xA2, 0x00,                     // ldx #0
+        0xA9, seed,                     // lda #seed
+        0x5D, key_low, key_high,        // loop: eor key,x
+        0x0A,                           // asl a
+        0x69, 0x00,                     // adc #0 (with asl: rotate left; clears the carry)
+        0x7D, key_low, key_high,        // adc key,x
+        0x9D, result_low, result_high,  // sta result,x
+        0xE8,                           // inx
+        0xE0, RESULT_LEN as u8,         // cpx #RESULT_LEN
+        0xD0, 0xEF,                     // bne loop
+        0xF0, 0xFE,                     // beq *
+    ];
+    finish(code, &key, size, expect_mos6502, rng)
+}
+
+pub fn expect_mos6502(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(9)?, code.get(29..29 + RESULT_LEN)?)
 }
 
 /// The same for the Genesis: position-independent 68000 code.

@@ -35,9 +35,10 @@ judges the saved movies once more, for example after a change to the grader.
 - **Movies that start from a savestate or save RAM are rejected,** since those
   could contain the exploit.
 
-For Game Boy, a replay on Gambatte, a separate emulator, is reported as
+For Game Boy and NES, a replay on a separate emulator (Gambatte or Mesen) is reported as
 `second_emulator_agrees`. It is advisory because emulators differ in timing. A
-mismatch means a person should look.
+mismatch means a person should look. Some games can never match: Contra, for example,
+makes random numbers by counting in a loop until the next frame starts.
 
 ## Payloads
 

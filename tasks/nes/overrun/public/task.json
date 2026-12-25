@@ -1,0 +1,11 @@
+{
+  "id": "nes/overrun",
+  "title": "Overrun",
+  "system": "nes",
+  "core": "quickerNES",
+  "console": "NES_US",
+  "rom": {"file": "game.nes", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x0700",
+  "max_frames": 36000
+}

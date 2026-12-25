@@ -9,6 +9,7 @@ use flate2::{Compression, Crc, write::ZlibEncoder};
 
 pub mod genesis;
 pub mod mgba;
+pub mod quicknes;
 pub mod sameboy;
 
 pub const AUDIO_RATE: u32 = 44100;

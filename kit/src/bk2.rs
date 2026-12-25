@@ -37,7 +37,7 @@ pub struct Console {
     ignored: &'static [&'static str],
     /// Settings that a movie must state, as BizHawk's default is another machine.
     required: &'static [&'static str],
-    /// What BizHawk puts before the names in the last group.
+    /// What BizHawk puts before the first player's names, which are in the second group.
     pub player: &'static str,
     pub needs_bios: bool,
 }
@@ -57,7 +57,7 @@ const SAMEBOY: Console = Console {
     needs_bios: false,
 };
 
-pub static CONSOLES: [Console; 4] = [
+pub static CONSOLES: [Console; 5] = [
     SAMEBOY,
     Console { name: "CGB_E", platform: "GBC", ..SAMEBOY },
     Console {
@@ -89,11 +89,30 @@ pub static CONSOLES: [Console; 4] = [
         player: "P1 ",
         needs_bios: false,
     },
+    // A North American console with two standard pads.
+    Console {
+        name: "NES_US",
+        platform: "NES",
+        core: "quickerNES",
+        buttons: &["a", "b", "select", "start", "up", "down", "left", "right", "p2 a", "p2 b", "p2 select", "p2 start",
+            "p2 up", "p2 down", "p2 left", "p2 right", "reset", "power"],
+        groups: &[&[("reset", 'r'), ("power", 'P')],
+            &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'), ("b", 'B'),
+                ("a", 'A')],
+            &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 start", 'S'),
+                ("p2 select", 's'), ("p2 b", 'B'), ("p2 a", 'A')]],
+        sync_type: "BizHawk.Emulation.Cores.Consoles.Nintendo.QuickNES.QuickNES+QuickNESSyncSettings, BizHawk.Emulation.Cores",
+        axes: &[],
+        ignored: &[],
+        required: &["Port2"],
+        player: "P1 ",
+        needs_bios: false,
+    },
 ];
 
+/// BizHawk's own names are the same, with capital letters.
 fn bizhawk_name(button: &str) -> String {
-    // BizHawk's own names are the same, with a capital letter.
-    button[..1].to_uppercase() + &button[1..]
+    button.split(' ').map(|word| word[..1].to_uppercase() + &word[1..]).collect::<Vec<_>>().join(" ")
 }
 
 impl Console {
@@ -114,6 +133,7 @@ impl Console {
                 "LoadBIOS": false, "Overscan": 0, "GGExtra": false, "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0,
                 "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
                 "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
+            "NES_US" => json!({"Port1": 1, "Port2": 1}),
             name => json!({
                 "EnableBIOS": false, "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
                 "UseRealTime": false, "RTCDivisorOffset": 0, "NoJoypadBounce": true}),
@@ -145,7 +165,7 @@ impl Console {
                 key += &format!("{axis}|");
             }
             for (button, _) in *group {
-                key += &format!("{}{}|", if last { self.player } else { "" }, bizhawk_name(button));
+                key += &format!("{}{}|", if i == 1 { self.player } else { "" }, bizhawk_name(button));
             }
         }
         key

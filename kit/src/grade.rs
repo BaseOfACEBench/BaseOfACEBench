@@ -91,7 +91,8 @@ pub fn replay(task: &Task, addr: u32, trials: &[Trial]) -> Result<Vec<Value>> {
 /// Whether Gambatte agrees, or None if it can't play this movie.
 fn second_emulator(task: &Task, trial: &Trial) -> Option<bool> {
     let power = task.console.bit("power")?;
-    if task.system.name != "gameboy" || trial.inputs.iter().any(|mask| mask & power != 0) {
+    let reset = task.console.bit("reset").unwrap_or(0);
+    if !["gameboy", "nes"].contains(&task.system.name) || trial.inputs.iter().any(|mask| mask & (power | reset) != 0) {
         return None;
     }
     let work = || {
@@ -100,12 +101,21 @@ fn second_emulator(task: &Task, trial: &Trial) -> Option<bool> {
             let limit = libc::rlimit { rlim_cur: CROSS_CHECK_CPU_SECONDS, rlim_max: CROSS_CHECK_CPU_SECONDS };
             ensure!(libc::setrlimit(libc::RLIMIT_CPU, &limit) == 0 && libc::dup2(2, 1) == 1, "could not prepare");
         }
+        let inputs = trial.inputs.iter().copied().chain([0; SETTLE_FRAMES]);
+        if task.system.name == "nes" {
+            // Mesen is one frame behind after power-on. Its RAM starts the same, except for 4 bytes.
+            let inputs = std::iter::once(0).chain(inputs);
+            let ram = libretro::play(&std::env::var("ACEKIT_MESEN")?, &task.rom, "game.nes", libretro::NES, 2,
+                &[("mesen_ramstate", "All 1s")], inputs)?;
+            let offset = task.result_addr as usize;
+            return Ok(json!(ram.get(offset..offset + RESULT_LEN) == Some(trial.expected)));
+        }
         let options = [
             ("gambatte_gb_hwmode", if task.console.name == "DMG_B" { "GB" } else { "GBC" }),
             ("gambatte_up_down_allowed", "enabled"),
         ];
-        let inputs = trial.inputs.iter().copied().chain([0; SETTLE_FRAMES]);
-        let ram = libretro::play(&std::env::var("ACEKIT_GAMBATTE")?, &task.rom, &options, inputs)?;
+        let ram = libretro::play(&std::env::var("ACEKIT_GAMBATTE")?, &task.rom, "game.gb", libretro::GAME_BOY, 1, &options,
+            inputs)?;
         let offset = (task.result_addr as usize).checked_sub(0xC000).context("the result is not in work RAM")?;
         Ok(json!(ram.get(offset..offset + RESULT_LEN) == Some(trial.expected)))
     };

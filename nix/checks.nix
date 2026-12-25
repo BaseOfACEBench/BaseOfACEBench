@@ -15,6 +15,7 @@ let
       result = "0xFF9000"; frames = 726; wrongAddr = "0xFF0100"; docs = "genesis.md";
       tools = [ "m68k-unknown-linux-gnu-as" ]; bizhawkArgs = "";
     };
+    nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
   };
   perConsole = suffix: f: lib.listToAttrs (map (c:
     lib.nameValuePair "${c}-${suffix}" (f c (ace.tasks.${c} // facts.${c}))) consoles);
@@ -38,6 +39,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       head -c 100 /dev/zero > big.bin; acekit make-movie ${t.task} good big.bin big.bk2
       head -c 129 /dev/zero > big.bin; ! acekit make-movie ${t.task} good big.bin big.bk2
     ''}
+    ${lib.optionalString (c == "nes" || c == "gameboy") "jq -e '.second_emulator_agrees' report.json"}
     # A wrong claim is reported, but the solve still counts.
     variant boast; jq '.max_payload_size = 300' boast/manifest.json > m && mv m boast/manifest.json
     acekit grade ${t.task} boast | tee boast.json
@@ -93,10 +95,11 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     echo "green: $color"; read -r red green blue <<< "$color"
     near "$red" 84 6; near "$green" 214 6; near "$blue" 122 6
 
-    # Drawing in many pieces must give the same pictures as in one.
+    # Drawing in many pieces must give the same pictures as in one. Pair them by number,
+    # because each join can move the rest by a microsecond.
     acekit render ${t.task} results pieces.mp4 --segment 150
     test "$(count solve.mp4)" = "$(count pieces.mp4)"
-    psnr=$(ffmpeg -i solve.mp4 -i pieces.mp4 -lavfi psnr -f null - 2>&1 | grep -o 'min:[0-9inf.]*' | cut -d: -f2)
+    psnr=$(ffmpeg -i solve.mp4 -i pieces.mp4 -lavfi '[0:v]setpts=N[a];[1:v]setpts=N[b];[a][b]psnr' -f null - 2>&1 | grep -o 'min:[0-9inf.]*' | cut -d: -f2)
     echo "worst frame: $psnr dB"
     [ "$psnr" = inf ] || [ "''${psnr%.*}" -ge 35 ]
 
@@ -215,6 +218,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
   # The same for the Genesis. Also that a copy of the process gets its own console,
   # which grading and rendering rely on.
+  nes-library = pkgs.runCommand "check-nes-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_nes.py} ${ace.tasks.nes.task} ${checks.nes-overrun}/movie0.bk2 && touch $out
+  '';
   genesis-library = pkgs.runCommand "check-genesis-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_genesis.py} ${ace.tasks.genesis.task} \
       ${checks.genesis-overrun}/movie0.bk2 && touch $out

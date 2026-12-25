@@ -55,6 +55,19 @@ const GENESIS: [Button; 4] = [
     ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
 ];
 
+/// Two pads, for games where the second player takes part.
+const NES_PAIR: [Button; 16] = [
+    ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
+    ("up", Rect, [26, 24, 26, 26], "▲", "▲"), ("down", Rect, [26, 76, 26, 26], "▼", "▼"),
+    ("a", Round, [156, 44, 36, 36], "A", "A"), ("b", Round, [112, 52, 36, 36], "B", "B"),
+    ("select", Pill, [84, 98, 44, 18], "SEL", "s"), ("start", Pill, [134, 98, 44, 18], "STA", "S"),
+    ("p2 right", Rect, [276, 50, 26, 26], "▶", "▶"), ("p2 left", Rect, [224, 50, 26, 26], "◀", "◀"),
+    ("p2 up", Rect, [250, 24, 26, 26], "▲", "▲"), ("p2 down", Rect, [250, 76, 26, 26], "▼", "▼"),
+    ("p2 a", Round, [380, 44, 36, 36], "A", "A"), ("p2 b", Round, [336, 52, 36, 36], "B", "B"),
+    ("p2 select", Pill, [308, 98, 44, 18], "SEL", "s"), ("p2 start", Pill, [358, 98, 44, 18], "STA", "S"),
+];
+const SECOND_PLAYER: u32 = 0xFF00;
+
 /// Where a line of text goes, the text, its font and its color.
 type Line = (usize, String, (Face, usize), Color);
 
@@ -122,8 +135,10 @@ impl<'a> Overlay<'a> {
             let path = folder.join(format!("{}.png", game.system));
             Picture::load(&if path.exists() { path } else { folder.join("default.png") })
         }).transpose()?;
-        let all = CROSS.iter().chain(if game.system == "genesis" { &GENESIS[..] } else { &NINTENDO });
-        let buttons = all.filter_map(|b| Some((1 << game.buttons.iter().position(|n| *n == b.0)?, *b))).collect();
+        let two = game.system == "nes" && inputs.iter().any(|mask| mask & SECOND_PLAYER != 0);
+        let one = CROSS.iter().chain(if game.system == "genesis" { &GENESIS[..] } else { &NINTENDO });
+        let all: Vec<&Button> = if two { NES_PAIR.iter().collect() } else { one.collect() };
+        let buttons = all.into_iter().filter_map(|b| Some((1 << game.buttons.iter().position(|n| *n == b.0)?, *b))).collect();
         let mut overlay = Self {
             fonts: Fonts::load(Path::new(&folder))?, brand, payload, inputs, subtitles, heading: vec![], buttons,
             history: vec![], status_lines: HashMap::new(),
@@ -281,6 +296,11 @@ impl<'a> Overlay<'a> {
 
     fn draw_pad(&self, canvas: &mut Canvas, mask: u32) {
         const TOP: usize = 288;
+        if self.buttons.len() == NES_PAIR.len() {
+            for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
+                canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
+            }
+        }
         for &(bit, (_, shape, [x, y, w, h], label, _)) in &self.buttons {
             let (fill, ink) = if mask & bit != 0 { (PRESSED, BG) } else { (IDLE, DIM) };
             let radius = match shape {
@@ -289,7 +309,7 @@ impl<'a> Overlay<'a> {
                 Pill => h / 2,
             };
             canvas.rounded_rectangle((PAD + x, TOP + y), (PAD + x + w + 1, TOP + y + h + 1), radius, fill);
-            let font = (Face::MonoBold, if shape == Pill { 12 } else { 20 });
+            let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
             canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), label, font, ink, Anchor::Middle);
         }
     }
@@ -322,13 +342,14 @@ impl<'a> Overlay<'a> {
     fn draw_recent(&self, canvas: &mut Canvas) {
         let font = (Face::Sans, 16);
         canvas.text(&self.fonts, (PAD, LOWER), "Recent inputs", font, DIM, Anchor::Left);
+        let step = if self.buttons.len() > 12 { 19 } else { 26 };
         for (row, &(mask, count)) in self.history.iter().rev().enumerate() {
             let (y, color) = (LOWER + 26 + row * 22, if row == 0 { FG } else { DIM });
             if mask == 0 {
                 canvas.text(&self.fonts, (PAD, y), "nothing", font, color, Anchor::Left);
             }
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
-                canvas.text(&self.fonts, (PAD + i * 26, y), button.4, (Face::Mono, 16), color, Anchor::Left);
+                canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);
             }
             let text = format!("{count} frame{}", if count == 1 { "" } else { "s" });
             canvas.text(&self.fonts, (PAD + PANEL, y), &text, font, color, Anchor::Right);

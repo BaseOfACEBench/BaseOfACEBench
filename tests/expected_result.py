@@ -4,9 +4,10 @@ import sys
 
 code = open(sys.argv[2], "rb").read()
 out = bytearray()
-if sys.argv[1] == "gameboy":
-    a = code[10]
-    for k in code[22:38]:
+if sys.argv[1] in ("gameboy", "nes"):
+    seed, first = (10, 22) if sys.argv[1] == "gameboy" else (9, 29)
+    a = code[seed]
+    for k in code[first : first + 16]:
         a ^= k
         a = (a << 1 | a >> 7) & 0xFF
         a = (a + k) & 0xFF

@@ -27,7 +27,12 @@ def arm(size, payload_addr, result_addr):
     return Payload(*_native.payload("gba", size, payload_addr, result_addr))
 
 
+def mos6502(size, payload_addr, result_addr):
+    """The same for the NES. Its code only works at `payload_addr`."""
+    return Payload(*_native.payload("nes", size, payload_addr, result_addr))
+
+
 def trials(make, size, payload_addr, result_addr):
     """Payloads as the grader makes them: together they use every byte value, if they can."""
-    system = {sm83: "gameboy", m68k: "genesis", arm: "gba"}[make]
+    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes"}[make]
     return [Payload(*made) for made in _native.trials(system, size, payload_addr, result_addr)]

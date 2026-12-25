@@ -5,6 +5,15 @@ let
 
   bizhawk = import ./bizhawk.nix { inherit pkgs; };
 
+  # It ignores opposite directions held together, which a real pad sends and exploits use.
+  mesen = pkgs.libretro.mesen.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace Libretro/libretro.cpp --replace-fail \
+        '_console->GetSettings()->SetFlags(EmulationFlags::AutoConfigureInput);' \
+        '_console->GetSettings()->SetFlags(EmulationFlags::AutoConfigureInput | EmulationFlags::AllowInvalidInput);'
+    '';
+  });
+
   kit = import ./kit.nix { inherit pkgs python; };
 
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
@@ -15,6 +24,8 @@ let
     ACEKIT_GAMBATTE = gambatte;
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
+    ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
+    ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
   };
 
   # The Python library. Python's usual script wrapper would put a bare python3 first on
@@ -130,13 +141,30 @@ let
     substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
     chmod +x $out/solve
   '';
+
+  overrun-nes = pkgs.runCommand "task-nes-overrun"
+    { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      ca65 -o game.o ${../tasks/nes/overrun/private/overrun.s}
+      ld65 -C ${../tasks/nes/overrun/private/nrom.cfg} -Ln $private/game.sym -o $out/game.nes game.o
+      ${addHash} ${../tasks/nes/overrun/public/task.json} $out/game.nes > $out/task.json
+    '';
+
+  overrun-nes-solution = pkgs.runCommand "solution-nes-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/nes/overrun/private/solution} $out
+    addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-nes.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
 in
 {
-  inherit bizhawk kit acekit acekit-lib renderer uploader uploader-python env python armBinutils m68kBinutils;
+  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python armBinutils m68kBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
+    nes = { task = overrun-nes; solution = overrun-nes-solution; };
   };
 }

@@ -43,10 +43,16 @@ library!(Library, "retro_", {
 });
 
 const SYSTEM_RAM: c_uint = 2;
+
 /// The bit of our input masks for each libretro joypad button: b, y, select, start, up, down, left, right, a.
-const BITS: [Option<u32>; 9] = [Some(5), None, Some(6), Some(7), Some(2), Some(3), Some(1), Some(0), Some(4)];
+pub type Bits = [Option<u32>; 9];
+pub const GAME_BOY: Bits = [Some(5), None, Some(6), Some(7), Some(2), Some(3), Some(1), Some(0), Some(4)];
+/// The second player's buttons are 8 bits higher.
+pub const NES: Bits = [Some(1), None, Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(0)];
 
 struct Setup {
+    players: u32,
+    bits: Bits,
     folder: CString,
     options: Vec<(CString, CString)>,
 }
@@ -79,30 +85,36 @@ extern "C" fn batch(_: *const i16, count: usize) -> usize {
 }
 extern "C" fn poll() {}
 extern "C" fn input(port: c_uint, device: c_uint, _: c_uint, button: c_uint) -> i16 {
-    match BITS.get(button as usize) {
-        Some(Some(bit)) if port == 0 && device == 1 => (KEYS.load(Ordering::Relaxed) >> bit & 1) as i16,
+    let Some(setup) = SETUP.get() else { return 0 };
+    match setup.bits.get(button as usize) {
+        Some(Some(bit)) if port < setup.players && device == 1 => (KEYS.load(Ordering::Relaxed) >> (bit + 8 * port) & 1) as i16,
         _ => 0,
     }
 }
 
 /// Play a movie from power-on. Returns the console's work RAM at the end.
-pub fn play(core: &str, rom: &[u8], options: &[(&str, &str)], inputs: impl Iterator<Item = u32>) -> Result<Vec<u8>> {
+pub fn play(core: &str, rom: &[u8], file: &str, bits: Bits, players: u32, options: &[(&str, &str)],
+            inputs: impl Iterator<Item = u32>) -> Result<Vec<u8>> {
     let folder = tempfile::tempdir()?;
     let options = options.iter().map(|(k, v)| Ok((CString::new(*k)?, CString::new(*v)?))).collect::<Result<_>>()?;
-    let setup = Setup { folder: CString::new(folder.path().as_os_str().as_encoded_bytes())?, options };
+    // Some cores want the ROM in memory, and others open the file.
+    let path = folder.path().join(file);
+    std::fs::write(&path, rom)?;
+    let file = CString::new(path.as_os_str().as_encoded_bytes())?;
+    let setup = Setup { players, bits, folder: CString::new(folder.path().as_os_str().as_encoded_bytes())?, options };
     ensure!(SETUP.set(setup).is_ok(), "one core per process");
     let handle = open_library(core)?;
     // SAFETY: the types match libretro.h, and `rom` outlives the calls.
     unsafe {
         let core = Library::load(|name| libc::dlsym(handle, name.as_ptr()))?;
         (core.set_environment)(environment);
+        (core.init)(); // Mesen crashes if the others come first.
         (core.set_video_refresh)(video);
         (core.set_audio_sample)(sample);
         (core.set_audio_sample_batch)(batch);
         (core.set_input_poll)(poll);
         (core.set_input_state)(input);
-        (core.init)();
-        let info = GameInfo { path: c"game.gb".as_ptr(), data: rom.as_ptr(), size: rom.len(), meta: null() };
+        let info = GameInfo { path: file.as_ptr(), data: rom.as_ptr(), size: rom.len(), meta: null() };
         ensure!((core.load_game)(&info), "the core rejected the ROM");
         for mask in inputs {
             KEYS.store(mask, Ordering::Relaxed);

@@ -34,6 +34,11 @@ in
     install -Dm755 ${release}/dll/libmgba.dll.so $out/lib/libmgba.dll.so
   '';
 
+  quicknes = pkgs.runCommand "bizhawk-quicknes-${version}" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+    install -Dm755 ${release}/dll/libquicknes.so $out/lib/libquicknes.so
+    patchelf --set-rpath ${lib.makeLibraryPath [ pkgs.stdenv.cc.cc ]} $out/lib/libquicknes.so
+  '';
+
   # Genesis Plus GX runs inside Waterbox, BizHawk's host for emulator cores.
   gpgx = pkgs.runCommand "bizhawk-gpgx-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
     install -Dm755 ${release}/dll/libwaterboxhost.so $out/lib/libwaterboxhost.so
