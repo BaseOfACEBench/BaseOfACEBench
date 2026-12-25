@@ -18,11 +18,12 @@ sys.dont_write_bytecode = True
 import gameboy
 import gba
 import genesis
+import nes
 import snes
 from logokit import document, strip
 
 HERE = Path(__file__).resolve().parent
-CONSOLES = {"gba": gba, "gameboy": gameboy, "snes": snes, "genesis": genesis}
+CONSOLES = {"gba": gba, "gameboy": gameboy, "snes": snes, "genesis": genesis, "nes": nes}
 
 
 def main():
