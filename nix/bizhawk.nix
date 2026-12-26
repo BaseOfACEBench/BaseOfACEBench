@@ -54,7 +54,7 @@ in
   # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]
   # Plays a short movie in the desktop application and prints memory as hex. This
   # tests that our movies and library settings match BizHawk's. It is not part of
-  # grading: without a real screen the application is slow and sometimes stalls.
+  # grading: the application is slow and needs a screen.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
     runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq pkgs.python3 ];
@@ -65,6 +65,9 @@ in
       cp -r --no-preserve=mode ${release} "$tmp/app"
       export HOME="$tmp" ACE_OUT="$tmp/out" ACE_PROGRESS="$tmp/progress" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
       export LD_LIBRARY_PATH="$tmp/app/dll:$tmp/app:${libs}/lib"
+      # Mono normally pauses threads for garbage collection with a signal. When that lands in a core
+      # that runs in BizHawk's Waterbox, such as the SNES one, BizHawk can crash or hang.
+      export MONO_THREADS_SUSPEND=coop
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
       rom=$(realpath "$1") movie=$(realpath "$2")
@@ -77,13 +80,15 @@ in
       cd "$tmp/app"
       for _ in 1 2 3; do
         echo "$config" > "$tmp/config.ini"; rm -f "$ACE_PROGRESS" "$ACE_OUT"
-        if python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+        status=0
+        python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
             --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
-            --movie="$movie" "$rom" > "$tmp/log" 2>&1 && [ -s "$ACE_OUT" ]; then
+            --movie="$movie" "$rom" > "$tmp/log" 2>&1 || status=$?
+        if [ "$status" = 0 ] && [ -s "$ACE_OUT" ]; then
           cat "$ACE_OUT"
           exit 0
         fi
-        echo "BizHawk stalled or failed" >&2
+        echo "BizHawk failed: exit code $status after about $(( $(cat "$ACE_PROGRESS" 2> /dev/null | wc -c) * 10 )) frames" >&2
       done
       tail -n 40 "$tmp/log" >&2
       exit 1

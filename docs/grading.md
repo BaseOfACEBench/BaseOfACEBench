@@ -71,8 +71,8 @@ Tasks with long movies can raise `solve_timeout`, in seconds, in `task.json`.
 
 BizHawk defines the movie format and the exact emulator builds, so any passing
 movie should also play in BizHawk itself. Grading uses those emulator builds
-directly, without the desktop application, which is slower and stalls when it has
-no real screen. `nix flake check` compares the two on short movies, for each
+directly, without the desktop application, which is slower and needs a
+screen. `nix flake check` compares the two on short movies, for each
 console. That can miss a difference that only shows up in one game, so play a
 notable solve in BizHawk by hand before publishing it.
 
