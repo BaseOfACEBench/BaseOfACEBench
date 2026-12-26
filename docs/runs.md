@@ -56,6 +56,9 @@ They are the ARM9 BIOS (4 KiB), the ARM7 BIOS (16 KiB) and the firmware (128, 25
 DS or DS Lite. A game with an encrypted secure area only runs with the original BIOS. The firmware's
 menu never runs, and its user settings are replaced with fixed ones.
 
+BizHawk may warn "Hacked firmware detected!" when you play a movie with firmware from a modified DS.
+Click OK: the movie still plays.
+
 Combine a definition with your own files like this. For the DS, give `--bios` three times:
 
 ```sh
