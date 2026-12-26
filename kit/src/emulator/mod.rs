@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use flate2::{Compression, Crc, write::ZlibEncoder};
 
 pub mod genesis;
+pub mod melonds;
 pub mod mgba;
 pub mod quicknes;
 pub mod sameboy;
@@ -17,7 +18,7 @@ mod waterbox;
 pub const AUDIO_RATE: u32 = 44100;
 pub const MAX_HITS: usize = 4096;
 pub const MAX_WATCHES: usize = 16;
-pub const MAX_REGISTERS: usize = 21;
+pub const MAX_REGISTERS: usize = 34;
 const TRACE_LEN: usize = 65536;
 
 /// The constants of one console.

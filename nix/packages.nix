@@ -30,6 +30,7 @@ let
     ACEKIT_GAMBATTE = gambatte;
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
+    ACEKIT_MELONDS = "${bizhawk.melonds}/lib";
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
@@ -150,6 +151,24 @@ let
     chmod +x $out/solve
   '';
 
+  overrun-nds = pkgs.runCommand "task-nds-overrun"
+    { nativeBuildInputs = [ armBinutils ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      arm-none-eabi-as -mcpu=arm946e-s -o game.o ${../tasks/nds/overrun/private/overrun.s}
+      arm-none-eabi-ld -T ${../tasks/nds/overrun/private/nds.ld} -o game.elf game.o
+      arm-none-eabi-objcopy -O binary --pad-to=0x4000 game.elf $out/game.nds
+      arm-none-eabi-nm game.elf > $private/game.sym
+      ${addHash} ${../tasks/nds/overrun/public/task.json} $out/game.nds > $out/task.json
+    '';
+
+  overrun-nds-solution = pkgs.runCommand "solution-nds-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/nds/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-nds.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
   overrun-nes = pkgs.runCommand "task-nes-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -189,6 +208,7 @@ in
     gameboy = { task = overrun; solution = overrun-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
+    nds = { task = overrun-nds; solution = overrun-nds-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };
   };

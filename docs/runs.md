@@ -41,7 +41,7 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
-Use `null` for `bios` on the Game Boy, which uses the replacement built into
+Use `null` for `bios` on the Game Boy and DS, which use the replacements built into
 BizHawk, and on the Genesis, which starts without one. Combine a definition with your own files like this:
 
 ```sh

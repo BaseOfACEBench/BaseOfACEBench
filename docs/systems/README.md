@@ -31,4 +31,5 @@ things then differ, all handled in `genesis.rs`:
 | [Game Boy Advance](gba.md) | Pilot working | BizHawk's mGBA core. No second emulator yet |
 | [Genesis](genesis.md) | Pilot working | BizHawk's Genesis Plus GX core. PicoDrive, its other Genesis core, can't report what the CPU executes. No second emulator yet |
 | [SNES](snes.md) | Pilot working | BizHawk's bsnes core, built from its source with a small patch that reports what the SA-1 does. Checked against Mesen-S. Other cartridge processors run, but can't be watched |
+| [Nintendo DS](nds.md) | Pilot working | BizHawk's melonDS core, which also runs in Waterbox. Its hooks don't say which processor they are about, so `melonds.rs` works it out from the program counters. No DSi, and no second emulator yet |
 | [NES](nes.md) | Pilot working | BizHawk's QuickerNES core, checked against Mesen. BizHawk's more exact NES core, NesHawk, is written in C#, so our library can't load it |

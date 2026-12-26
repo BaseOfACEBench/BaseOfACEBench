@@ -61,6 +61,16 @@ const SNES: [Button; 8] = [
     ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
 ];
 
+/// The touch screen is a small copy of itself, which shows where the touch is.
+const DS: [Button; 11] = [
+    ("a", Round, [366, 48, 40, 40], "A", "A"), ("b", Round, [326, 84, 40, 40], "B", "B"),
+    ("x", Round, [326, 12, 40, 40], "X", "X"), ("y", Round, [286, 48, 40, 40], "Y", "Y"),
+    ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
+    ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
+    ("touch", Rect, [169, 41, 72, 54], "", "T"),
+    ("lidOpen", Pill, [144, 134, 56, 18], "OPEN", "o"), ("lidClose", Pill, [210, 134, 56, 18], "SHUT", "c"),
+];
+
 /// Two pads, for games where the second player takes part.
 const NES_PAIR: [Button; 16] = [
     ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
@@ -170,6 +180,7 @@ impl<'a> Overlay<'a> {
         let two = inputs.iter().any(|mask| mask & second != 0);
         let one = CROSS.iter().chain(match game.system {
             "genesis" => &GENESIS[..],
+            "nds" => &DS,
             "snes" => &SNES,
             _ => &NINTENDO,
         });
@@ -341,7 +352,7 @@ impl<'a> Overlay<'a> {
                 canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
             }
         }
-        for &(bit, (_, shape, [x, y, w, h], label, _)) in &self.buttons {
+        for &(bit, (name, shape, [x, y, w, h], label, _)) in &self.buttons {
             let (fill, ink) = if mask & bit != 0 { (PRESSED, BG) } else { (IDLE, DIM) };
             let radius = match shape {
                 Rect => 5,
@@ -349,6 +360,11 @@ impl<'a> Overlay<'a> {
                 Pill => h / 2,
             };
             canvas.rounded_rectangle((PAD + x, TOP + y), (PAD + x + w + 1, TOP + y + h + 1), radius, fill);
+            if name == "touch" && mask & bit != 0 {
+                let [_, _, across, down] = mask.to_le_bytes().map(usize::from);
+                let (x, y) = (PAD + x + across * (w - 6) / 255, TOP + y + down.min(191) * (h - 6) / 191);
+                canvas.rounded_rectangle((x, y), (x + 7, y + 7), 3, BG);
+            }
             let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
             canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), label, font, ink, Anchor::Middle);
         }

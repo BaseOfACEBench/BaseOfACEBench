@@ -6,6 +6,7 @@ pub fn platform(system: &str) -> (&'static str, &'static str) {
         "gba" => ("GBA", "Game Boy Advance"),
         "genesis" => ("Genesis", "Sega Genesis"),
         "snes" => ("SNES", "Super Nintendo Entertainment System"),
+        "nds" => ("DS", "Nintendo DS"),
         "nes" => ("NES", "Nintendo Entertainment System"),
         _ => ("Game Boy", "Game Boy"),
     }

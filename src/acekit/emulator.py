@@ -65,7 +65,7 @@ class Emulator:
 
     def hits(self):
         """Watch hits since the last call, oldest first (at most 4096)."""
-        return [self.HIT("write" if write else "exec", frame, addr, *registers[:len(self.REGISTERS)])
+        return [self.HIT("write" if write else "exec", frame, addr, *registers[:len(self.HIT._fields) - 3])
                 for write, frame, addr, registers in self._console.hits()]
 
     def read(self, addr, length=1):

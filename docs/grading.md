@@ -49,11 +49,11 @@ random filler. All of it must arrive intact, filler included.
   an exploit that can't enter some value can't pass by luck. This takes 3 payloads of
   256 bytes, or usually 6 of 64.
 - **The size is fixed per console,** so that solves compare: 64 bytes on Game Boy, 256
-  on Game Boy Advance and Genesis. That fits a loader that reads a bigger program from the
+  on Game Boy Advance, DS and Genesis. That fits a loader that reads a bigger program from the
   controller, one byte per frame. Plain ones took 53, 72 and 80 bytes.
 - **A task can only lower the size,** with `payload_size` and a `payload_size_reason`.
   The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 80 on Game Boy
-  Advance and 54 on Genesis.
+  Advance and DS, and 54 on Genesis.
 - **A solve can claim a bigger size** with `max_payload_size` in its manifest. The grader
   tests it with one more payload and reports it as `max_payload`. A wrong claim doesn't
   fail the solve.
@@ -78,7 +78,10 @@ notable solve in BizHawk by hand before publishing it.
 
 ## Known gaps
 
-- Game Boy Advance and Genesis have no second emulator to compare with.
+- Game Boy Advance, DS and Genesis have no second emulator to compare with.
+- A DS game with encrypted or DSi-only parts can't be a task: see its page.
+- The DS core has no processor caches. On a real console, code that was just written may need
+  a cache flush before it runs, so a solve that passes here can fail there.
 - Partial credit (memory corruption, program counter control) is not automated.
 - Exploits that cannot load a full payload need manual review.
 - BizHawk always uses the same power-on RAM. A solve may depend on it.

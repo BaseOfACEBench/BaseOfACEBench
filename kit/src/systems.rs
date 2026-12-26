@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 
-use crate::emulator::{Emulator, genesis::Genesis, mgba::GameBoyAdvance, quicknes::Nes, sameboy::GameBoy, snes::Snes};
+use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, quicknes::Nes, sameboy::GameBoy, snes::Snes};
 use crate::payloads::{self, Expect, Maker};
 
 pub struct System {
@@ -17,7 +17,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 5] = [
+pub static SYSTEMS: [System; 6] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -29,6 +29,13 @@ pub static SYSTEMS: [System; 5] = [
     System {
         name: "genesis", consoles: &["MD1_US"], payload: payloads::m68k, expect: payloads::expect_m68k,
         ram: &[(0xFF_0000, 0x100_0000)], align: 2, payload_size: 256,
+    },
+    // Either processor can run a payload. The ARM9's instruction memory (ITCM), main RAM, and the RAM
+    // that the ARM7 usually has for itself.
+    System {
+        name: "nds", consoles: &["NTR"], payload: payloads::arm, expect: payloads::expect_arm,
+        ram: &[(0x01FF_8000, 0x0200_0000), (0x0200_0000, 0x0240_0000), (0x037F_8000, 0x0381_0000)], align: 4,
+        payload_size: 256,
     },
     System {
         name: "nes", consoles: &["NES_US"], payload: payloads::mos6502, expect: payloads::expect_mos6502,
@@ -50,6 +57,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<&[u8]>) -> Result<Box<dyn Em
     Ok(match console {
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?)?),
         "MD1_US" => Box::new(Genesis::new(rom)?),
+        "NTR" => Box::new(NintendoDs::new(rom)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
         _ => Box::new(GameBoy::new(rom, console)?),

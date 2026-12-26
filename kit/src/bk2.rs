@@ -20,6 +20,17 @@ const MAX_SUBTITLES: usize = 100;
 pub const ACE_START: &str = "ACE start";
 pub const PAYLOAD_ENTRY: &str = "Payload entry";
 
+/// What an analog input may do.
+#[derive(Clone, Copy)]
+enum Axis {
+    /// It must stay at zero.
+    Zero,
+    /// It does nothing. BizHawk writes this value.
+    Unused(u32),
+    /// 8 bits of the input mask, from this one: its limit, and what BizHawk writes without a touch.
+    Touch(u32, u32, u32),
+}
+
 /// How BizHawk describes one machine in a movie.
 pub struct Console {
     pub name: &'static str,
@@ -31,8 +42,7 @@ pub struct Console {
     /// Groups of (button, letter), in the order BizHawk writes them.
     pub groups: &'static [&'static [(&'static str, char)]],
     pub sync_type: &'static str,
-    /// Analog inputs. They must stay at zero.
-    axes: &'static [&'static str],
+    axes: &'static [(&'static str, Axis)],
     /// Settings BizHawk overrides while a movie plays, so their values don't matter.
     ignored: &'static [&'static str],
     /// Settings that a movie must state, as BizHawk's default is another machine.
@@ -57,7 +67,7 @@ const SAMEBOY: Console = Console {
     needs_bios: false,
 };
 
-pub static CONSOLES: [Console; 6] = [
+pub static CONSOLES: [Console; 7] = [
     SAMEBOY,
     Console { name: "CGB_E", platform: "GBC", ..SAMEBOY },
     Console {
@@ -68,7 +78,7 @@ pub static CONSOLES: [Console; 6] = [
         groups: &[&[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'),
             ("b", 'B'), ("a", 'A'), ("l", 'l'), ("r", 'r'), ("power", 'P')]],
         sync_type: "BizHawk.Emulation.Cores.Nintendo.GBA.MGBAHawk+SyncSettings, BizHawk.Emulation.Cores",
-        axes: &["Tilt X", "Tilt Y", "Tilt Z", "Light Sensor"],
+        axes: &[("Tilt X", Axis::Zero), ("Tilt Y", Axis::Zero), ("Tilt Z", Axis::Zero), ("Light Sensor", Axis::Zero)],
         ignored: &["SkipBios", "RTCUseRealTime"],
         required: &[],
         player: "",
@@ -87,6 +97,26 @@ pub static CONSOLES: [Console; 6] = [
         ignored: &[],
         required: &["ControlTypeRight", "Region"],
         player: "P1 ",
+        needs_bios: false,
+    },
+    // A console with BizHawk's own BIOS and firmware, which start the game at once.
+    Console {
+        name: "NTR",
+        platform: "NDS",
+        core: "MelonDS",
+        // Bits 16-23 and 24-31 are where the touch is. The microphone isn't here, so it can't be used.
+        buttons: &["a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "x", "y", "touch", "lidOpen",
+            "lidClose", "power"],
+        groups: &[&[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'),
+            ("b", 'B'), ("a", 'A'), ("y", 'Y'), ("x", 'X'), ("l", 'l'), ("r", 'r'), ("lidOpen", 'o'), ("lidClose", 'c'),
+            ("touch", 'T'), ("microphone", 'M'), ("power", 'P')]],
+        sync_type: "BizHawk.Emulation.Cores.Consoles.Nintendo.NDS.NDS+NDSSyncSettings, BizHawk.Emulation.Cores",
+        axes: &[("Touch X", Axis::Touch(16, 255, 128)), ("Touch Y", Axis::Touch(24, 191, 96)),
+            ("Mic Volume", Axis::Unused(100)), ("GBA Light Sensor", Axis::Zero)],
+        // The last one only decides which thread draws.
+        ignored: &["ThreeDeeRenderer", "UseRealTime", "ClearNAND", "FirmwareOverride", "ThreadedRendering"],
+        required: &[],
+        player: "",
         needs_bios: false,
     },
     // A North American console with two standard pads.
@@ -154,6 +184,15 @@ impl Console {
                 "LoadBIOS": false, "Overscan": 0, "GGExtra": false, "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0,
                 "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
                 "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
+            "NTR" => json!({
+                "ThreeDeeRenderer": 0, "ThreadedRendering": false, "GLScaleFactor": 1, "GLBetterPolygons": false,
+                "GLHiResCoordinates": false, "EnableJIT": false, "JITMaxBranchSize": 32, "JITLiteralOptimizations": true,
+                "JITBranchOptimizations": true, "InitialTime": "2010-01-01T00:00:00", "UseRealTime": false,
+                "UseTouchInterpolation": true, "UseDSi": false, "UseRealBIOS": false, "FullDSiBIOSBoot": false,
+                "SkipFirmware": true, "FirmwareOverride": true, "ClearNAND": true, "EnableDLDI": false,
+                "EnableDSiSDCard": false, "DSiDSPHLE": true, "FirmwareStartUp": 0, "FirmwareUsername": "melonDS",
+                "FirmwareLanguage": 1, "FirmwareBirthdayMonth": 11, "FirmwareBirthdayDay": 3,
+                "FirmwareFavouriteColour": 2, "FirmwareMessage": "Melons Taste Great!"}),
             "SNES_US" => json!({
                 "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
@@ -177,8 +216,9 @@ impl Console {
         self.buttons.iter().position(|b| *b == button).map(|i| 1 << i)
     }
 
-    fn prefix(&self) -> String {
-        "|".to_string() + &"    0,".repeat(self.axes.len())
+    /// Where a touch is only counts while there is one.
+    fn touches(&self, mask: u32) -> bool {
+        self.bit("touch").is_some_and(|touch| mask & touch != 0)
     }
 
     fn log_key(&self) -> String {
@@ -186,7 +226,7 @@ impl Console {
         for (i, group) in self.groups.iter().enumerate() {
             let last = i + 1 == self.groups.len();
             key.push('#');
-            for axis in self.axes.iter().filter(|_| last) {
+            for (axis, _) in self.axes.iter().filter(|_| last) {
                 key += &format!("{axis}|");
             }
             for (button, _) in *group {
@@ -197,7 +237,16 @@ impl Console {
     }
 
     fn write_line(&self, mask: u32) -> String {
-        let mut line = self.prefix();
+        let mut line = "|".to_string();
+        for (_, axis) in self.axes {
+            let value = match *axis {
+                Axis::Zero => 0,
+                Axis::Unused(value) => value,
+                Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
+                Axis::Touch(_, _, value) => value,
+            };
+            line += &format!("{value:5},");
+        }
         for group in self.groups {
             line.extend(group.iter().map(|(b, letter)| if mask & self.bit(b).unwrap_or(0) != 0 { *letter } else { '.' }));
             line.push('|');
@@ -206,8 +255,21 @@ impl Console {
     }
 
     fn read_line(&self, line: &str) -> Option<u32> {
-        let mut rest = line.strip_prefix(&self.prefix())?.chars();
-        let mut mask = 0;
+        let mut rest = line.strip_prefix('|')?;
+        let (mut mask, mut place) = (0, 0);
+        for (_, axis) in self.axes {
+            let (text, after) = rest.split_at_checked(5)?;
+            rest = after.strip_prefix(',')?;
+            let digits = text.trim_start_matches(' ');
+            let value: u32 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
+            match *axis {
+                Axis::Zero if value != 0 => return None,
+                Axis::Touch(_, most, _) if value > most => return None,
+                Axis::Touch(shift, _, _) => place |= value << shift,
+                _ => {}
+            }
+        }
+        let mut rest = rest.chars();
         for group in self.groups {
             for (button, letter) in *group {
                 match rest.next()? {
@@ -220,7 +282,7 @@ impl Console {
                 return None;
             }
         }
-        rest.next().is_none().then_some(mask)
+        rest.next().is_none().then_some(if self.touches(mask) { mask | place } else { mask })
     }
 }
 
@@ -268,6 +330,12 @@ pub fn write_movie(
     if console.needs_bios {
         let bios = bios.with_context(|| format!("{} movies need the BIOS", console.name))?;
         header += &format!("FirmwareSHA1 {}\n", sha1_upper(bios));
+    }
+    for (name, axis) in console.axes {
+        if let Axis::Touch(shift, most, _) = *axis {
+            let good = |mask: &u32| !console.touches(*mask) || mask >> shift & 0xFF <= most;
+            ensure!(inputs.iter().all(good), "{name} must be at most {most}");
+        }
     }
     let mut log = format!("[Input]\n{}\n", console.log_key());
     let mut known: HashMap<u32, String> = HashMap::new();

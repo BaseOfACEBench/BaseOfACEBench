@@ -1,0 +1,11 @@
+{
+  "id": "nds/overrun",
+  "title": "Overrun",
+  "system": "nds",
+  "core": "MelonDS",
+  "console": "NTR",
+  "rom": {"file": "game.nds", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x02201000",
+  "max_frames": 36000
+}

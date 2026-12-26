@@ -15,6 +15,10 @@ let
       result = "0xFF9000"; frames = 726; wrongAddr = "0xFF0100"; docs = "genesis.md";
       tools = [ "m68k-unknown-linux-gnu-as" ]; bizhawkArgs = "";
     };
+    nds = {
+      result = "0x02201000"; frames = 726; wrongAddr = "0x02200100"; docs = "nds.md";
+      tools = [ "arm-none-eabi-as" "ndstool" ]; bizhawkArgs = "";
+    };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
     snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
   };
@@ -221,6 +225,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   # which grading and rendering rely on.
   nes-library = pkgs.runCommand "check-nes-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nes.py} ${ace.tasks.nes.task} ${checks.nes-overrun}/movie0.bk2 && touch $out
+  '';
+  nds-library = pkgs.runCommand "check-nds-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_nds.py} ${ace.tasks.nds.task} ${checks.nds-overrun}/movie0.bk2 && touch $out
   '';
   snes-library = pkgs.runCommand "check-snes-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_snes.py} ${ace.tasks.snes.task} ${checks.snes-overrun}/movie0.bk2 && touch $out

@@ -3,6 +3,7 @@ import json
 import zipfile
 
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
+from acekit.nds import touch
 
 ROM, BIOS = b"rom", b"bios"
 
@@ -90,6 +91,30 @@ for console, c in CONSOLES.items():
             "region not stated": edit(good, "SyncSettings.json", lambda t: t.replace('"Region": 1, ', "")),
             "merged groups": log("|..|", "|..."),
         }
+    elif c.platform == "NDS":
+        bad |= {
+            "DSi": sync(UseDSi=True),
+            "real BIOS": sync(UseRealBIOS=True),
+            "recompiler": sync(EnableJIT=True),
+            "no touch interpolation": sync(UseTouchInterpolation=False),
+            "microphone": log("..|", "M.|"),
+            "light sensor": log("  100,    0,", "  100,    1,"),
+            "not a number": log("  128,", "  1 8,"),
+            "below the screen": log("|    0,    0,", "|    0,  192,"),
+        }
+        # Drawing in another thread changes nothing.
+        assert read_movie(sync(ThreadedRendering=True), ROM, console, 100, bios) == masks
+        # Every place on the screen is its own input. Without a touch, the place means nothing.
+        places = [touch(0, 0), touch(255, 191), touch(17, 100) | 1, 0]
+        buf = io.BytesIO()
+        write_movie(buf, places[:3] + [17 << 16 | 100 << 24], ROM, console)
+        assert read_movie(buf.getvalue(), ROM, console, 100) == places
+        try:
+            write_movie(io.BytesIO(), [1 << 12 | 192 << 24], ROM, console)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("wrote a touch below the screen")
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),
