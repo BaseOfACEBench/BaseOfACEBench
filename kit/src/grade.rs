@@ -1,6 +1,11 @@
 //! Decide whether a submission achieves ACE, using hidden payloads.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
@@ -133,6 +138,33 @@ fn second_emulator(task: &Task, trial: &Trial) -> Option<bool> {
     fork::start(work).ok()?.wait().ok()?.as_bool()
 }
 
+/// Whether a DS solve still works when the ARM9's caches can hold something else than memory, as on a
+/// real console. None if it can't be told: the emulator that has caches must first agree without that.
+fn works_with_caches(task: &Task, trial: &Trial) -> Option<bool> {
+    let power = task.console.bit("power")?;
+    if trial.inputs.iter().any(|mask| mask & power != 0) {
+        return None;
+    }
+    let mut replay = u32::try_from(task.rom.len()).ok()?.to_le_bytes().to_vec();
+    replay.extend_from_slice(&task.rom);
+    replay.extend(trial.inputs.iter().chain(&[0; SETTLE_FRAMES]).flat_map(|mask| mask.to_le_bytes()));
+    let start = |caches: &str| {
+        let mut player = Command::new(std::env::var_os("ACEKIT_DS_CACHES")?)
+            .args([caches, &task.result_addr.to_string(), &RESULT_LEN.to_string()])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        // It reads everything before it starts. If it can't, its output says so.
+        let _ = player.stdin.take()?.write_all(&replay);
+        Some(player)
+    };
+    let (coherent, real) = (start("coherent"), start("real")); // Both at once.
+    let expected = trial.expected.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let [coherent, real] = [coherent, real].map(|player| {
+        let output = player?.wait_with_output().ok()?;
+        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim() == expected)
+    });
+    if coherent? { real } else { None }
+}
+
 /// The bigger payload size that a solve says it takes, and what is wrong with it.
 fn claimed(submission: &Submission, task: &Task) -> Option<Map<String, Value>> {
     let claim = if let Some(error) = &submission.max_payload_error {
@@ -225,6 +257,9 @@ fn judge(task: &Task, path: &Path, save: Option<&Path>) -> Result<Value> {
     if solved {
         // Advisory: emulators differ in timing, so a mismatch means "review by hand".
         report["second_emulator_agrees"] = json!(second_emulator(task, &valid[0]));
+        if task.system.name == "nds" {
+            report["works_with_caches"] = json!(works_with_caches(task, &valid[0]));
+        }
     }
     if let Some(folder) = save {
         fs::create_dir_all(folder)?;

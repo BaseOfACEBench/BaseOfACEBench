@@ -18,8 +18,11 @@
 The Power button is allowed: it restarts the console, and save memory survives. If the game
 turns the console off, only Power brings it back.
 
-**This core is not exact.** In particular, it has no processor caches. On a real console, code
-that was just written to main RAM may not run until the cache is flushed. Here it runs at once.
+**This core is not exact.** In particular, it doesn't emulate what the ARM9's caches hold. On a
+real console, code that was just written to main RAM may not run until the caches are flushed. Here
+it runs at once. `acekit grade` also tries a solve on an emulator with caches. If the report has
+`"works_with_caches": false`, the solve counts, but may fail on a real DS. To fix that, call
+the game's own cache flush routines, or put the payload in ITCM, which isn't cached.
 
 The game's file must be decrypted. The emulator library refuses one whose first 2 KiB of ARM9
 code (the "secure area") are encrypted, because BizHawk would need a real BIOS for it.

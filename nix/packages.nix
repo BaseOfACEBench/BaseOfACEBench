@@ -20,6 +20,8 @@ let
     ln -s ${import ./bsnes.nix { inherit pkgs; }}/lib/bsnes.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
   '';
 
+  dsCaches = import ./ds-caches.nix { inherit pkgs; };
+
   kit = import ./kit.nix { inherit pkgs python; };
 
   gambatte = "${pkgs.libretro.gambatte}/lib/retroarch/cores/gambatte_libretro.so";
@@ -31,6 +33,7 @@ let
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
     ACEKIT_MELONDS = "${bizhawk.melonds}/lib";
+    ACEKIT_DS_CACHES = lib.getExe dsCaches;
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";

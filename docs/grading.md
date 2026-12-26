@@ -76,12 +76,30 @@ no real screen. `nix flake check` compares the two on short movies, for each
 console. That can miss a difference that only shows up in one game, so play a
 notable solve in BizHawk by hand before publishing it.
 
+## The caches of the DS
+
+On a real DS, code that was just written to main RAM may still be only in the ARM9's data cache,
+or its instruction cache may still hold what was there before. Either way the old bytes run.
+BizHawk's core, like every released emulator that we checked, always runs the new ones.
+
+So for a solved DS task, the grader replays one movie on
+[an unfinished version of melonDS](https://github.com/melonDS-emu/melonDS/pull/1955) that has
+these caches (`nix/ds-caches.nix`). It does so twice, with the same timing: once with the real
+caches, and once with caches that always match memory. `works_with_caches` in the report is
+
+- `true` if the solve works both times,
+- `false` if it only works when the caches match memory, so it **may fail on a real DS**,
+- `null` if it works in neither, for example because the timing differs too much from BizHawk's,
+  or if the movie uses Power.
+
+It never changes the verdict. The other consoles' main processors have no caches.
+
 ## Known gaps
 
 - Game Boy Advance, DS and Genesis have no second emulator to compare with.
 - A DS game with encrypted or DSi-only parts can't be a task: see its page.
-- The DS core has no processor caches. On a real console, code that was just written may need
-  a cache flush before it runs, so a solve that passes here can fail there.
+- The DS core doesn't emulate what the ARM9's caches hold, so a solve that passes can fail on a
+  real console. The report warns about it: see below. Nobody has compared that with a real DS.
 - Partial credit (memory corruption, program counter control) is not automated.
 - Exploits that cannot load a full payload need manual review.
 - BizHawk always uses the same power-on RAM. A solve may depend on it.

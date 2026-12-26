@@ -1,0 +1,113 @@
+diff --git a/src/ARM.h b/src/ARM.h
+index b1ba3c2..016cce4 100644
+--- a/src/ARM.h
++++ b/src/ARM.h
+@@ -544,6 +544,11 @@ public:
+      */
+     void DCacheClearAll();
+ 
++    /// Keep the caches' timing, but never let what they hold differ from memory.
++    static bool AlwaysCoherent;
++    u32 ReadBehind(const u32 addr);
++    void WriteBehind(const u32 addr, const u32 val, const u32 size);
++
+     /**
+      * @brief Cleans a data cache line
+      * @details
+diff --git a/src/CP15.cpp b/src/CP15.cpp
+index be0c083..1bdb709 100644
+--- a/src/CP15.cpp
++++ b/src/CP15.cpp
+@@ -366,6 +366,25 @@ u32 ARMv5::RandomLineIndex()
+     return (RNGSeed >> 17) & 0x3;
+ }
+ 
++bool ARMv5::AlwaysCoherent = false;
++
++// The word in memory behind the caches.
++u32 ARMv5::ReadBehind(const u32 addr)
++{
++    if (addr < ITCMSize) return *(u32*)&ITCM[addr & (ITCMPhysicalSize - 4)];
++    if ((addr & DTCMMask) == DTCMBase) return *(u32*)&DTCM[addr & (DTCMPhysicalSize - 4)];
++    return BusRead32(addr & ~3);
++}
++
++void ARMv5::WriteBehind(const u32 addr, const u32 val, const u32 size)
++{
++    if (addr < ITCMSize) memcpy(&ITCM[addr & (ITCMPhysicalSize - size)], &val, size);
++    else if ((addr & DTCMMask) == DTCMBase) memcpy(&DTCM[addr & (DTCMPhysicalSize - size)], &val, size);
++    else if (size == 4) BusWrite32(addr, val);
++    else if (size == 2) BusWrite16(addr, val);
++    else BusWrite8(addr, val);
++}
++
+ u32 ARMv5::ICacheLookup(const u32 addr)
+ {
+     const u32 tag = (addr & ~(ICACHE_LINELENGTH - 1));
+@@ -376,6 +395,7 @@ u32 ARMv5::ICacheLookup(const u32 addr)
+         if ((ICacheTags[id+set] & ~(CACHE_FLAG_DIRTY_MASK | CACHE_FLAG_SET_MASK)) == (tag | CACHE_FLAG_VALID))
+         {
+             CodeCycles = 1;
++            if (AlwaysCoherent) return CodeMem.Mem ? *(u32*)&CodeMem.Mem[(addr & CodeMem.Mask) & ~3] : NDS.ARM9Read32(addr & ~3);
+             u32 *cacheLine = (u32 *)&ICache[(id+set) << ICACHE_LINELENGTH_LOG2];
+             if (CP15BISTTestStateRegister & CP15_BIST_TR_DISABLE_ICACHE_STREAMING) [[unlikely]]
+             {
+@@ -510,6 +530,7 @@ u32 ARMv5::DCacheLookup(const u32 addr)
+         if ((DCacheTags[id+set] & ~(CACHE_FLAG_DIRTY_MASK | CACHE_FLAG_SET_MASK)) == (tag | CACHE_FLAG_VALID))
+         {
+             DataCycles = 1;
++            if (AlwaysCoherent) return ReadBehind(addr);
+             u32 *cacheLine = (u32 *)&DCache[(id+set) << DCACHE_LINELENGTH_LOG2];
+             if (CP15BISTTestStateRegister & CP15_BIST_TR_DISABLE_DCACHE_STREAMING) [[unlikely]]
+             {
+@@ -641,6 +662,7 @@ bool ARMv5::DCacheWrite32(const u32 addr, const u32 val)
+                         DCacheTags[id+set] |= CACHE_FLAG_DIRTY_LOWERHALF;
+                     } 
+                     // just mark dirty and abort the data write through the bus
++                    if (AlwaysCoherent) WriteBehind(addr, val, 4);
+                     return true;
+                 }
+             #endif
+@@ -675,6 +697,7 @@ bool ARMv5::DCacheWrite16(const u32 addr, const u16 val)
+                         DCacheTags[id+set] |= CACHE_FLAG_DIRTY_LOWERHALF;
+                     } 
+                     // just mark dirtyand abort the data write through the bus
++                    if (AlwaysCoherent) WriteBehind(addr, val, 2);
+                     return true;
+                 }
+             #endif
+@@ -711,6 +734,7 @@ bool ARMv5::DCacheWrite8(const u32 addr, const u8 val)
+                     } 
+                     
+                     // just mark dirty and abort the data write through the bus                
++                    if (AlwaysCoherent) WriteBehind(addr, val, 1);
+                     return true;
+                 }
+             #endif
+@@ -759,7 +783,7 @@ void ARMv5::DCacheClearAll()
+ {
+     #if !DISABLE_CACHEWRITEBACK
+         for (int set = 0; set < DCACHE_SETS; set++)
+-            for (int line = 0; line <= DCACHE_LINESPERSET; line++)
++            for (int line = 0; line < DCACHE_LINESPERSET; line++)
+                 DCacheClearByASetAndWay(set, line);
+     #endif
+ }
+@@ -796,7 +820,7 @@ void ARMv5::DCacheClearByASetAndWay(const u8 cacheSet, const u8 cacheLine)
+         if (DCacheTags[index] & CACHE_FLAG_DIRTY_LOWERHALF)
+         {
+             //Log(LogLevel::Debug, "Writing back %i / %i, lower half -> %08lx\n", cacheSet, cacheLine, tag);
+-            for (int i = 0; i < DCACHE_LINELENGTH / 2; i+=sizeof(u32))
++            if (!AlwaysCoherent) for (int i = 0; i < DCACHE_LINELENGTH / 2; i+=sizeof(u32))
+             {
+                 //Log(LogLevel::Debug, "  WB Value %08x\n", ptr[i >> 2]);
+                 if (tag+i < ITCMSize)
+@@ -817,7 +841,7 @@ void ARMv5::DCacheClearByASetAndWay(const u8 cacheSet, const u8 cacheLine)
+         if (DCacheTags[index] & CACHE_FLAG_DIRTY_UPPERHALF)
+         {
+             //Log(LogLevel::Debug, "Writing back %i / %i, upper half-> %08lx\n", cacheSet, cacheLine, tag);
+-            for (int i = DCACHE_LINELENGTH / 2; i < DCACHE_LINELENGTH; i+=sizeof(u32))
++            if (!AlwaysCoherent) for (int i = DCACHE_LINELENGTH / 2; i < DCACHE_LINELENGTH; i+=sizeof(u32))
+             {
+                 //Log(LogLevel::Debug, "  WB Value %08x\n", ptr[i >> 2]);
+                 if (tag+i < ITCMSize)

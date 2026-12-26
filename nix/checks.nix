@@ -45,6 +45,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       head -c 129 /dev/zero > big.bin; ! acekit make-movie ${t.task} good big.bin big.bk2
     ''}
     ${lib.optionalString (lib.elem c [ "gameboy" "nes" "snes" ]) "jq -e '.second_emulator_agrees' report.json"}
+    ${lib.optionalString (c == "nds") "jq -e '.works_with_caches' report.json"}
     # A wrong claim is reported, but the solve still counts.
     variant boast; jq '.max_payload_size = 300' boast/manifest.json > m && mv m boast/manifest.json
     acekit grade ${t.task} boast | tee boast.json
@@ -229,6 +230,37 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   nds-library = pkgs.runCommand "check-nds-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nds.py} ${ace.tasks.nds.task} ${checks.nds-overrun}/movie0.bk2 && touch $out
   '';
+  # Solves that only work without a real console's caches get a warning, and still count.
+  nds-caches = pkgs.runCommand "check-nds-caches"
+    (ace.env // { nativeBuildInputs = [ ace.acekit ace.armBinutils pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      build() { arm-none-eabi-as -mcpu=arm946e-s -o game.o "$1"
+                arm-none-eabi-ld -T ${../tasks/nds/overrun/private/nds.ld} -o game.elf game.o
+                arm-none-eabi-objcopy -O binary --pad-to=0x4000 game.elf "$2"; }
+      play() { ${solverPython}/bin/python3 -c 'import struct, sys; rom = open(sys.argv[1], "rb").read()
+      sys.stdout.buffer.write(struct.pack("<I", len(rom)) + rom + bytes(4 * 30))' cases.nds | $ACEKIT_DS_CACHES "$1" 0x02300000 6; }
+      build ${../tests/ds_caches.s} cases.nds
+      # Old code runs (1) where only the caches have the new code, or still have the old. See the cases.
+      test "$(play real)" = 0201020102aa
+      test "$(play coherent)" = 0202020202aa
+
+      # The test game, with caches on. In the second one, the game reads the buffer before the overflow.
+      game() {
+        mkdir "$1"; build "$1.s" "$1/game.nds"
+        jq --arg sha1 "$(sha1sum < "$1/game.nds" | cut -c1-40)" '.rom.sha1 = $sha1' ${ace.tasks.nds.task}/task.json > "$1/task.json"
+        addr=$(arm-none-eabi-nm game.elf | awk '$3 == "wait_frame" { print "0x" $1 }')
+        cp -r --no-preserve=mode ${../tasks/nds/overrun/private/solution} "$1-solve"; chmod +x "$1-solve/solve"
+        sed -i "s/@wait_frame@/$addr/; s#/task/#$PWD/$1/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" "$1-solve/solve"
+        acekit grade "$1" "$1-solve" | tee "$1.json"
+      }
+      sed '/^arm9:$/r ${../tests/ds_caches_on.s}' ${../tasks/nds/overrun/private/overrun.s} > fine.s
+      sed 's/^    adr r2, record$/    ldr r3, =combo\n    ldr r2, [r3]\n    ldr r2, [r3, #32]\n&/' fine.s > stale.s
+      ! cmp -s fine.s stale.s
+      game fine; game stale
+      jq -e '.solved and .works_with_caches == true' fine.json
+      jq -e '.solved and .works_with_caches == false' stale.json
+      touch $out
+    '';
   snes-library = pkgs.runCommand "check-snes-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_snes.py} ${ace.tasks.snes.task} ${checks.snes-overrun}/movie0.bk2 && touch $out
   '';
