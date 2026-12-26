@@ -51,7 +51,7 @@ in
     zstd -dq ${release}/dll/melonDS.wbx.zst -o $out/lib/melonDS.wbx
   '';
 
-  # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]
+  # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]...
   # Plays a short movie in the desktop application and prints memory as hex. This
   # tests that our movies and library settings match BizHawk's. It is not part of
   # grading: the application is slow and needs a screen.
@@ -73,10 +73,12 @@ in
       rom=$(realpath "$1") movie=$(realpath "$2")
       # Without the version, BizHawk waits forever on a dialog nobody can see.
       config='{"LastWrittenFrom": "${version}"}'
-      if [ $# -ge 7 ]; then
-        config=$(jq --arg id "$6" --arg file "$(realpath "$7")" \
-          '.FirmwareUserSpecifications = {($id): $file}' <<< "$config")
-      fi
+      shift 5
+      while [ $# -ge 2 ]; do
+        config=$(jq --arg id "$1" --arg file "$(realpath "$2")" \
+          '.FirmwareUserSpecifications[$id] = $file' <<< "$config")
+        shift 2
+      done
       cd "$tmp/app"
       for _ in 1 2 3; do
         echo "$config" > "$tmp/config.ini"; rm -f "$ACE_PROGRESS" "$ACE_OUT"

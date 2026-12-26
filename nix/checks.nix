@@ -230,6 +230,34 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   nds-library = pkgs.runCommand "check-nds-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nds.py} ${ace.tasks.nds.task} ${checks.nds-overrun}/movie0.bk2 && touch $out
   '';
+  # The same, with BIOS files. BizHawk must use them too: the last bytes are the mark in the ARM9's.
+  nds-bios = pkgs.runCommand "check-nds-bios"
+    (ace.env // { nativeBuildInputs = [ ace.acekit ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      task=${ace.tasks.nds-bios.task}
+      acekit prepare $task made --rom $task/game.nds --bios $task/bios9.bin --bios $task/bios7.bin --bios $task/firmware.bin
+      diff -r $task made
+      ! acekit prepare $task a --rom $task/game.nds --bios $task/bios7.bin --bios $task/bios9.bin --bios $task/firmware.bin
+      ! acekit prepare $task b --rom $task/game.nds --bios $task/bios9.bin
+      ! acekit prepare $task c --rom $task/game.nds
+      ! acekit prepare ${ace.tasks.nds.task} d --rom $task/game.nds --bios $task/bios9.bin
+      ! test -e a -o -e b -o -e c -o -e d
+
+      cp -r --no-preserve=mode ${ace.tasks.nds-bios.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .works_with_caches and .run.sync_settings.UseRealBIOS' report.json
+      test "$(jq -r .run.bios_sha1 report.json)" = "$(jq -r '[.bios[].sha1] | join(", ")' $task/task.json)"
+      # A movie for one machine is not valid on the other.
+      ! acekit grade ${ace.tasks.nds.task} solution
+
+      ${solverPython}/bin/python3 ${../tests/test_nds_bios.py} $task results/movie0.bk2
+      bizhawk() { ace-bizhawk-check $task/game.nds results/movie0.bk2 $1 $2 120 \
+        NDS+bios9 $task/bios9.bin NDS+bios7 $task/bios7.bin NDS+firmware $task/firmware.bin; }
+      test "$(bizhawk ${facts.nds.result} 16)" = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} nds results/payload0.bin)"
+      test "$(bizhawk 0xFFFF0FF0 16)" = "$(printf 'BaseOfACE test 9' | od -An -tx1 | tr -d ' \n')"
+      touch $out
+    '';
   # Solves that only work without a real console's caches get a warning, and still count.
   nds-caches = pkgs.runCommand "check-nds-caches"
     (ace.env // { nativeBuildInputs = [ ace.acekit ace.armBinutils pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })

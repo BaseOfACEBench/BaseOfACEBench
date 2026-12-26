@@ -27,7 +27,7 @@ _TYPES = {
     "gameboy": (GameBoy, lambda rom, bios, console: GameBoy(rom, console), payloads.sm83),
     "gba": (GameBoyAdvance, lambda rom, bios, console: GameBoyAdvance(rom, bios), payloads.arm),
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
-    "nds": (NintendoDS, lambda rom, bios, console: NintendoDS(rom), payloads.arm),
+    "nds": (NintendoDS, lambda rom, bios, console: NintendoDS(rom, bios), payloads.arm),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
     "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
 }

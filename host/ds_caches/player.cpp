@@ -1,4 +1,6 @@
-// ds-caches real|coherent ADDRESS LENGTH < (ROM size as 4 bytes, ROM, one 4-byte input mask per frame)
+// ds-caches real|coherent ADDRESS LENGTH < (ROM, BIOS files or nothing, one 4-byte input mask per frame)
+//
+// The size of the ROM and of the BIOS files goes before each, as 4 bytes.
 //
 // Replays inputs on a melonDS that emulates the ARM9's caches, and prints what the ARM9 then
 // sees at ADDRESS. With "coherent", the caches never differ from memory, but the timing is the
@@ -38,16 +40,35 @@ int main(int argc, char** argv)
     std::vector<u8> in;
     u8 block[1 << 16];
     while (const size_t got = fread(block, 1, sizeof block, stdin)) in.insert(in.end(), block, block + got);
-    u32 size;
-    if (in.size() < sizeof size) return 1;
-    memcpy(&size, in.data(), sizeof size);
-    if (in.size() - sizeof size < size) return 1;
+    size_t at = 0;
+    std::vector<u8> rom, bios;
+    for (auto* file : {&rom, &bios})
+    {
+        u32 size;
+        if (in.size() - at < sizeof size) return 1;
+        memcpy(&size, &in[at], sizeof size);
+        at += sizeof size;
+        if (in.size() - at < size) return 1;
+        file->assign(in.begin() + at, in.begin() + at + size);
+        at += size;
+    }
 
     NDSArgs args;
+    if (!bios.empty()) // The ARM9's BIOS, the ARM7's BIOS and the firmware.
+    {
+        const size_t firmware = ARM9BIOSSize + ARM7BIOSSize;
+        if (bios.size() <= firmware) return 1;
+        memcpy(args.ARM9BIOS.data(), bios.data(), ARM9BIOSSize);
+        memcpy(args.ARM7BIOS.data(), &bios[ARM9BIOSSize], ARM7BIOSSize);
+        args.Firmware = Firmware(&bios[firmware], bios.size() - firmware);
+        // As BizHawk does, so that a bad file can't make it read elsewhere.
+        const u32 most = 0x7FE00 & args.Firmware.Mask();
+        if (args.Firmware.GetUserDataOffset() > most) args.Firmware.GetHeader().UserSettingsOffset = most >> 3;
+    }
     args.JIT = std::nullopt;
     auto nds = std::make_unique<NDS>(std::move(args));
     NDS::Current = nds.get();
-    auto cart = NDSCart::ParseROM(&in[sizeof size], size, std::nullopt);
+    auto cart = NDSCart::ParseROM(rom.data(), rom.size(), std::nullopt);
     if (!cart) return 1;
     nds->SetNDSCart(std::move(cart));
     // As BizHawk's default settings.
@@ -66,7 +87,7 @@ int main(int argc, char** argv)
     nds->SetupDirectBoot("nds.rom");
     nds->Start();
 
-    for (size_t at = sizeof size + size; at + 4 <= in.size(); at += 4)
+    for (; at + 4 <= in.size(); at += 4)
     {
         u32 mask;
         memcpy(&mask, &in[at], 4);

@@ -38,7 +38,8 @@ class InvalidMovie(ValueError):
 def write_movie(path, inputs, rom, console="DMG_B", bios=None, subtitles=()):
     """Write a movie that starts from power-on, with one input mask per frame.
 
-    `path` can also be a file object. `rom` and `bios` are the file contents. Only
+    `path` can also be a file object. `rom` and `bios` are the file contents
+    (for the DS, `bios` is its three files, one after the other). Only
     their hashes go into the movie. `subtitles` are (first frame, frames, message).
     """
     data = _native.write_movie(list(inputs), bytes(rom), console, bios and bytes(bios),

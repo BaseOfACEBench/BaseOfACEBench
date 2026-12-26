@@ -6,7 +6,7 @@
 |---|---|
 | Emulator | BizHawk 2.11.1, melonDS core, without its recompiler |
 | Console | Original DS, not DSi. Games for both run in DS mode |
-| BIOS and firmware | The replacements built into the core. There is no firmware menu: the game starts at once |
+| BIOS and firmware | The files in `/task`, if `task.json` names them under `bios`. Otherwise the replacements built into the core. Either way there is no firmware menu: the game starts at once |
 | Firmware settings | English, name `melonDS`, birthday November 3, message `Melons Taste Great!` |
 | RAM at power-on | Zero, apart from the game's own programs and header |
 | Save data | None at the start: save memory is filled with `$FF` |
@@ -24,8 +24,17 @@ it runs at once. `acekit grade` also tries a solve on an emulator with caches. I
 `"works_with_caches": false`, the solve counts, but may fail on a real DS. To fix that, call
 the game's own cache flush routines, or put the payload in ITCM, which isn't cached.
 
-The game's file must be decrypted. The emulator library refuses one whose first 2 KiB of ARM9
-code (the "secure area") are encrypted, because BizHawk would need a real BIOS for it.
+If the first 2 KiB of the game's ARM9 code (the "secure area") are encrypted, the task needs the
+DS's original BIOS, which has the keys. Without it, the emulator library refuses the game.
+
+If the task has BIOS files, give all three to the library as one, in this order. A movie then names
+them in BizHawk's `NDS_Firmware_...` headers:
+
+```python
+bios = b"".join(open(f"/task/{name}.bin", "rb").read() for name in ("bios9", "bios7", "firmware"))
+nds = NintendoDS(rom, bios)
+write_movie(path, inputs, rom, "NTR", bios)
+```
 
 ## Two processors
 

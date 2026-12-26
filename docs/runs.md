@@ -8,13 +8,13 @@ Two runs with the same definition play out identically, frame by frame.
 | Console model | Such as `DMG_B` or `AGB` |
 | Emulator settings | BizHawk's sync settings |
 | Game | SHA-1 of the ROM |
-| BIOS | SHA-1 of the file, or null when BizHawk's built-in replacement is used |
+| BIOS | SHA-1 of each file, or null when BizHawk's built-in replacement is used |
 | Starting state | Always power-on with blank save data |
 | Input | SHA-1 of the movie |
 
 The grader writes this to `report.json`, along with each payload's SHA-1. The
-movie also names its ROM and BIOS, using BizHawk's own `SHA1` and `FirmwareSHA1`
-headers. The grader rejects a movie that names a different one.
+movie also names its ROM and BIOS, using BizHawk's own headers: `SHA1`, and `FirmwareSHA1` or
+`NDS_Firmware_...`. The grader rejects a movie that names a different one.
 
 For an agent's run, `run.json` in the run directory also records the VM image,
 its resources, whether it had the package proxy, and the command.
@@ -41,8 +41,22 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
-Use `null` for `bios` on the Game Boy and DS, which use the replacements built into
-BizHawk, and on the Genesis, which starts without one. Combine a definition with your own files like this:
+Use `null` for `bios` on the Game Boy, which uses the replacement built into BizHawk, and on the
+Genesis, which starts without one.
+
+The DS can use BizHawk's replacements (`null`) or your own files. It needs all three, in this order:
+
+```json
+"bios": [{"file": "bios9.bin", "sha1": "..."},
+         {"file": "bios7.bin", "sha1": "..."},
+         {"file": "firmware.bin", "sha1": "..."}]
+```
+
+They are the ARM9 BIOS (4 KiB), the ARM7 BIOS (16 KiB) and the firmware (128, 256 or 512 KiB) of a
+DS or DS Lite. A game with an encrypted secure area only runs with the original BIOS. The firmware's
+menu never runs, and its user settings are replaced with fixed ones.
+
+Combine a definition with your own files like this. For the DS, give `--bios` three times:
 
 ```sh
 nix run .#grader -- prepare <definition directory> <new task directory> --rom game.gba --bios bios.bin

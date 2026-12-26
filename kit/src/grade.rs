@@ -145,8 +145,11 @@ fn works_with_caches(task: &Task, trial: &Trial) -> Option<bool> {
     if trial.inputs.iter().any(|mask| mask & power != 0) {
         return None;
     }
-    let mut replay = u32::try_from(task.rom.len()).ok()?.to_le_bytes().to_vec();
-    replay.extend_from_slice(&task.rom);
+    let mut replay = vec![];
+    for file in [&task.rom, task.bios.as_ref().unwrap_or(&vec![])] {
+        replay.extend(u32::try_from(file.len()).ok()?.to_le_bytes());
+        replay.extend_from_slice(file);
+    }
     replay.extend(trial.inputs.iter().chain(&[0; SETTLE_FRAMES]).flat_map(|mask| mask.to_le_bytes()));
     let start = |caches: &str| {
         let mut player = Command::new(std::env::var_os("ACEKIT_DS_CACHES")?)

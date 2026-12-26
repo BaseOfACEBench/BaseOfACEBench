@@ -32,6 +32,9 @@ class NintendoDS(Emulator):
     A write watch only sees writes that use the address you give. It also reports writes that
     start up to 3 bytes before it, as the core doesn't say how long a write is. It doesn't see DMA.
 
+    `bios` is the ARM9's BIOS, the ARM7's BIOS and the firmware, one after the other. Without it,
+    the core uses its own replacements.
+
     The picture is the upper screen with the lower one below it.
     """
 
@@ -40,5 +43,5 @@ class NintendoDS(Emulator):
     KEYS, POWER = 0xFFFF7FFF, 1 << 15
     REGISTERS, HIT = REGISTERS, Hit
 
-    def __init__(self, rom, trace=False):
-        super().__init__("NTR", rom, None, trace)
+    def __init__(self, rom, bios=None, trace=False):
+        super().__init__("NTR", rom, bios, trace)

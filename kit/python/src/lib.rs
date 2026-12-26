@@ -134,7 +134,7 @@ fn console(name: &str) -> PyResult<&'static bk2::Console> {
 #[allow(clippy::type_complexity)]
 fn consoles() -> Vec<(&'static str, &'static str, &'static str, Vec<&'static str>, &'static str, bool, String)> {
     bk2::CONSOLES.iter().map(|c| {
-        (c.name, c.platform, c.core, c.buttons.to_vec(), c.player, c.needs_bios, c.sync().to_string())
+        (c.name, c.platform, c.core, c.buttons.to_vec(), c.player, c.needs_bios, c.sync(false).to_string())
     }).collect()
 }
 

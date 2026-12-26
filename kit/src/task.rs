@@ -26,7 +26,7 @@ struct Spec {
     core: String,
     console: String,
     rom: FileSpec,
-    bios: Option<FileSpec>,
+    bios: Option<BiosSpec>,
     payload_size: Option<usize>,
     /// Why it is under the console's standard size.
     payload_size_reason: Option<String>,
@@ -47,6 +47,24 @@ struct FileSpec {
     revision: Option<String>,
 }
 
+/// The DS has three files, in the order of `Console::bios_files`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BiosSpec {
+    One(FileSpec),
+    Several(Vec<FileSpec>),
+}
+
+impl Spec {
+    fn bios(&self) -> &[FileSpec] {
+        match &self.bios {
+            None => &[],
+            Some(BiosSpec::One(file)) => std::slice::from_ref(file),
+            Some(BiosSpec::Several(files)) => files,
+        }
+    }
+}
+
 fn ten_minutes() -> u64 {
     600
 }
@@ -64,6 +82,7 @@ pub struct Task {
     pub system: &'static System,
     pub console: &'static Console,
     pub rom: Vec<u8>,
+    /// All its files, one after the other.
     pub bios: Option<Vec<u8>>,
     pub rom_file: String,
     pub rom_name: Option<String>,
@@ -84,11 +103,13 @@ fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Consol
     let found = System::get(&spec.system).zip(Console::get(&spec.console))
         .filter(|(system, console)| system.consoles.contains(&console.name) && spec.core == console.core);
     let (system, console) = found.context("unsupported combination of system, core and console")?;
-    if console.needs_bios != spec.bios.is_some() {
-        bail!("{} tasks {} bios", console.name, if console.needs_bios { "need" } else { "have no" });
+    match (console.bios.len(), spec.bios.is_some()) {
+        (0, true) => bail!("{} tasks have no bios", console.name),
+        (n, true) => ensure!(spec.bios().len() == n, "{} tasks with a bios need {n} of its files", console.name),
+        (_, false) => ensure!(!console.needs_bios, "{} tasks need bios", console.name),
     }
-    for (name, file) in [("rom", Some(&spec.rom)), ("bios", spec.bios.as_ref())] {
-        ensure!(file.is_none_or(|f| !f.file.contains('/')), "{name} must be a file name, not a path");
+    for (name, files) in [("rom", std::slice::from_ref(&spec.rom)), ("bios", spec.bios())] {
+        ensure!(files.iter().all(|f| !f.file.contains('/')), "{name} must be a file name, not a path");
     }
     let (size, standard) = (spec.payload_size.unwrap_or(system.payload_size), system.payload_size);
     ensure!(size <= standard, "payload_size can't be over the standard {standard}");
@@ -109,10 +130,15 @@ impl Task {
     /// Load a complete task directory, checking the ROM and BIOS against task.json.
     pub fn load(directory: &Path) -> Result<Self> {
         let (spec, system, console) = read_spec(directory)?;
-        let read = |name, file: &FileSpec| read_checked(name, &directory.join(&file.file), file);
+        let bios: Vec<Vec<u8>> = spec.bios().iter()
+            .map(|f| read_checked(&f.file, &directory.join(&f.file), f)).collect::<Result<_>>()?;
+        let bios = (!bios.is_empty()).then(|| bios.concat());
+        if let Some(bios) = &bios {
+            console.bios_files(bios)?;
+        }
         Ok(Self {
-            rom: read("rom", &spec.rom)?,
-            bios: spec.bios.as_ref().map(|b| read("bios", b)).transpose()?,
+            rom: read_checked("rom", &directory.join(&spec.rom.file), &spec.rom)?,
+            bios,
             result_addr: parse_hex(&spec.result_addr).and_then(|a| a.try_into().ok())
                 .ok_or_else(|| anyhow!("unusable result_addr"))?,
             payload_size: spec.payload_size.unwrap_or(system.payload_size),
@@ -135,13 +161,14 @@ impl Task {
             "emulator": format!("BizHawk {BIZHAWK_VERSION}"),
             "core": self.console.core,
             "console": self.console.name,
-            "sync_settings": self.console.sync(),
+            "sync_settings": self.console.sync(self.bios.is_some()),
             "rom_name": self.rom_name,
             "region": self.region,
             "revision": self.revision,
             "rom_sha1": sha1(&self.rom),
             // Without one, BizHawk uses the open replacement built into it.
-            "bios_sha1": self.bios.as_deref().map(sha1),
+            "bios_sha1": self.bios.as_deref().and_then(|b| self.console.bios_files(b).ok())
+                .map(|files| files.into_iter().map(sha1).collect::<Vec<_>>().join(", ")),
             "start": "power-on, blank save data",
             "payload_size": self.payload_size,
             "standard_payload_size": self.system.payload_size,
@@ -151,15 +178,16 @@ impl Task {
 }
 
 /// Combine a task definition with the ROM and BIOS you supply.
-pub fn prepare(definition: &Path, output: &Path, rom: &Path, bios: Option<&Path>) -> Result<()> {
+pub fn prepare(definition: &Path, output: &Path, rom: &Path, bios: &[PathBuf]) -> Result<()> {
     let (spec, ..) = read_spec(definition)?;
-    let mut files = vec![];
-    for (name, spec, path) in [("rom", Some(&spec.rom), Some(rom)), ("bios", spec.bios.as_ref(), bios)] {
-        match (spec, path) {
-            (Some(spec), Some(path)) => files.push((&spec.file, read_checked(name, path, spec)?)),
-            (None, None) => {}
-            (spec, _) => bail!("this task {} --{name}", if spec.is_some() { "needs" } else { "does not take" }),
-        }
+    match spec.bios().len() {
+        0 => ensure!(bios.is_empty(), "this task does not take --bios"),
+        1 => ensure!(bios.len() == 1, "this task needs --bios"),
+        n => ensure!(bios.len() == n, "this task needs --bios {n} times, in the order of task.json"),
+    }
+    let mut files = vec![(&spec.rom.file, read_checked("rom", rom, &spec.rom)?)];
+    for (spec, path) in spec.bios().iter().zip(bios) {
+        files.push((&spec.file, read_checked(&spec.file, path, spec)?));
     }
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;

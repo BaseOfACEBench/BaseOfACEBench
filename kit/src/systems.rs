@@ -57,7 +57,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<&[u8]>) -> Result<Box<dyn Em
     Ok(match console {
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?)?),
         "MD1_US" => Box::new(Genesis::new(rom)?),
-        "NTR" => Box::new(NintendoDs::new(rom)?),
+        "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
         _ => Box::new(GameBoy::new(rom, console)?),

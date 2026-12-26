@@ -49,6 +49,9 @@ pub struct Console {
     required: &'static [&'static str],
     /// What BizHawk puts before the first player's names, which are in the second group.
     pub player: &'static str,
+    /// The headers in which BizHawk's movies name the console's BIOS files.
+    pub bios: &'static [&'static str],
+    /// Whether BizHawk has no replacement for them.
     pub needs_bios: bool,
 }
 
@@ -64,6 +67,7 @@ const SAMEBOY: Console = Console {
     ignored: &[],
     required: &["ConsoleMode"],
     player: "",
+    bios: &[],
     needs_bios: false,
 };
 
@@ -82,6 +86,7 @@ pub static CONSOLES: [Console; 7] = [
         ignored: &["SkipBios", "RTCUseRealTime"],
         required: &[],
         player: "",
+        bios: &["FirmwareSHA1"],
         needs_bios: true,
     },
     // A North American console without a boot ROM, and one 3-button pad.
@@ -97,9 +102,10 @@ pub static CONSOLES: [Console; 7] = [
         ignored: &[],
         required: &["ControlTypeRight", "Region"],
         player: "P1 ",
+        bios: &[],
         needs_bios: false,
     },
-    // A console with BizHawk's own BIOS and firmware, which start the game at once.
+    // With BizHawk's own BIOS and firmware or real ones. Either way, the game starts at once.
     Console {
         name: "NTR",
         platform: "NDS",
@@ -117,6 +123,7 @@ pub static CONSOLES: [Console; 7] = [
         ignored: &["ThreeDeeRenderer", "UseRealTime", "ClearNAND", "FirmwareOverride", "ThreadedRendering"],
         required: &[],
         player: "",
+        bios: &["NDS_Firmware_bios9", "NDS_Firmware_bios7", "NDS_Firmware_firmware"],
         needs_bios: false,
     },
     // A North American console with two standard pads.
@@ -136,6 +143,7 @@ pub static CONSOLES: [Console; 7] = [
         ignored: &[],
         required: &["Port2"],
         player: "P1 ",
+        bios: &[],
         needs_bios: false,
     },
     // A North American console with two standard pads, whose RAM starts at zero.
@@ -157,6 +165,7 @@ pub static CONSOLES: [Console; 7] = [
         ignored: &[],
         required: &["RightPort", "Entropy", "RegionOverride", "FastDSP", "FastCoprocessors", "UseRealTime"],
         player: "P1 ",
+        bios: &[],
         needs_bios: false,
     },
 ];
@@ -171,8 +180,30 @@ impl Console {
         CONSOLES.iter().find(|c| c.name == name)
     }
 
+    /// The files that make up `bios`. The DS has three, one after the other: the ARM9's BIOS, the
+    /// ARM7's BIOS and the firmware.
+    pub fn bios_files<'a>(&self, bios: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+        ensure!(!self.bios.is_empty(), "{} has no BIOS file", self.name);
+        if self.bios.len() == 1 {
+            return Ok(vec![bios]);
+        }
+        let sizes = [0x25000, 0x45000, 0x85000];
+        ensure!(sizes.contains(&bios.len()),
+            "a DS needs its ARM9 BIOS (4 KiB), ARM7 BIOS (16 KiB) and firmware (128, 256 or 512 KiB), in this order");
+        Ok(vec![&bios[..0x1000], &bios[0x1000..0x5000], &bios[0x5000..]])
+    }
+
+    /// The headers that name the BIOS files in a movie, with their hashes.
+    fn bios_headers(&self, bios: Option<&[u8]>) -> Result<Vec<(&'static str, String)>> {
+        let Some(bios) = bios else {
+            ensure!(!self.needs_bios, "{} movies need the BIOS", self.name);
+            return Ok(vec![]);
+        };
+        Ok(self.bios.iter().copied().zip(self.bios_files(bios)?.into_iter().map(sha1_upper)).collect())
+    }
+
     /// The settings that define the machine. The emulators here start with the same values.
-    pub fn sync(&self) -> Value {
+    pub fn sync(&self, bios: bool) -> Value {
         match self.name {
             "AGB" => json!({
                 "SkipBios": false, "RTCUseRealTime": false, "RTCInitialTime": "2010-01-01T00:00:00",
@@ -188,7 +219,7 @@ impl Console {
                 "ThreeDeeRenderer": 0, "ThreadedRendering": false, "GLScaleFactor": 1, "GLBetterPolygons": false,
                 "GLHiResCoordinates": false, "EnableJIT": false, "JITMaxBranchSize": 32, "JITLiteralOptimizations": true,
                 "JITBranchOptimizations": true, "InitialTime": "2010-01-01T00:00:00", "UseRealTime": false,
-                "UseTouchInterpolation": true, "UseDSi": false, "UseRealBIOS": false, "FullDSiBIOSBoot": false,
+                "UseTouchInterpolation": true, "UseDSi": false, "UseRealBIOS": bios, "FullDSiBIOSBoot": false,
                 "SkipFirmware": true, "FirmwareOverride": true, "ClearNAND": true, "EnableDLDI": false,
                 "EnableDSiSDCard": false, "DSiDSPHLE": true, "FirmwareStartUp": 0, "FirmwareUsername": "melonDS",
                 "FirmwareLanguage": 1, "FirmwareBirthdayMonth": 11, "FirmwareBirthdayDay": 3,
@@ -204,10 +235,10 @@ impl Console {
         }
     }
 
-    fn sync_with_type(&self) -> Map<String, Value> {
+    fn sync_with_type(&self, bios: bool) -> Map<String, Value> {
         let mut all = Map::new();
         all.insert("$type".into(), self.sync_type.into());
-        all.extend(self.sync().as_object().cloned().unwrap_or_default());
+        all.extend(self.sync(bios).as_object().cloned().unwrap_or_default());
         all
     }
 
@@ -327,9 +358,8 @@ pub fn write_movie(
     let mut header = format!(
         "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
         console.platform, console.core, sha1_upper(rom));
-    if console.needs_bios {
-        let bios = bios.with_context(|| format!("{} movies need the BIOS", console.name))?;
-        header += &format!("FirmwareSHA1 {}\n", sha1_upper(bios));
+    for (key, hash) in console.bios_headers(bios)? {
+        header += &format!("{key} {hash}\n");
     }
     for (name, axis) in console.axes {
         if let Axis::Touch(shift, most, _) = *axis {
@@ -354,7 +384,7 @@ pub fn write_movie(
         ("Header.txt", header),
         ("Comments.txt", "\n".into()),
         ("Subtitles.txt", subtitles.join("\n") + "\n"),
-        ("SyncSettings.json", spaced(&json!({"o": console.sync_with_type()}))? + "\n"),
+        ("SyncSettings.json", spaced(&json!({"o": console.sync_with_type(bios.is_some())}))? + "\n"),
         ("Input Log.txt", log),
     ]))
 }
@@ -417,20 +447,22 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
     }
     ensure!(get("Core") == console.core, "movie must use the {} core", console.core);
     ensure!(get("SHA1").eq_ignore_ascii_case(&sha1_upper(rom)), "movie was made for a different ROM");
-    if console.needs_bios {
-        let hash = sha1_upper(bios.context("this console needs a BIOS")?);
-        ensure!(get("FirmwareSHA1").eq_ignore_ascii_case(&hash),
+    for (key, hash) in console.bios_headers(bios)? {
+        ensure!(get(key).eq_ignore_ascii_case(&hash),
             "movie was made with a different BIOS, or does not name it");
     }
 
-    let expected = console.sync_with_type();
+    let expected = console.sync_with_type(bios.is_some());
     let sync: Value = serde_json::from_str(&sync_text).map_err(|_| anyhow!("unreadable sync settings"))?;
     let sync = sync["o"].as_object().context("unreadable sync settings")?;
     let matches = sync.iter().all(|(key, value)| {
         console.ignored.contains(&key.as_str()) || expected.get(key).is_some_and(|e| same(e, value))
     });
     ensure!(matches && sync.contains_key("$type"), "sync settings do not match the task's machine");
-    let missing: Vec<&str> = console.required.iter().filter(|k| !sync.contains_key(**k)).copied().collect();
+    // BizHawk's default is its own BIOS.
+    let real_bios = (bios.is_some() && !console.needs_bios).then_some("UseRealBIOS");
+    let missing: Vec<&str> =
+        console.required.iter().copied().chain(real_bios).filter(|k| !sync.contains_key(*k)).collect();
     ensure!(missing.is_empty(), "sync settings must state {}", missing.join(", "));
 
     let (key, mut seen_key) = (console.log_key(), false);

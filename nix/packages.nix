@@ -172,6 +172,22 @@ let
     chmod +x $out/solve
   '';
 
+  # The same game with BIOS files. They are the open replacements that melonDS has built in (BSD licence),
+  # with a mark in unused space to tell them apart, and a firmware without a program.
+  overrun-nds-bios = pkgs.runCommand "task-nds-overrun-bios" { nativeBuildInputs = [ pkgs.jq pkgs.python3 ]; } ''
+    mkdir $out; cp ${overrun-nds}/game.nds $out
+    python3 ${../tests/make_ds_bios.py} ${dsCaches.melonds}/freebios $out
+    jq --args '.bios = [$ARGS.positional | . as $a | range(0; length; 2) | {file: $a[.], sha1: $a[. + 1]}]' \
+      $(for f in bios9 bios7 firmware; do echo $f.bin; sha1sum < $out/$f.bin | cut -c1-40; done) < ${overrun-nds}/task.json > $out/task.json
+  '';
+
+  overrun-nds-bios-solution = pkgs.runCommand "solution-nds-overrun-bios" { } ''
+    cp -r --no-preserve=mode ${overrun-nds-solution} $out
+    substituteInPlace $out/solve --replace-fail 'rom, "NTR", ' \
+      'rom, "NTR", b"".join(open(f"/task/{n}.bin", "rb").read() for n in ("bios9", "bios7", "firmware")), '
+    chmod +x $out/solve
+  '';
+
   overrun-nes = pkgs.runCommand "task-nes-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -212,6 +228,7 @@ in
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
     nds = { task = overrun-nds; solution = overrun-nds-solution; };
+    nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };
   };

@@ -8,7 +8,10 @@
 
 use std::{ffi::{CStr, c_char, c_void}, ptr::{null, null_mut}, sync::OnceLock};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use flate2::Crc;
+
+use crate::bk2::Console;
 
 use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, setting};
 use super::waterbox::{Host, Layout, Waterbox, active, call, load_host, quietly, read_from, write_to};
@@ -133,6 +136,8 @@ static WATERBOX: OnceLock<(Waterbox, Vec<u8>)> = OnceLock::new();
 pub struct NintendoDs {
     wbx: &'static Waterbox,
     rom: Vec<u8>,
+    /// The ARM9's BIOS, the ARM7's BIOS and the firmware.
+    bios: Option<Vec<Vec<u8>>>,
     /// Taken only while the console is rebuilt.
     inner: Option<Box<Inner>>,
     /// What the child of a fork starts from.
@@ -250,7 +255,7 @@ fn word(rom: &[u8], at: usize) -> usize {
 }
 
 /// Refuse what BizHawk would run on another machine, and what could crash the core.
-fn check(rom: &[u8]) -> Result<()> {
+fn check(rom: &[u8], bios: Option<&[&[u8]]>) -> Result<()> {
     ensure!(rom.len() >= 0x1000, "this file is too small for a DS game");
     for at in [0x20, 0x30] { // The programs of the two processors.
         let (start, size) = (word(rom, at), word(rom, at + 12));
@@ -260,7 +265,12 @@ fn check(rom: &[u8]) -> Result<()> {
     ensure!(title & !0xFF != 0x0003_0000 || title == 0x0003_0000, "this is a DSiWare game, which needs a DSi");
     let start = word(rom, 0x20);
     if (0x4000..0x8000).contains(&start) && rom.get(start..start + 8) != Some(&[0xFF, 0xDE, 0xFF, 0xE7].repeat(2)[..]) {
-        bail!("the first part of this game's program (its secure area) is encrypted: use a decrypted copy of the ROM");
+        // The keys are in the ARM7's BIOS. The core only looks for them in the original.
+        let mut crc = Crc::new();
+        crc.update(bios.map_or(&[], |files| files[1]));
+        ensure!(crc.sum() == 0x1280_F0D5,
+            "the first part of this game's program (its secure area) is encrypted: use a decrypted copy of the ROM, \
+             or a task with the DS's original BIOS");
     }
     Ok(())
 }
@@ -275,7 +285,7 @@ fn text<const N: usize>(text: &str) -> ([u16; N], i32) {
 
 impl Inner {
     /// Start the core as BizHawk does. Every setting here must match bk2.rs.
-    fn start(wbx: &'static Waterbox, file: &[u8], rom: &[u8], seen: Observer) -> Result<Box<Self>> {
+    fn start(wbx: &'static Waterbox, file: &[u8], rom: &[u8], bios: Option<&[&[u8]]>, seen: Observer) -> Result<Box<Self>> {
         let full = rom.len().next_power_of_two();
         let rounded = if full == rom.len() { 0 } else { rom.len().div_ceil(MIB) };
         let layout = Layout {
@@ -286,17 +296,21 @@ impl Inner {
         let host = call(|r| unsafe {
             (wbx.create_host)(&layout, c"melonDS.wbx".as_ptr(), read_from, (&raw mut rest).cast(), r)
         })? as Host;
-        let started = active(wbx, host, || Self::start_core(wbx, host, rom, seen));
+        let started = active(wbx, host, || Self::start_core(wbx, host, rom, bios, seen));
         if started.is_err() {
             let _ = call(|r| unsafe { (wbx.destroy_host)(host, r) });
         }
         started
     }
 
-    fn start_core(wbx: &'static Waterbox, host: Host, rom: &[u8], seen: Observer) -> Result<Box<Self>> {
+    fn start_core(
+        wbx: &'static Waterbox, host: Host, rom: &[u8], bios: Option<&[&[u8]]>, seen: Observer,
+    ) -> Result<Box<Self>> {
         let ((name, name_length), (message, message_length)) = (text("melonDS"), text("Melons Taste Great!"));
+        let file = |data: &[u8]| File { data: data.as_ptr(), length: data.len() as u32 };
         let settings = Settings {
-            rom: File { data: rom.as_ptr(), length: rom.len() as u32 }, gba_rom: NO_FILE, system: [NO_FILE; 3],
+            rom: file(rom), gba_rom: NO_FILE,
+            system: std::array::from_fn(|i| bios.map_or(NO_FILE, |files| file(files[i]))),
             dsi: [NO_FILE; 4], dsi_title: null(), dsi_title_length: 0, is_dsi: false, clear_nand: true, skip_firmware: true, full_dsi_boot: false, dldi: false,
             dsi_sd_card: false, dsi_dsp_hle: true, jit: false, jit_block_size: 32, jit_literals: true, jit_branches: true,
             audio_bits: 0, audio_interpolation: 0, renderer: 0 /* software */, threaded: false, scale: 1,
@@ -367,16 +381,19 @@ impl Inner {
 }
 
 impl NintendoDs {
-    pub fn new(rom: &[u8]) -> Result<Self> {
-        check(rom)?;
+    pub fn new(rom: &[u8], bios: Option<&[u8]>) -> Result<Self> {
+        let console = Console::get("NTR").context("no such console")?;
+        let bios = bios.map(|b| console.bios_files(b)).transpose()?;
+        let bios = bios.as_deref();
+        check(rom, bios)?;
         if WATERBOX.get().is_none() {
             let folder = setting("ACEKIT_MELONDS")?;
             let _ = WATERBOX.set((load_host(&folder)?, std::fs::read(format!("{folder}/melonDS.wbx"))?));
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
-        let inner = quietly(|| Inner::start(wbx, file, rom, Observer::default())).context("the emulator rejected this ROM")?;
+        let inner = quietly(|| Inner::start(wbx, file, rom, bios, Observer::default())).context("the emulator rejected this ROM")?;
         Ok(Self {
-            wbx, rom: rom.to_vec(), inner: Some(inner), saved: vec![], cycles: 0, pixels: vec![0; 2 * SCREEN], audio: vec![],
+            wbx, rom: rom.to_vec(), bios: bios.map(|files| files.iter().map(|f| f.to_vec()).collect()), inner: Some(inner), saved: vec![], cycles: 0, pixels: vec![0; 2 * SCREEN], audio: vec![],
         })
     }
 
@@ -478,7 +495,8 @@ impl Emulator for NintendoDs {
         let old = *self.inner.take().context("the console is gone")?;
         call(|r| unsafe { (self.wbx.destroy_host)(old.host, r) })?;
         let (_, file) = WATERBOX.get().context("not loaded")?;
-        let inner = quietly(|| Inner::start(self.wbx, file, &self.rom, old.seen))?;
+        let bios = self.bios.as_ref().map(|files| files.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let inner = quietly(|| Inner::start(self.wbx, file, &self.rom, bios.as_deref(), old.seen))?;
         inner.load(self.wbx, &self.saved)?;
         self.inner = Some(inner);
         Ok(())

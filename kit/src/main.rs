@@ -16,9 +16,9 @@ enum Command {
         output: PathBuf,
         #[arg(long)]
         rom: PathBuf,
-        /// For consoles that need one
+        /// If the task names one. For the DS: --bios ARM9 --bios ARM7 --bios FIRMWARE
         #[arg(long)]
-        bios: Option<PathBuf>,
+        bios: Vec<PathBuf>,
     },
     /// Test a submission with fresh random payloads
     Grade {
@@ -83,7 +83,7 @@ fn address(text: &str) -> Result<u32, String> {
 fn run() -> Result<bool> {
     match Command::parse() {
         Command::Prepare { definition, output, rom, bios } => {
-            task::prepare(&definition, &output, &rom, bios.as_deref())?;
+            task::prepare(&definition, &output, &rom, &bios)?;
         }
         Command::Grade { task, submission, save } => {
             let report = grade::grade(&Task::load(&task)?, &submission, save.as_deref())?;
