@@ -1,0 +1,11 @@
+{
+  "id": "psx/overrun",
+  "title": "Overrun",
+  "system": "psx",
+  "core": "Nymashock",
+  "console": "PSX_US",
+  "rom": {"file": "game.bin", "sha1": ""},
+  "bios": {"file": "bios.bin", "sha1": ""},
+  "result_addr": "0x80021000",
+  "max_frames": 36000
+}

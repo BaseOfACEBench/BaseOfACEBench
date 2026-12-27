@@ -41,6 +41,9 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
+A PlayStation game is the .bin file of its .bin and .cue pair, and needs a BIOS of 512 KiB. See
+[its page](systems/psx.md#for-task-authors).
+
 Use `null` for `bios` on the Genesis, NES and SNES, which start without one.
 
 The Game Boy and Game Boy Color can use the replacement built into BizHawk (`null`) or your own boot

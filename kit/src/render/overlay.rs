@@ -71,6 +71,16 @@ const DS: [Button; 11] = [
     ("lidOpen", Pill, [144, 134, 56, 18], "OPEN", "o"), ("lidClose", Pill, [210, 134, 56, 18], "SHUT", "c"),
 ];
 
+const PLAYSTATION: [Button; 13] = [
+    ("circle", Round, [366, 48, 40, 40], "○", "○"), ("cross", Round, [326, 84, 40, 40], "✕", "✕"),
+    ("triangle", Round, [326, 12, 40, 40], "△", "△"), ("square", Round, [286, 48, 40, 40], "□", "□"),
+    ("l1", Pill, [144, 12, 56, 20], "L1", "L1"), ("r1", Pill, [210, 12, 56, 20], "R1", "R1"),
+    ("l2", Pill, [144, 36, 56, 20], "L2", "L2"), ("r2", Pill, [210, 36, 56, 20], "R2", "R2"),
+    ("l3", Pill, [144, 60, 56, 20], "L3", "L3"), ("r3", Pill, [210, 60, 56, 20], "R3", "R3"),
+    ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
+    ("analog", Pill, [296, 134, 100, 18], "ANALOG", "m"),
+];
+
 /// Two pads, for games where the second player takes part.
 const NES_PAIR: [Button; 16] = [
     ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
@@ -181,6 +191,7 @@ impl<'a> Overlay<'a> {
         let one = CROSS.iter().chain(match game.system {
             "genesis" => &GENESIS[..],
             "nds" => &DS,
+            "psx" => &PLAYSTATION,
             "snes" => &SNES,
             _ => &NINTENDO,
         });
@@ -347,7 +358,7 @@ impl<'a> Overlay<'a> {
 
     fn draw_pad(&self, canvas: &mut Canvas, mask: u32) {
         const TOP: usize = 288;
-        if self.buttons.len() >= NES_PAIR.len() {
+        if self.buttons.iter().any(|(_, button)| button.0.starts_with("p2 ")) {
             for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
                 canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
             }

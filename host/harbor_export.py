@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis",
-             "nds": "Nintendo DS", "nes": "NES", "snes": "SNES"}
+             "nds": "Nintendo DS", "nes": "NES", "psx": "PlayStation", "snes": "SNES"}
 
 
 def load(engine, stream):

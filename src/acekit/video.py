@@ -14,6 +14,7 @@ PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advan
              "gbc": ("GBC", "Game Boy Color"),
              "genesis": ("Genesis", "Sega Genesis"), "nds": ("DS", "Nintendo DS"),
              "nes": ("NES", "Nintendo Entertainment System"),
+             "psx": ("PS1", "PlayStation"),
              "snes": ("SNES", "Super Nintendo Entertainment System")}
 
 

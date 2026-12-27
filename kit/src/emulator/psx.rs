@@ -10,7 +10,7 @@ use std::{
     cell::Cell,
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -138,7 +138,7 @@ pub struct PlayStation {
 
 /// What the core reads through callbacks.
 struct Files {
-    disc: Vec<u8>,
+    disc: Arc<Vec<u8>>,
     bios: Vec<u8>,
     host: Cell<Host>,
     /// Why the console can't start.
@@ -369,6 +369,18 @@ impl Inner {
     }
 }
 
+/// One copy of a disc for all consoles that use it, because discs are big.
+fn shared(disc: &[u8]) -> Arc<Vec<u8>> {
+    static LAST: Mutex<Weak<Vec<u8>>> = Mutex::new(Weak::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(same) = last.upgrade().filter(|d| d.as_slice() == disc) {
+        return same;
+    }
+    let new = Arc::new(disc.to_vec());
+    *last = Arc::downgrade(&new);
+    new
+}
+
 impl PlayStation {
     pub fn new(disc: &[u8], bios: &[u8]) -> Result<Self> {
         Disc::new(disc)?;
@@ -378,7 +390,7 @@ impl PlayStation {
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
         let mut files = Box::new(Files {
-            disc: disc.to_vec(), bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
+            disc: shared(disc), bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
         });
         let inner = quietly(|| Inner::start(wbx, file, &mut files, Observer::default()))
             .context("the emulator rejected this disc or BIOS")?;

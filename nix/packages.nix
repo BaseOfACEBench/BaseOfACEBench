@@ -233,6 +233,30 @@ let
     '';
   };
 
+  mipsBinutils = pkgs.pkgsCross.mipsel-linux-gnu.buildPackages.binutils-unwrapped;
+
+  overrun-psx = pkgs.runCommand "task-psx-overrun"
+    { nativeBuildInputs = [ mipsBinutils pkgs.jq pkgs.python3 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      p=mipsel-unknown-linux-gnu
+      $p-as -march=r3000 -mabi=32 -no-pad-sections -o game.o ${../tasks/psx/overrun/private/overrun.s}
+      $p-ld -Ttext=0x80010000 -e _start -o game.elf game.o
+      $p-objcopy -O binary -j .text game.elf program.bin
+      $p-nm game.elf > $private/game.sym
+      python3 ${../tasks/psx/build_disc.py} program.bin $out/game.bin
+      cp ${import ./openbios.nix { inherit pkgs; }}/bios.bin $out/bios.bin
+      ${addHash} ${../tasks/psx/overrun/public/task.json} $out/game.bin \
+        | jq --arg sha1 "$(sha1sum < $out/bios.bin | cut -c1-40)" '.bios.sha1 = $sha1' > $out/task.json
+    '';
+
+  overrun-psx-solution = pkgs.runCommand "solution-psx-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/psx/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-psx.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
   overrun-nes = pkgs.runCommand "task-nes-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -266,7 +290,7 @@ let
   '';
 in
 {
-  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils;
+  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
@@ -276,6 +300,7 @@ in
     nds = { task = overrun-nds; solution = overrun-nds-solution; };
     nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
+    psx = { task = overrun-psx; solution = overrun-psx-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };
   };
 }

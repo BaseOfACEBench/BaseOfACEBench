@@ -108,6 +108,7 @@ pub fn compose(video: &Sidecar, options: &Options) -> Result<(String, String)> {
         "genesis" => "Genesis",
         "nds" => "DS",
         "nes" => "NES",
+        "psx" => "PS1",
         "snes" => "SNES",
         other => bail!("unknown system {other}"),
     };

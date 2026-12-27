@@ -20,6 +20,12 @@ let
       tools = [ "arm-none-eabi-as" "ndstool" ]; bizhawkArgs = "";
     };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
+    # Without interlacing, a PlayStation is slower than the video, which then repeats some frames.
+    psx = {
+      slack = 3;
+      result = "0x80021000"; frames = 826; wrongAddr = "0x80030100"; docs = "psx.md"; tools = [ "mipsel-unknown-linux-gnu-as" ];
+      bizhawkArgs = "PSX+U ${ace.tasks.psx.task}/bios.bin";
+    };
     snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
   };
   perConsole = suffix: f: lib.listToAttrs (map (c:
@@ -89,7 +95,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     # The grader and the video agree on when the payload ran.
     jq -e --slurpfile video solve.json '.trials[0].payload_seconds == $video[0].ace_seconds' results/report.json
     grep -q 'payload ran at' solve.txt
-    near "$(count solve.mp4)" $((${toString t.frames} + 120))
+    near "$(count solve.mp4)" $((${toString t.frames} + 120)) ${toString (t.slack or 1)}
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
 
     jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_entry > 0' solve.json
@@ -131,7 +137,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
     # Skipping ahead must not change the outcome or the clock.
     acekit render ${t.task} results late.mp4 --start 300 | sed s/late/solve/ | diff - solve.txt
-    near "$(count late.mp4)" $((${toString t.frames} + 120 - 300))
+    near "$(count late.mp4)" $((${toString t.frames} + 120 - 300)) ${toString (t.slack or 1)}
 
     size=$(stat -c %s results/payload0.bin)
     head -c "$size" /dev/zero | tr '\0' x > wrong.bin
@@ -203,7 +209,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${c}.task} ${c}/$d/task; done
       # The oracle's solution is only there when asked for.
       test ! -e ${c}/steps/solve/solution
-      if grep -rE '@[A-Z_]+@' ${c}; then exit 1; fi
+      if grep -rIE '@[A-Z_]+@' ${c}; then exit 1; fi
       grep -q '/etc/ace/docs/${c}.md' ${c}/steps/solve/instruction.md
     '') consoles}
     # Tasks with one BIOS file, and with several.
@@ -235,6 +241,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   '';
   nds-library = pkgs.runCommand "check-nds-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nds.py} ${ace.tasks.nds.task} ${checks.nds-overrun}/movie0.bk2 && touch $out
+  '';
+  psx-library = pkgs.runCommand "check-psx-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_psx.py} ${ace.tasks.psx.task} ${checks.psx-overrun}/movie0.bk2 && touch $out
   '';
   # A Game Boy Color with a boot ROM.
   gbc-bios = pkgs.runCommand "check-gbc-bios"

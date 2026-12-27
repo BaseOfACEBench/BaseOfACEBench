@@ -72,6 +72,11 @@ in
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
       rom=$(realpath "$1") movie=$(realpath "$2")
+      # A disc needs a sheet that says what is on it. Ours all have one data track.
+      if [ "''${rom##*.}" = bin ]; then
+        printf 'FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' "$rom" > "$tmp/game.cue"
+        rom="$tmp/game.cue"
+      fi
       # Without the version, BizHawk waits forever on a dialog nobody can see.
       config='{"LastWrittenFrom": "${version}"}'
       shift 5

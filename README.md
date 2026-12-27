@@ -46,7 +46,7 @@ nix run .#grader -- grade <task directory> <submission>
 - [Rendering videos](docs/rendering.md)
 - [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy and Game Boy Color](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
-  [Genesis](docs/systems/genesis.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [SNES](docs/systems/snes.md),
+  [Genesis](docs/systems/genesis.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [PlayStation](docs/systems/psx.md), [SNES](docs/systems/snes.md),
   [adding a console](docs/systems/README.md)
 
 ## License
