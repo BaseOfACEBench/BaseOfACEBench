@@ -38,13 +38,24 @@ def wait_for(what, ready, procs, timeout):
         time.sleep(0.25)
 
 
+def sha1(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha1").hexdigest()
+
+
+def task_files(spec):
+    """The files that task.json names. A game with discs has several, and so does the BIOS of the DS."""
+    bios = spec.get("bios") or []
+    return [spec["rom"], *spec["rom"].get("files", []), *(bios if isinstance(bios, list) else [bios])]
+
+
 def describe(task, args, env):
     """Everything that defines this run. Refuses a task whose files are not the right ones."""
     spec = json.loads((task / "task.json").read_text())
-    files = {f.name: hashlib.sha1(f.read_bytes()).hexdigest() for f in sorted(task.iterdir())}
-    for name in ("rom", "bios"):
-        if spec[name] and files.get(spec[name]["file"]) != spec[name]["sha1"].lower():
-            sys.exit(f"{name} is missing or is not the file that task.json names")
+    files = {f.name: sha1(f) for f in sorted(task.iterdir())}
+    for file in task_files(spec):
+        if files.get(file["file"]) != file["sha1"].lower():
+            sys.exit(f"{file['file']} is missing or is not the file that task.json names")
     return {"task": spec, "files_sha1": files, "image": env["ACE_IMAGE"], "memory_mib": args.memory,
             "cores": args.cores, "disk": args.disk, "package_proxy": not args.no_network,
             "command": args.command}

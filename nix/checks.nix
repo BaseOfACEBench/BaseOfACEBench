@@ -238,6 +238,10 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
     '') [ "gbc-bios" "nds-bios" ]}
+    ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
+    for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
+    # Local runs check the same files.
+    PYTHONPATH=${../host} python3 ${../tests/test_local_vm.py} ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
     touch $out
   '';
