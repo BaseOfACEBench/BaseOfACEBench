@@ -1,37 +1,25 @@
-"""Game Boy Color costume: a heavy slanted BASE, then five round letters in the five case colors.
+"""Game Boy Color costume: a heavy slanted BASE OF, then a round ACE in three of the case colors.
 
-OF ACE has as many letters as the console's last word, so each gets one color. The
-round letters are thick strokes with round ends, each a little turned and out of line.
+The round letters are thick strokes with round ends, each a little turned and out of line.
 """
 import math
 
-from gba import SLANT, big_A, big_B, big_E, big_S
+from gba import SLANT, big_A, big_B, big_E, big_F, big_O, big_S
 from logokit import bounds, d, num, path, place, set_line
 
 STROKE = 25.0
 
 THEMES = {
-    # BASE, then O F A C E: berry, grape, kiwi, dandelion, teal
-    "light": ("#2a2486", ("#d9145f", "#6a35b5", "#6fae0a", "#f0a800", "#0097ab")),
-    "dark": ("#f4f3fa", ("#f0246e", "#8f56e0", "#8fd01c", "#ffc61a", "#12b8cc")),
+    # BASE OF, then A C E: berry, dandelion, teal
+    "light": ("#2a2486", ("#d9145f", "#f0a800", "#0097ab")),
+    "dark": ("#f4f3fa", ("#f0246e", "#ffc61a", "#12b8cc")),
 }
 
-BASE = [(big_B, 0), (big_A, 0), (big_S, 1), (big_E, 4)]
+BASE_OF = [(big_B, 0), (big_A, 0), (big_S, 1), (big_E, 4), (big_O, 24), (big_F, 5)]
 
-# Center lines of the round letters, as open or closed strokes, and the width between them.
+# Center lines of the round letters, as open strokes, and the width between them.
 H = STROKE / 2
 TOP, BOTTOM = H, 100 - H
-
-
-def O():
-    r, m = 31, 50
-    k = .56
-    return [[(0, m), (0, m - 37.5 * k, r - r * k, TOP, r, TOP), (r + r * k, TOP, 2 * r, m - 37.5 * k, 2 * r, m),
-             (2 * r, m + 37.5 * k, r + r * k, BOTTOM, r, BOTTOM), (r - r * k, BOTTOM, 0, m + 37.5 * k, 0, m)]], 2 * r
-
-
-def F():
-    return [[(42, TOP), (0, TOP), (0, BOTTOM)], [(0, 51), (34, 51)]], 42
 
 
 def A():
@@ -48,12 +36,12 @@ def E():
 
 
 # (letter, gap before it, degrees clockwise, how far down)
-ROUND = [(O, 36, -5, 0), (F, 14, 4, -3), (A, 26, -4, 1), (C, 12, 5, -2), (E, 18, -5, 1)]
+ROUND = [(A, 30, -4, 1), (C, 12, 5, -2), (E, 18, -5, 1)]
 
 
 def build(theme):
     ink, colors = THEMES[theme]
-    outers, holes, x = set_line(BASE, SLANT)
+    outers, holes, x = set_line(BASE_OF, SLANT)
     body = path(outers + holes, ink, fill_rule="evenodd")
     x0, y0, x1, y1 = bounds(outers)
     for (glyph, gap, turn, down), color in zip(ROUND, colors):
@@ -68,8 +56,7 @@ def build(theme):
         lines = place(lines, f)
         a, b, e, g = bounds(lines)
         x0, y0, x1, y1 = min(x0, a - H), min(y0, b - H), max(x1, e + H), max(y1, g + H)
-        # d() closes every contour, and only the O is a closed one.
-        shape = d(lines) if glyph is O else d(lines).replace("Z", "")
+        shape = d(lines).replace("Z", "")  # d() closes every contour.
         body += (f'<path fill="none" stroke="{color}" stroke-width="{num(STROKE)}" stroke-linecap="round" '
                  f'stroke-linejoin="round" d="{shape}"/>\n')
         x += width + H
