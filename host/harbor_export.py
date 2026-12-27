@@ -65,7 +65,8 @@ def main():
                 text = re.sub(r"@([A-Z_]+)@", lambda m: str(values[m[1]]), f.read())
             with open(os.path.join(folder, name), "w") as f:
                 f.write(text)
-    files = ["task.json"] + [spec[k]["file"] for k in ("rom", "bios") if spec[k]]
+    bios = spec.get("bios") or []  # The DS has a list of files.
+    files = ["task.json"] + [f["file"] for f in [spec["rom"], *(bios if isinstance(bios, list) else [bios])]]
     for folder in ("environment", "tests", "tests/solver"):
         os.makedirs(f"{args.output}/{folder}/task")
         for name in files:

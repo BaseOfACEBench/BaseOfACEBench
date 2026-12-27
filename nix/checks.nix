@@ -206,6 +206,12 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       if grep -rE '@[A-Z_]+@' ${c}; then exit 1; fi
       grep -q '/etc/ace/docs/${c}.md' ${c}/steps/solve/instruction.md
     '') consoles}
+    # Tasks with one BIOS file, and with several.
+    ${lib.concatMapStrings (t: ''
+      ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
+      for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
+    '') [ "gbc-bios" "nds-bios" ]}
+    grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
     touch $out
   '';
 
