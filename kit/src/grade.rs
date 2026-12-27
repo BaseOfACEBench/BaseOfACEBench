@@ -27,7 +27,7 @@ const CROSS_CHECK_CPU_SECONDS: u64 = 600;
 pub struct Trial<'a> {
     pub code: &'a [u8],
     pub expected: &'a [u8],
-    pub inputs: &'a [u32],
+    pub inputs: &'a [u64],
 }
 
 fn check_placement(addr: i64, size: usize, task: &Task) -> Result<u32> {
@@ -45,7 +45,7 @@ fn check_placement(addr: i64, size: usize, task: &Task) -> Result<u32> {
 }
 
 /// How many frames at the start are the same in every movie.
-pub(crate) fn shared_frames(movies: &[&[u32]]) -> usize {
+pub(crate) fn shared_frames(movies: &[&[u64]]) -> usize {
     match movies {
         [first, rest @ ..] if !rest.is_empty() => (0..first.len())
             .take_while(|&i| rest.iter().all(|m| m.get(i) == Some(&first[i]))).count(),
@@ -155,7 +155,7 @@ fn works_with_caches(task: &Task, trial: &Trial) -> Option<bool> {
         replay.extend(u32::try_from(file.len()).ok()?.to_le_bytes());
         replay.extend_from_slice(file);
     }
-    replay.extend(trial.inputs.iter().chain(&[0; SETTLE_FRAMES]).flat_map(|mask| mask.to_le_bytes()));
+    replay.extend(trial.inputs.iter().chain(&[0; SETTLE_FRAMES]).flat_map(|&mask| (mask as u32).to_le_bytes()));
     let start = |caches: &str| {
         let mut player = Command::new(std::env::var_os("ACEKIT_DS_CACHES")?)
             .args([caches, &task.result_addr.to_string(), &RESULT_LEN.to_string()])
@@ -212,7 +212,7 @@ fn judge(task: &Task, path: &Path, save: Option<&Path>) -> Result<Value> {
     }
     let movies = submission.solve(&secret.iter().map(|p| &p.code[..]).collect::<Vec<_>>(), task)?;
 
-    let inputs: Vec<Result<Vec<u32>, String>> = movies.iter().map(|movie| match movie {
+    let inputs: Vec<Result<Vec<u64>, String>> = movies.iter().map(|movie| match movie {
         None => Err("solve did not produce a movie".into()),
         Some(movie) => read_movie(movie, &task.rom, task.console, task.max_frames, task.bios())
             .map_err(|e| e.to_string()),
@@ -245,7 +245,7 @@ fn judge(task: &Task, path: &Path, save: Option<&Path>) -> Result<Value> {
     let is = |trial: &Map<String, Value>, key: &str| trial.get(key) == Some(&Value::Bool(true));
     let solved = trials.iter().all(|t| is(t, "payload_executed") && is(t, "result_correct"));
     let slowest = trials.iter().filter_map(|t| t.get("payload_seconds")?.as_f64()).fold(0.0, f64::max);
-    let played: Vec<&[u32]> = inputs[..required].iter().filter_map(|i| i.as_deref().ok()).collect();
+    let played: Vec<&[u64]> = inputs[..required].iter().filter_map(|i| i.as_deref().ok()).collect();
     let digits = if addr < 1 << 16 { 4 } else { 8 };
     let mut report = json!({
         "run": task.definition(),

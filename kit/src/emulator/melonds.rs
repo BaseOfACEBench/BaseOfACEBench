@@ -407,7 +407,8 @@ impl Emulator for NintendoDs {
     fn specs(&self) -> &'static Specs {
         &SPECS
     }
-    fn frame(&mut self, buttons: u32) {
+    fn frame(&mut self, buttons: u64) {
+        let buttons = buttons as u32; // No higher bits here.
         let inner: *mut Inner = &mut **self.inner.as_mut().expect("the console is gone");
         let (wbx, host) = (self.wbx, unsafe { (*inner).host });
         self.audio.resize(2 * MAX_SAMPLES, 0);

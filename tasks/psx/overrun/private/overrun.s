@@ -10,6 +10,7 @@
     .equ START, 0x08
     .equ state, 0x80020000
     .equ index, 0x80020004
+    .equ sticks, 0x80020010      # Right x and y, then left x and y. Only for tests.
     .equ combo, 0x80020100
     .equ on_done, combo + COMBO_LEN
 
@@ -70,7 +71,7 @@ set_colour:                      # To a0. Changes t0.
 
 # Waits for the next vertical blank and returns the held buttons: in v0 square cross
 # circle triangle R1 L1 R2 L2, and in v1 left down right up START - - SELECT.
-# Changes t0 to t5.
+# In analog mode, also stores the sticks. Changes t0 to t7.
 wait_frame:
     move $t5, $ra
     li $t0, ~1
@@ -85,6 +86,7 @@ wait_frame:
     jal exchange
     li $t4, 0x42
     jal exchange
+    move $t6, $t4                # What kind of pad it is.
     li $t4, 0
     jal exchange
     li $t4, 0
@@ -95,7 +97,16 @@ wait_frame:
     jal exchange
     not $v0, $t4
     andi $v0, 0xFF
-    sh $zero, PAD_CTRL
+    li $t0, 0x73                 # A pad in analog mode.
+    bne $t6, $t0, 2f
+    la $t7, sticks
+1:  li $t4, 0
+    jal exchange
+    sb $t4, 0($t7)
+    addiu $t7, 1
+    andi $t0, $t7, 3
+    bnez $t0, 1b
+2:  sh $zero, PAD_CTRL
     jr $t5
 
 exchange:                        # Send t4 to the pad, and get its answer in t4.

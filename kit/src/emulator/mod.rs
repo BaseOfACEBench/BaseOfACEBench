@@ -53,7 +53,7 @@ pub struct State {
 pub trait Emulator: Send {
     fn specs(&self) -> &'static Specs;
     /// Run one frame with these buttons held (bits are listed in bk2.rs).
-    fn frame(&mut self, buttons: u32);
+    fn frame(&mut self, buttons: u64);
     fn cycles(&self) -> u64;
     fn seen(&mut self) -> &mut Observer;
     /// Called after `seen` changed what it watches.
@@ -80,7 +80,7 @@ pub trait Emulator: Send {
         Ok(())
     }
 
-    fn play(&mut self, inputs: &[u32]) {
+    fn play(&mut self, inputs: &[u64]) {
         for &mask in inputs {
             self.frame(mask);
         }

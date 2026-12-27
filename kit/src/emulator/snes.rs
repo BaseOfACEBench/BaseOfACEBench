@@ -306,7 +306,8 @@ impl Emulator for Snes {
     fn specs(&self) -> &'static Specs {
         &SPECS
     }
-    fn frame(&mut self, buttons: u32) {
+    fn frame(&mut self, buttons: u64) {
+        let buttons = buttons as u32; // No higher bits here.
         let wbx = self.wbx;
         let inner: *mut Inner = self.inner_mut();
         CURRENT.with(|c| c.0.set(inner));

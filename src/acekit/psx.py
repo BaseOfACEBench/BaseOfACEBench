@@ -11,6 +11,17 @@ REGISTERS = ["at", "v0", "v1", "a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3", "
 Hit = hit_type(REGISTERS)
 
 
+def sticks(left_x=128, left_y=128, right_x=128, right_y=128):
+    """The input mask for the analog sticks, each 0-255 from left to right or top to bottom. Add buttons with |.
+
+    The game only sees the sticks in analog mode, which the pad's Analog button turns on and off.
+    """
+    places = right_x, right_y, left_x, left_y
+    if not all(0 <= place <= 255 for place in places):
+        raise ValueError("a stick's place is 0 to 255")
+    return sum((place ^ 128) << 32 + 8 * i for i, place in enumerate(places))
+
+
 class PlayStation(Emulator):
     """`rom` is the .bin file of a disc with one data track, with 2352 bytes per sector.
 
@@ -26,7 +37,7 @@ class PlayStation(Emulator):
 
     WIDTH, HEIGHT, CLOCK = 700, 480, 33868800
     FPS = Fraction(125703417, 1 << 21)  # As interlaced. Without interlacing it is a bit slower.
-    KEYS, POWER = 0x3FFFF, 1 << 18
+    KEYS, POWER = 0xFFFFFFFF0003FFFF, 1 << 18
     REGISTERS, HIT = REGISTERS, Hit
 
     def __init__(self, rom, bios, trace=False):

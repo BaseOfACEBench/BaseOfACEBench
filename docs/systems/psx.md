@@ -9,8 +9,8 @@
 | BIOS | The file that `task.json` names, at `/task/bios.bin`. It starts first, and loads the game from the disc |
 | Disc | `/task/game.bin`, one data track with 2352 bytes per sector. It can't be changed or taken out |
 | Memory card | A blank one in slot 1. None in slot 2 |
-| Controller | One DualShock in port 1. It starts in digital mode, and its Analog button is allowed. The sticks always stay in the middle. Opposite directions together are allowed |
-| Input rate | One set of buttons per frame |
+| Controller | One DualShock in port 1. It starts in digital mode, where the game can't see the sticks. The Analog button changes the mode. Opposite directions together are allowed |
+| Input rate | One set of buttons and one place per stick per frame, so up to 49 bits |
 
 Reset and Power are allowed as input. Both clear all RAM.
 
@@ -88,6 +88,20 @@ write_movie(sys.argv[2], [0] * 500 + [0x0008] + [b << 8 for b in payload], rom, 
 
 Bit 16 is Analog, bit 17 is Reset, and bit 18 is Power. Bits 0-15 are in the order in which the
 pad sends them, where 0 means pressed. L3 and R3 do nothing in digital mode.
+
+Bits 32-63 are the sticks, in the order in which the pad sends them: right stick across and down,
+then left stick across and down. Each is 8 bits: its place, from 0 (left or up) to 255, XOR 128, so
+that 0 is the middle. `sticks` makes such a mask:
+
+```python
+from acekit.psx import sticks
+inputs += [1 << 16, 0]                              # The Analog button. The mode changes when it goes down.
+inputs += [sticks(left_x=0, right_y=77) | 0x4000]   # Left, and hold Cross.
+```
+
+The emulator rounds places above 128 down by one, so the game reads 200 as 199, and **never
+gets 255 from a stick**. Some games turn analog mode on themselves, or stop the button from
+changing it.
 
 Say what is happening with subtitles, which BizHawk also shows. They don't affect
 grading. The [video](../rendering.md) shows any message, and gives these two a

@@ -4,11 +4,11 @@ import sys
 
 from acekit.bk2 import read_movie
 from acekit.grade import forked
-from acekit.psx import PlayStation
+from acekit.psx import PlayStation, sticks
 from acekit.task import Task
 
 RAM, RAM_SIZE, SCRATCHPAD, ON_DONE, PAYLOAD = 0x80000000, 0x200000, 0x1F800000, 0x80020140, 0x80030000
-RESET, POWER = 1 << 17, 1 << 18
+ANALOG, RESET, POWER, STICKS = 1 << 16, 1 << 17, 1 << 18, 0x80020010
 
 
 def everything(psx):
@@ -88,4 +88,16 @@ with PlayStation(task.rom, task.bios) as psx:
         assert psx.read(0xBFC00000, 64) == task.bios[:64]
         psx.frame(button)
         assert psx.read(0x801F0000, 4) == bytes(4)
-print("tracing, states, copies, watches, the cache and resets hold")
+
+# The game only sees the sticks in analog mode. The core rounds places over 128 down by one.
+with PlayStation(task.rom, task.bios) as psx:
+    places = dict(left_x=0, left_y=255, right_x=77, right_y=200)
+    psx.play(inputs[:500])
+    psx.frame(sticks(**places), 5)
+    assert psx.read(STICKS, 4) == bytes(4)
+    psx.frame(ANALOG)
+    psx.frame(0, 5)
+    assert psx.read(STICKS, 4) == bytes([128] * 4)
+    psx.frame(sticks(**places), 5)
+    assert psx.read(STICKS, 4) == bytes([77, 199, 0, 254])
+print("tracing, states, copies, watches, the cache, resets and sticks hold")

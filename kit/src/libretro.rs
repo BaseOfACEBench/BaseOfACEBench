@@ -105,7 +105,7 @@ extern "C" fn input(port: c_uint, device: c_uint, _: c_uint, button: c_uint) -> 
 /// Play a movie from power-on. `files` are the ROM and then any BIOS files, with the names that the core
 /// expects. Returns the console's work RAM at the end.
 pub fn play(core: &str, files: &[(&str, &[u8])], pads: Pads, memory: c_uint, options: &[(&str, &str)],
-            inputs: impl Iterator<Item = u32>) -> Result<Vec<u8>> {
+            inputs: impl Iterator<Item = u64>) -> Result<Vec<u8>> {
     let folder = tempfile::tempdir()?;
     let options = options.iter().map(|(k, v)| Ok((CString::new(*k)?, CString::new(*v)?))).collect::<Result<_>>()?;
     // Some cores want the ROM in memory, and others open the file.
@@ -131,7 +131,7 @@ pub fn play(core: &str, files: &[(&str, &[u8])], pads: Pads, memory: c_uint, opt
         let info = GameInfo { path: file.as_ptr(), data: rom.as_ptr(), size: rom.len(), meta: null() };
         ensure!((core.load_game)(&info), "the core rejected the ROM");
         for mask in inputs {
-            KEYS.store(mask, Ordering::Relaxed);
+            KEYS.store(mask as u32, Ordering::Relaxed);
             (core.run)();
         }
         let (ram, size) = ((core.get_memory_data)(memory), (core.get_memory_size)(memory));

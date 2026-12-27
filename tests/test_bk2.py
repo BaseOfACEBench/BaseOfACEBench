@@ -4,6 +4,7 @@ import zipfile
 
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
 from acekit.nds import touch
+from acekit.psx import sticks
 
 CARTRIDGE = b"rom"
 
@@ -83,12 +84,20 @@ for console, c in CONSOLES.items():
             "no BIOS named": header("PSX_Firmware_U", "Something"),
             "core setting": sync(MednafenValues={"psx.region_default": "jp"}),
             "other pad": sync(PortDevices={"0": "gamepad"}),
-            "moved stick": log("  128,", "  129,"),
+            "stick too far": log("  128,", "  256,"),
             "other disc": log("|    0,", "|    1,"),
             "open disc tray": log("|    0,....|", "|    0,..o.|"),
         }
         assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:])
         assert rejected(good, disc(2), console, 100, bios)
+        # Every place of every stick is its own input, and the middle is 0.
+        places = [sticks(left_x=n, right_y=255 - n) | n for n in range(256)] + [sticks(left_y=n, right_x=n) for n in range(256)]
+        assert sticks() == 0 and len(set(places)) == 512
+        buf = io.BytesIO()
+        write_movie(buf, places, ROM, console, bios)
+        assert read_movie(buf.getvalue(), ROM, console, 1000, bios) == places
+        with zipfile.ZipFile(buf) as movie:
+            assert "|    0,....|  255,  128,  128,  255," in movie.read("Input Log.txt").decode()
     elif c.needs_bios:
         bad |= {
             "no BIOS named": header("FirmwareSHA1", "Something"),

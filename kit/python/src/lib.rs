@@ -45,13 +45,13 @@ impl Console {
             console.take();
         }
     }
-    fn frame(&self, py: Python, buttons: u32, count: u32) -> PyResult<()> {
+    fn frame(&self, py: Python, buttons: u64, count: u32) -> PyResult<()> {
         self.with(py, |c| {
             (0..count).for_each(|_| c.frame(buttons));
             Ok(())
         })
     }
-    fn play(&self, py: Python, inputs: Vec<u32>) -> PyResult<()> {
+    fn play(&self, py: Python, inputs: Vec<u64>) -> PyResult<()> {
         self.with(py, |c| {
             c.play(&inputs);
             Ok(())
@@ -152,7 +152,7 @@ fn all_systems() -> Vec<(&'static str, Vec<&'static str>, Vec<(i64, i64)>, i64, 
 #[pyfunction]
 #[pyo3(signature = (inputs, rom, console_name, bios, subtitles, boot_firmware))]
 fn write_movie<'py>(
-    py: Python<'py>, inputs: Vec<u32>, rom: &[u8], console_name: &str, bios: Option<&[u8]>,
+    py: Python<'py>, inputs: Vec<u64>, rom: &[u8], console_name: &str, bios: Option<&[u8]>,
     subtitles: Vec<(u32, u32, String)>, boot_firmware: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let subtitles: Vec<_> = subtitles.into_iter().map(|(first, count, message)| Subtitle { first, count, message }).collect();
@@ -164,7 +164,7 @@ fn write_movie<'py>(
 #[pyo3(signature = (data, rom, console_name, max_frames, bios, boot_firmware))]
 fn read_movie(
     data: &[u8], rom: &[u8], console_name: &str, max_frames: usize, bios: Option<&[u8]>, boot_firmware: bool,
-) -> PyResult<Vec<u32>> {
+) -> PyResult<Vec<u64>> {
     bk2::read_movie(data, rom, console(console_name)?, max_frames, with(bios, boot_firmware)).map_err(error)
 }
 

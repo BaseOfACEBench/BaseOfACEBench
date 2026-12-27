@@ -81,7 +81,7 @@ impl Source {
     }
 
     /// Add what grading found out about the solve that made this movie.
-    fn attach(&mut self, task: &Task, inputs: &[u32], results: &Path) -> Result<()> {
+    fn attach(&mut self, task: &Task, inputs: &[u64], results: &Path) -> Result<()> {
         let graded = Self::load(results, None)?;
         let other = read_movie(&graded.movie, &task.rom, task.console, task.max_frames, task.bios())?;
         let shared = shared_frames(&[inputs, &other]);
@@ -118,7 +118,7 @@ impl Watch<'_> {
         memory
     }
 
-    fn frame(&mut self, index: usize, mask: u32) {
+    fn frame(&mut self, index: usize, mask: u64) {
         if let Some(payload) = self.payload.filter(|_| index == self.watch_from) {
             self.console.watch_payload(payload.addr, &payload.code);
         }
@@ -148,7 +148,7 @@ impl Watch<'_> {
 struct Scene<'a> {
     game: Game<'a>,
     payload: Option<&'a Payload>,
-    inputs: &'a [u32],
+    inputs: &'a [u64],
     subtitles: &'a [Subtitle],
 }
 

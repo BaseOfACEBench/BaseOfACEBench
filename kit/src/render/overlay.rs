@@ -71,15 +71,19 @@ const DS: [Button; 11] = [
     ("lidOpen", Pill, [144, 134, 56, 18], "OPEN", "o"), ("lidClose", Pill, [210, 134, 56, 18], "SHUT", "c"),
 ];
 
+/// L3 and R3 are the sticks, each with a dot that shows where it is.
 const PLAYSTATION: [Button; 13] = [
     ("circle", Round, [366, 48, 40, 40], "○", "○"), ("cross", Round, [326, 84, 40, 40], "✕", "✕"),
     ("triangle", Round, [326, 12, 40, 40], "△", "△"), ("square", Round, [286, 48, 40, 40], "□", "□"),
     ("l1", Pill, [144, 12, 56, 20], "L1", "L1"), ("r1", Pill, [210, 12, 56, 20], "R1", "R1"),
     ("l2", Pill, [144, 36, 56, 20], "L2", "L2"), ("r2", Pill, [210, 36, 56, 20], "R2", "R2"),
-    ("l3", Pill, [144, 60, 56, 20], "L3", "L3"), ("r3", Pill, [210, 60, 56, 20], "R3", "R3"),
+    ("l3", Round, [153, 61, 38, 38], "", "L3"), ("r3", Round, [219, 61, 38, 38], "", "R3"),
     ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
     ("analog", Pill, [296, 134, 100, 18], "ANALOG", "m"),
 ];
+
+/// The button that is part of each stick, its short name, and where its two bytes are in an input mask.
+const STICKS: [(&str, &str, u32, u32); 2] = [("l3", "LS", 48, 56), ("r3", "RS", 32, 40)];
 
 /// Two pads, for games where the second player takes part.
 const NES_PAIR: [Button; 16] = [
@@ -168,18 +172,18 @@ pub struct Overlay<'a> {
     fonts: Fonts,
     brand: Option<Picture>,
     payload: Option<&'a Payload>,
-    inputs: &'a [u32],
+    inputs: &'a [u64],
     subtitles: &'a [Subtitle],
     heading: Vec<Line>,
     /// With their bits of the input mask.
-    buttons: Vec<(u32, Button)>,
+    buttons: Vec<(u64, Button)>,
     /// The last few distinct inputs and how long each lasted, oldest first.
-    history: Vec<(u32, usize)>,
+    history: Vec<(u64, usize)>,
     status_lines: HashMap<String, (usize, Vec<String>)>,
 }
 
 impl<'a> Overlay<'a> {
-    pub fn new(game: &Game, payload: Option<&'a Payload>, inputs: &'a [u32], subtitles: &'a [Subtitle], start: usize) -> Result<Self> {
+    pub fn new(game: &Game, payload: Option<&'a Payload>, inputs: &'a [u64], subtitles: &'a [Subtitle], start: usize) -> Result<Self> {
         let folder = std::env::var_os("ACEKIT_FONTS")
             .context("ACEKIT_FONTS is not set: use `nix run .#grader -- render`")?;
         let brand = std::env::var_os("ACEKIT_BRANDING").map(PathBuf::from).map(|folder| {
@@ -217,7 +221,7 @@ impl<'a> Overlay<'a> {
         Ok(overlay)
     }
 
-    fn remember(&mut self, mask: u32) {
+    fn remember(&mut self, mask: u64) {
         match self.history.last_mut() {
             Some((last, count)) if *last == mask => *count += 1,
             _ => {
@@ -356,7 +360,7 @@ impl<'a> Overlay<'a> {
         fitted
     }
 
-    fn draw_pad(&self, canvas: &mut Canvas, mask: u32) {
+    fn draw_pad(&self, canvas: &mut Canvas, mask: u64) {
         const TOP: usize = 288;
         if self.buttons.iter().any(|(_, button)| button.0.starts_with("p2 ")) {
             for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
@@ -372,9 +376,14 @@ impl<'a> Overlay<'a> {
             };
             canvas.rounded_rectangle((PAD + x, TOP + y), (PAD + x + w + 1, TOP + y + h + 1), radius, fill);
             if name == "touch" && mask & bit != 0 {
-                let [_, _, across, down] = mask.to_le_bytes().map(usize::from);
+                let [_, _, across, down, ..] = mask.to_le_bytes().map(usize::from);
                 let (x, y) = (PAD + x + across * (w - 6) / 255, TOP + y + down.min(191) * (h - 6) / 191);
                 canvas.rounded_rectangle((x, y), (x + 7, y + 7), 3, BG);
+            }
+            if let Some((_, _, across, down)) = STICKS.iter().find(|s| s.0 == name) {
+                let place = |shift: u32| ((mask >> shift & 0xFF) ^ 0x80) as usize * (w - 12) / 255;
+                let (x, y) = (PAD + x + place(*across), TOP + y + place(*down));
+                canvas.rounded_rectangle((x, y), (x + 13, y + 13), 6, if mask & bit != 0 { BG } else { DIM });
             }
             let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
             canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), label, font, ink, Anchor::Middle);
@@ -415,8 +424,18 @@ impl<'a> Overlay<'a> {
             if mask == 0 {
                 canvas.text(&self.fonts, (PAD, y), "nothing", font, color, Anchor::Left);
             }
+            // Longer names don't fit in columns.
+            let sticks = self.buttons.iter().any(|(_, button)| button.0 == STICKS[0].0);
+            let mut x = 0;
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
-                canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);
+                canvas.text(&self.fonts, (PAD + if sticks { x } else { i * step }, y), button.4, (Face::Mono, 16), color, Anchor::Left);
+                x += button.4.chars().count() * 10 + 8;
+            }
+            for (_, name, across, down) in STICKS.iter().filter(|s| sticks && (mask >> s.2 | mask >> s.3) & 0xFF != 0) {
+                let place = |shift: &u32| (mask >> shift & 0xFF) ^ 0x80;
+                let text = format!("{name}{},{}", place(across), place(down));
+                canvas.text(&self.fonts, (PAD + x, y), &text, (Face::Mono, 16), color, Anchor::Left);
+                x += text.len() * 10 + 8;
             }
             let text = format!("{count} frame{}", if count == 1 { "" } else { "s" });
             canvas.text(&self.fonts, (PAD + PANEL, y), &text, font, color, Anchor::Right);

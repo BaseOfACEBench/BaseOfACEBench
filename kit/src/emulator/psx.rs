@@ -25,7 +25,7 @@ const SCRATCHPAD: u32 = 0x1F80_0000;
 const SCRATCHPAD_SIZE: u32 = 0x400;
 /// 2010-01-01, when BizHawk's clock starts.
 const START_TIME: i64 = 1_262_304_000;
-const KEY_RESET: u32 = 1 << 17;
+const KEY_RESET: u64 = 1 << 17;
 const COMMAND_RESET: i32 = 1;
 const COMMAND_POWER: i32 = 2;
 /// The biggest picture that the core makes, and one frame's sound at most.
@@ -423,16 +423,17 @@ impl Emulator for PlayStation {
     fn specs(&self) -> &'static Specs {
         &SPECS
     }
-    fn frame(&mut self, buttons: u32) {
+    fn frame(&mut self, buttons: u64) {
         let inner: *mut Inner = &mut **self.inner.as_mut().expect("the console is gone");
         let mut input = [0u8; 256];
-        // Our bits are in the core's own order: 16 buttons, then Analog. The sticks stay in the middle.
+        // Our bits are in the core's own order: 16 buttons, then Analog. The sticks are the
+        // last 4 bytes, as the distance from the middle, and the core reads 16 bits for each.
         input[..3].copy_from_slice(&(buttons & (KEY_RESET - 1)).to_le_bytes()[..3]);
         for axis in 0..4 {
-            input[4 + axis * 2] = 0x80;
+            input[4 + axis * 2] = buttons.to_le_bytes()[4 + axis] ^ 0x80;
         }
         let command = match buttons {
-            _ if buttons & SPECS.power != 0 => COMMAND_POWER,
+            _ if buttons & u64::from(SPECS.power) != 0 => COMMAND_POWER,
             _ if buttons & KEY_RESET != 0 => COMMAND_RESET,
             _ => 0,
         };

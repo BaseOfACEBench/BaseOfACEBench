@@ -173,7 +173,8 @@ impl Emulator for Nes {
     fn specs(&self) -> &'static Specs {
         &SPECS
     }
-    fn frame(&mut self, buttons: u32) {
+    fn frame(&mut self, buttons: u64) {
+        let buttons = buttons as u32; // No higher bits here.
         let inner: *mut Inner = &mut *self.inner;
         CURRENT.with(|c| c.0.set(inner));
         let mut mono = [0; 1024];

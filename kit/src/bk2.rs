@@ -32,8 +32,9 @@ enum Axis {
     Zero,
     /// It does nothing. BizHawk writes this value.
     Unused(u32),
-    /// An analog stick, which isn't in the input mask. It must stay in the middle.
-    Middle,
+    /// An analog stick: 8 bits of the input mask, from this one. They are the distance from the middle, so
+    /// that a mask of 0 leaves the stick alone: 128 is 0, and 255 is 127, and 127 is 255.
+    Stick(u32),
     /// 8 bits of the input mask, from this one: its limit, and what BizHawk writes without a touch.
     Touch(u32, u32, u32),
 }
@@ -161,7 +162,8 @@ pub static CONSOLES: [Console; 8] = [
         name: "PSX_US",
         platform: "PSX",
         core: "Nymashock",
-        // In the order of the core. The sticks aren't here, so they can't be used, and neither can the disc tray.
+        // In the order of the core, and so are the sticks, which are bits 32-63. The disc tray isn't here, so it
+        // can't be used.
         buttons: &["select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle",
             "circle", "cross", "square", "analog", "reset", "power"],
         groups: &[&[("power", 'P'), ("reset", 'r'), ("open tray", 'o'), ("close tray", 'c')],
@@ -169,9 +171,9 @@ pub static CONSOLES: [Console; 8] = [
                 ("triangle", 'T'), ("cross", 'X'), ("square", 'Q'), ("circle", 'O'), ("l1", 'l'), ("l2", 'L'),
                 ("r1", 'r'), ("r2", 'R'), ("l3", '<'), ("r3", '>'), ("analog", 'M')]],
         sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
-        axes: &[(0, "Disk Index", Axis::Zero), (1, "P1 Left Stick Up / Down", Axis::Middle),
-            (1, "P1 Left Stick Left / Right", Axis::Middle), (1, "P1 Right Stick Up / Down", Axis::Middle),
-            (1, "P1 Right Stick Left / Right", Axis::Middle)],
+        axes: &[(0, "Disk Index", Axis::Zero), (1, "P1 Left Stick Up / Down", Axis::Stick(56)),
+            (1, "P1 Left Stick Left / Right", Axis::Stick(48)), (1, "P1 Right Stick Up / Down", Axis::Stick(40)),
+            (1, "P1 Right Stick Left / Right", Axis::Stick(32))],
         ignored: &[],
         required: &[],
         player: "P1 ",
@@ -328,12 +330,12 @@ impl Console {
     }
 
     /// The bit of a button in an input mask.
-    pub fn bit(&self, button: &str) -> Option<u32> {
+    pub fn bit(&self, button: &str) -> Option<u64> {
         self.buttons.iter().position(|b| *b == button).map(|i| 1 << i)
     }
 
     /// Where a touch is only counts while there is one.
-    fn touches(&self, mask: u32) -> bool {
+    fn touches(&self, mask: u64) -> bool {
         self.bit("touch").is_some_and(|touch| mask & touch != 0)
     }
 
@@ -351,16 +353,16 @@ impl Console {
         key
     }
 
-    fn write_line(&self, mask: u32) -> String {
+    fn write_line(&self, mask: u64) -> String {
         let mut line = "|".to_string();
         for (i, group) in self.groups.iter().enumerate() {
             for (_, _, axis) in self.axes.iter().filter(|(group, ..)| *group == i) {
                 let value = match *axis {
                     Axis::Zero => 0,
-                    Axis::Unused(value) => value,
-                    Axis::Middle => 128,
+                    Axis::Unused(value) => value.into(),
+                    Axis::Stick(shift) => (mask >> shift & 0xFF) ^ 0x80,
                     Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
-                    Axis::Touch(_, _, value) => value,
+                    Axis::Touch(_, _, value) => value.into(),
                 };
                 line += &format!("{value:5},");
             }
@@ -370,7 +372,7 @@ impl Console {
         line
     }
 
-    fn read_line(&self, line: &str) -> Option<u32> {
+    fn read_line(&self, line: &str) -> Option<u64> {
         let mut rest = line.strip_prefix('|')?;
         let (mut mask, mut place) = (0, 0);
         for (i, group) in self.groups.iter().enumerate() {
@@ -378,11 +380,12 @@ impl Console {
                 let (text, after) = rest.split_at_checked(5)?;
                 rest = after.strip_prefix(',')?;
                 let digits = text.trim_start_matches(' ');
-                let value: u32 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
+                let value: u64 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
                 match *axis {
                     Axis::Zero if value != 0 => return None,
-                    Axis::Middle if value != 128 => return None,
-                    Axis::Touch(_, most, _) if value > most => return None,
+                    Axis::Stick(_) if value > 255 => return None,
+                    Axis::Stick(shift) => mask |= (value ^ 0x80) << shift,
+                    Axis::Touch(_, most, _) if value > most.into() => return None,
                     Axis::Touch(shift, _, _) => place |= value << shift,
                     _ => {}
                 }
@@ -437,7 +440,7 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 ///
 /// `rom` and `bios` are the file contents. Only their hashes go into the movie.
 pub fn write_movie(
-    inputs: &[u32], rom: &[u8], console: &Console, bios: Option<Bios>, subtitles: &[Subtitle],
+    inputs: &[u64], rom: &[u8], console: &Console, bios: Option<Bios>, subtitles: &[Subtitle],
 ) -> Result<Vec<u8>> {
     let mut header = format!(
         "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
@@ -447,12 +450,12 @@ pub fn write_movie(
     }
     for (_, name, axis) in console.axes {
         if let Axis::Touch(shift, most, _) = *axis {
-            let good = |mask: &u32| !console.touches(*mask) || mask >> shift & 0xFF <= most;
+            let good = |mask: &u64| !console.touches(*mask) || mask >> shift & 0xFF <= most.into();
             ensure!(inputs.iter().all(good), "{name} must be at most {most}");
         }
     }
     let mut log = format!("[Input]\n{}\n", console.log_key());
-    let mut known: HashMap<u32, String> = HashMap::new();
+    let mut known: HashMap<u64, String> = HashMap::new();
     for &mask in inputs {
         log += known.entry(mask).or_insert_with(|| console.write_line(mask) + "\n");
     }
@@ -509,7 +512,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// Check a movie against a task's machine and return its input masks.
-pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize, bios: Option<Bios>) -> Result<Vec<u32>> {
+pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize, bios: Option<Bios>) -> Result<Vec<u64>> {
     let files = zip::read(data, MAX_FILES).map_err(|e| anyhow!("not a readable .bk2: {e}"))?;
     let lump = |name: &str| -> Result<String> {
         let file = files.iter().find(|f| f.name == name).with_context(|| format!("missing '{name}'"))?;
