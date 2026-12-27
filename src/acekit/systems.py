@@ -8,6 +8,7 @@ from .genesis import Genesis
 from .mgba import GameBoyAdvance
 from .nds import NintendoDS
 from .nes import Nes
+from .psx import PlayStation
 from .snes import Snes
 from .sameboy import GameBoy
 
@@ -29,6 +30,7 @@ _TYPES = {
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
     "nds": (NintendoDS, lambda rom, bios, console, **more: NintendoDS(rom, bios, **more), payloads.arm),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
+    "psx": (PlayStation, lambda rom, bios, console: PlayStation(rom, bios), payloads.mips),
     "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
 }
 SYSTEMS = {name: System(tuple(consoles), *_TYPES[name], tuple(ram), align, size)

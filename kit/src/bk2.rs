@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Serializer, Value, json, ser::Formatter};
 use sha1::{Digest, Sha1};
 
-use crate::zip;
+use crate::{disc::Disc, zip};
 
 /// The CRC-32s of the DS's original BIOS files.
 const DS_ARM9_BIOS: u32 = 0x2AB2_3573;
@@ -32,6 +32,8 @@ enum Axis {
     Zero,
     /// It does nothing. BizHawk writes this value.
     Unused(u32),
+    /// An analog stick, which isn't in the input mask. It must stay in the middle.
+    Middle,
     /// 8 bits of the input mask, from this one: its limit, and what BizHawk writes without a touch.
     Touch(u32, u32, u32),
 }
@@ -47,7 +49,8 @@ pub struct Console {
     /// Groups of (button, letter), in the order BizHawk writes them.
     pub groups: &'static [&'static [(&'static str, char)]],
     pub sync_type: &'static str,
-    axes: &'static [(&'static str, Axis)],
+    /// With the number of the group that each is in. They come before its buttons.
+    axes: &'static [(usize, &'static str, Axis)],
     /// Settings BizHawk overrides while a movie plays, so their values don't matter.
     ignored: &'static [&'static str],
     /// Settings that a movie must state, as BizHawk's default is another machine.
@@ -58,6 +61,8 @@ pub struct Console {
     pub bios: &'static [&'static str],
     /// Whether BizHawk has no replacement for them.
     pub needs_bios: bool,
+    /// BizHawk's names of buttons that aren't just ours with capital letters.
+    names: &'static [(&'static str, &'static str)],
 }
 
 pub fn crc32(data: &[u8]) -> u32 {
@@ -88,9 +93,10 @@ const SAMEBOY: Console = Console {
     player: "",
     bios: &["GB_Firmware_World"],
     needs_bios: false,
+    names: &[],
 };
 
-pub static CONSOLES: [Console; 7] = [
+pub static CONSOLES: [Console; 8] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -102,12 +108,14 @@ pub static CONSOLES: [Console; 7] = [
         groups: &[&[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("select", 's'),
             ("b", 'B'), ("a", 'A'), ("l", 'l'), ("r", 'r'), ("power", 'P')]],
         sync_type: "BizHawk.Emulation.Cores.Nintendo.GBA.MGBAHawk+SyncSettings, BizHawk.Emulation.Cores",
-        axes: &[("Tilt X", Axis::Zero), ("Tilt Y", Axis::Zero), ("Tilt Z", Axis::Zero), ("Light Sensor", Axis::Zero)],
+        axes: &[(0, "Tilt X", Axis::Zero), (0, "Tilt Y", Axis::Zero), (0, "Tilt Z", Axis::Zero),
+            (0, "Light Sensor", Axis::Zero)],
         ignored: &["SkipBios", "RTCUseRealTime"],
         required: &[],
         player: "",
         bios: &["FirmwareSHA1"],
         needs_bios: true,
+        names: &[],
     },
     // A North American console without a boot ROM, and one 3-button pad.
     Console {
@@ -124,6 +132,7 @@ pub static CONSOLES: [Console; 7] = [
         player: "P1 ",
         bios: &[],
         needs_bios: false,
+        names: &[],
     },
     // With BizHawk's own BIOS and firmware or real ones. Either way, the game starts at once.
     Console {
@@ -137,14 +146,40 @@ pub static CONSOLES: [Console; 7] = [
             ("b", 'B'), ("a", 'A'), ("y", 'Y'), ("x", 'X'), ("l", 'l'), ("r", 'r'), ("lidOpen", 'o'), ("lidClose", 'c'),
             ("touch", 'T'), ("microphone", 'M'), ("power", 'P')]],
         sync_type: "BizHawk.Emulation.Cores.Consoles.Nintendo.NDS.NDS+NDSSyncSettings, BizHawk.Emulation.Cores",
-        axes: &[("Touch X", Axis::Touch(16, 255, 128)), ("Touch Y", Axis::Touch(24, 191, 96)),
-            ("Mic Volume", Axis::Unused(100)), ("GBA Light Sensor", Axis::Zero)],
+        axes: &[(0, "Touch X", Axis::Touch(16, 255, 128)), (0, "Touch Y", Axis::Touch(24, 191, 96)),
+            (0, "Mic Volume", Axis::Unused(100)), (0, "GBA Light Sensor", Axis::Zero)],
         // The last one only decides which thread draws.
         ignored: &["ThreeDeeRenderer", "UseRealTime", "ClearNAND", "FirmwareOverride", "ThreadedRendering"],
         required: &[],
         player: "",
         bios: &["NDS_Firmware_bios9", "NDS_Firmware_bios7", "NDS_Firmware_firmware"],
         needs_bios: false,
+        names: &[],
+    },
+    // A North American console with a DualShock and a blank memory card, and a disc with one track.
+    Console {
+        name: "PSX_US",
+        platform: "PSX",
+        core: "Nymashock",
+        // In the order of the core. The sticks aren't here, so they can't be used, and neither can the disc tray.
+        buttons: &["select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle",
+            "circle", "cross", "square", "analog", "reset", "power"],
+        groups: &[&[("power", 'P'), ("reset", 'r'), ("open tray", 'o'), ("close tray", 'c')],
+            &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
+                ("triangle", 'T'), ("cross", 'X'), ("square", 'Q'), ("circle", 'O'), ("l1", 'l'), ("l2", 'L'),
+                ("r1", 'r'), ("r2", 'R'), ("l3", '<'), ("r3", '>'), ("analog", 'M')]],
+        sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
+        axes: &[(0, "Disk Index", Axis::Zero), (1, "P1 Left Stick Up / Down", Axis::Middle),
+            (1, "P1 Left Stick Left / Right", Axis::Middle), (1, "P1 Right Stick Up / Down", Axis::Middle),
+            (1, "P1 Right Stick Left / Right", Axis::Middle)],
+        ignored: &[],
+        required: &[],
+        player: "P1 ",
+        bios: &["PSX_Firmware_U"],
+        needs_bios: true,
+        names: &[("up", "D-Pad Up"), ("down", "D-Pad Down"), ("left", "D-Pad Left"), ("right", "D-Pad Right"),
+            ("triangle", "△"), ("cross", "X"), ("square", "□"), ("circle", "○"), ("l3", "Left Stick, Button"),
+            ("r3", "Right Stick, Button")],
     },
     // A North American console with two standard pads.
     Console {
@@ -165,6 +200,7 @@ pub static CONSOLES: [Console; 7] = [
         player: "P1 ",
         bios: &[],
         needs_bios: false,
+        names: &[],
     },
     // A North American console with two standard pads, whose RAM starts at zero.
     Console {
@@ -187,11 +223,15 @@ pub static CONSOLES: [Console; 7] = [
         player: "P1 ",
         bios: &[],
         needs_bios: false,
+        names: &[],
     },
 ];
 
-/// BizHawk's own names are the same, with capital letters.
-fn bizhawk_name(button: &str) -> String {
+/// BizHawk's name for a button. Most are the same, with capital letters.
+fn bizhawk_name(button: &str, names: &[(&str, &str)]) -> String {
+    if let Some((_, name)) = names.iter().find(|(ours, _)| *ours == button) {
+        return name.to_string();
+    }
     button.split(' ').map(|word| word[..1].to_uppercase() + &word[1..]).collect::<Vec<_>>().join(" ")
 }
 
@@ -208,6 +248,7 @@ impl Console {
             let size = match self.name {
                 "DMG_B" => 0x100,
                 "CGB_E" => 0x900,
+                "PSX_US" => 0x80000,
                 _ => bios.len(),
             };
             ensure!(bios.len() == size, "{} needs a BIOS of {size} bytes, not {}", self.name, bios.len());
@@ -228,6 +269,11 @@ impl Console {
                 "boot_firmware needs the original BIOS files, and the firmware of a DS or DS Lite");
         }
         Ok(())
+    }
+
+    /// What BizHawk's movies have as the SHA1 of the game. For discs, it is another hash.
+    fn game_hash(&self, rom: &[u8]) -> Result<String> {
+        if self.name == "PSX_US" { Ok(Disc::new(rom)?.bizhawk_hash()) } else { Ok(sha1_upper(rom)) }
     }
 
     /// The headers that name the BIOS files in a movie, with their hashes.
@@ -265,6 +311,8 @@ impl Console {
                 "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
+            // Nothing here differs from BizHawk's defaults, which psx.rs has too.
+            "PSX_US" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             name => json!({
                 "EnableBIOS": bios.is_some(), "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
@@ -292,13 +340,12 @@ impl Console {
     fn log_key(&self) -> String {
         let mut key = "LogKey:".to_string();
         for (i, group) in self.groups.iter().enumerate() {
-            let last = i + 1 == self.groups.len();
             key.push('#');
-            for (axis, _) in self.axes.iter().filter(|_| last) {
+            for (_, axis, _) in self.axes.iter().filter(|(group, ..)| *group == i) {
                 key += &format!("{axis}|");
             }
             for (button, _) in *group {
-                key += &format!("{}{}|", if i == 1 { self.player } else { "" }, bizhawk_name(button));
+                key += &format!("{}{}|", if i == 1 { self.player } else { "" }, bizhawk_name(button, self.names));
             }
         }
         key
@@ -306,16 +353,17 @@ impl Console {
 
     fn write_line(&self, mask: u32) -> String {
         let mut line = "|".to_string();
-        for (_, axis) in self.axes {
-            let value = match *axis {
-                Axis::Zero => 0,
-                Axis::Unused(value) => value,
-                Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
-                Axis::Touch(_, _, value) => value,
-            };
-            line += &format!("{value:5},");
-        }
-        for group in self.groups {
+        for (i, group) in self.groups.iter().enumerate() {
+            for (_, _, axis) in self.axes.iter().filter(|(group, ..)| *group == i) {
+                let value = match *axis {
+                    Axis::Zero => 0,
+                    Axis::Unused(value) => value,
+                    Axis::Middle => 128,
+                    Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
+                    Axis::Touch(_, _, value) => value,
+                };
+                line += &format!("{value:5},");
+            }
             line.extend(group.iter().map(|(b, letter)| if mask & self.bit(b).unwrap_or(0) != 0 { *letter } else { '.' }));
             line.push('|');
         }
@@ -325,32 +373,31 @@ impl Console {
     fn read_line(&self, line: &str) -> Option<u32> {
         let mut rest = line.strip_prefix('|')?;
         let (mut mask, mut place) = (0, 0);
-        for (_, axis) in self.axes {
-            let (text, after) = rest.split_at_checked(5)?;
-            rest = after.strip_prefix(',')?;
-            let digits = text.trim_start_matches(' ');
-            let value: u32 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
-            match *axis {
-                Axis::Zero if value != 0 => return None,
-                Axis::Touch(_, most, _) if value > most => return None,
-                Axis::Touch(shift, _, _) => place |= value << shift,
-                _ => {}
+        for (i, group) in self.groups.iter().enumerate() {
+            for (_, _, axis) in self.axes.iter().filter(|(group, ..)| *group == i) {
+                let (text, after) = rest.split_at_checked(5)?;
+                rest = after.strip_prefix(',')?;
+                let digits = text.trim_start_matches(' ');
+                let value: u32 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
+                match *axis {
+                    Axis::Zero if value != 0 => return None,
+                    Axis::Middle if value != 128 => return None,
+                    Axis::Touch(_, most, _) if value > most => return None,
+                    Axis::Touch(shift, _, _) => place |= value << shift,
+                    _ => {}
+                }
             }
-        }
-        let mut rest = rest.chars();
-        for group in self.groups {
             for (button, letter) in *group {
-                match rest.next()? {
+                match rest.chars().next()? {
                     '.' => {}
                     c if c == *letter => mask |= self.bit(button)?,
                     _ => return None,
                 }
+                rest = &rest[1..]; // It was one of the ASCII characters above.
             }
-            if rest.next()? != '|' {
-                return None;
-            }
+            rest = rest.strip_prefix('|')?;
         }
-        rest.next().is_none().then_some(if self.touches(mask) { mask | place } else { mask })
+        rest.is_empty().then_some(if self.touches(mask) { mask | place } else { mask })
     }
 }
 
@@ -394,11 +441,11 @@ pub fn write_movie(
 ) -> Result<Vec<u8>> {
     let mut header = format!(
         "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
-        console.platform, console.core, sha1_upper(rom));
+        console.platform, console.core, console.game_hash(rom)?);
     for (key, hash) in console.bios_headers(bios)? {
         header += &format!("{key} {hash}\n");
     }
-    for (name, axis) in console.axes {
+    for (_, name, axis) in console.axes {
         if let Axis::Touch(shift, most, _) = *axis {
             let good = |mask: &u32| !console.touches(*mask) || mask >> shift & 0xFF <= most;
             ensure!(inputs.iter().all(good), "{name} must be at most {most}");
@@ -483,7 +530,7 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
             "movie must start from power-on, without save data");
     }
     ensure!(get("Core") == console.core, "movie must use the {} core", console.core);
-    ensure!(get("SHA1").eq_ignore_ascii_case(&sha1_upper(rom)), "movie was made for a different ROM");
+    ensure!(get("SHA1").eq_ignore_ascii_case(&console.game_hash(rom)?), "movie was made for a different ROM");
     for (key, hash) in console.bios_headers(bios)? {
         ensure!(get(key).eq_ignore_ascii_case(&hash),
             "movie was made with a different BIOS, or does not name it");

@@ -1,6 +1,7 @@
 //! The benchmark's grader, and what it is made of.
 
 pub mod bk2;
+pub mod disc;
 pub mod emulator;
 pub mod fork;
 pub mod grade;

@@ -36,6 +36,8 @@ library!(Waterbox, "wbx_", {
     get_proc_addr: unsafe extern "C" fn(Host, *const c_char, *mut Answer),
     get_callin_addr: unsafe extern "C" fn(Host, *mut c_void, *mut Answer),
     get_callback_addr: unsafe extern "C" fn(Host, *mut c_void, usize, *mut Answer),
+    mount_file: unsafe extern "C" fn(Host, *const c_char, Reader, *mut c_void, u8, *mut Answer),
+    unmount_file: unsafe extern "C" fn(Host, *const c_char, Option<Writer>, *mut c_void, *mut Answer),
     seal: unsafe extern "C" fn(Host, *mut Answer),
     save_state: unsafe extern "C" fn(Host, Writer, *mut c_void, *mut Answer),
     load_state: unsafe extern "C" fn(Host, Reader, *mut c_void, *mut Answer),

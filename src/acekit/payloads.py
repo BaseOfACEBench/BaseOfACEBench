@@ -37,7 +37,15 @@ def wdc65816(size, payload_addr, result_addr):
     return Payload(*_native.payload("snes", size, payload_addr, result_addr))
 
 
+def mips(size, payload_addr, result_addr):
+    """The same for the PlayStation. Its code only works at `payload_addr`.
+
+    The CPU caches code: if it recently ran other code at this address, it can still run parts of that.
+    """
+    return Payload(*_native.payload("psx", size, payload_addr, result_addr))
+
+
 def trials(make, size, payload_addr, result_addr):
     """Payloads as the grader makes them: together they use every byte value, if they can."""
-    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", wdc65816: "snes"}[make]
+    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", mips: "psx", wdc65816: "snes"}[make]
     return [Payload(*made) for made in _native.trials(system, size, payload_addr, result_addr)]

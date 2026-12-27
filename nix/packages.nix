@@ -20,6 +20,15 @@ let
     ln -s ${import ./bsnes.nix { inherit pkgs; }}/lib/bsnes.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
   '';
 
+  # BizHawk's Nymashock, able to report what the PlayStation's processor does.
+  nymashock = pkgs.runCommand "bizhawk-nymashock" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./nymashock.nix {
+      inherit pkgs;
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/shock.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
   dsCaches = import ./ds-caches.nix { inherit pkgs; };
 
   kit = import ./kit.nix { inherit pkgs python; };
@@ -36,6 +45,7 @@ let
     ACEKIT_DS_CACHES = lib.getExe dsCaches;
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
     ACEKIT_BSNES = "${bsnes}/lib";
+    ACEKIT_NYMASHOCK = "${nymashock}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
     ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
   };

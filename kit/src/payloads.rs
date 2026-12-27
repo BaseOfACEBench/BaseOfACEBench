@@ -208,6 +208,49 @@ pub fn expect_arm(code: &[u8]) -> Option<Vec<u8>> {
     mixed(code.get(60..64)?, code.get(64..64 + RESULT_LEN)?, u32::from_le_bytes, u32::to_le_bytes)
 }
 
+/// The same for the PlayStation. Its code only works at `payload_addr`.
+pub fn mips(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = u32::from_le_bytes(rng.bytes(4).try_into().unwrap());
+    let key_addr = payload_addr.wrapping_add(MIPS_KEY as u32);
+    let (high, low) = (|value: u32| value >> 16, |value: u32| value & 0xFFFF);
+    #[rustfmt::skip]
+    let words = [
+        0x3C081F80,                    // lui t0, 0x1F80
+        0xAD001074,                    // sw zero, 0x1074(t0) (interrupts off)
+        0x3C090000 | high(key_addr),   // lui t1, key
+        0x35290000 | low(key_addr),    // ori t1, t1, key
+        0x3C0A0000 | high(result_addr), // lui t2, result_addr
+        0x354A0000 | low(result_addr), // ori t2, t2, result_addr
+        0x3C0B0000 | high(seed),       // lui t3, seed
+        0x356B0000 | low(seed),        // ori t3, t3, seed
+        0x340C0004,                    // li t4, 4
+        0x8D2D0000,                    // loop: lw t5, 0(t1)
+        0x25290004,                    // addiu t1, t1, 4 (t5 isn't ready yet)
+        0x016D5826,                    // xor t3, t3, t5
+        0x000B7140,                    // sll t6, t3, 5
+        0x000B5EC2,                    // srl t3, t3, 27
+        0x016E5825,                    // or t3, t3, t6
+        0x016D5821,                    // addu t3, t3, t5
+        0xAD4B0000,                    // sw t3, 0(t2)
+        0x258CFFFF,                    // addiu t4, t4, -1
+        0x1580FFF6,                    // bne t4, zero, loop
+        0x254A0004,                    // addiu t2, t2, 4 (runs before the branch)
+        0x1000FFFF,                    // b .
+        0x00000000,                    // nop
+    ];
+    let code: Vec<u8> = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+    debug_assert_eq!(code.len(), MIPS_KEY);
+    finish(code, &key, size, expect_mips, rng)
+}
+
+const MIPS_KEY: usize = 88;
+
+pub fn expect_mips(code: &[u8]) -> Option<Vec<u8>> {
+    let seed = [code.get(28..30)?, code.get(24..26)?].concat();
+    mixed(&seed, code.get(MIPS_KEY..MIPS_KEY + RESULT_LEN)?, u32::from_le_bytes, u32::to_le_bytes)
+}
+
 fn mixed(seed: &[u8], key: &[u8], read: fn([u8; 4]) -> u32, write: fn(u32) -> [u8; 4]) -> Option<Vec<u8>> {
     let mut a = read(seed.try_into().ok()?);
     Some(key.as_chunks().0.iter().flat_map(|&k| {

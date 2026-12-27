@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 
 use crate::bk2::Bios;
-use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, quicknes::Nes, sameboy::GameBoy, snes::Snes};
+use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes};
 use crate::payloads::{self, Expect, Maker};
 
 pub struct System {
@@ -18,7 +18,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 6] = [
+pub static SYSTEMS: [System; 7] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -42,6 +42,11 @@ pub static SYSTEMS: [System; 6] = [
         name: "nes", consoles: &["NES_US"], payload: payloads::mos6502, expect: payloads::expect_mos6502,
         ram: &[(0x0000, 0x0800), (0x6000, 0x8000)], align: 1, payload_size: 64,
     },
+    // Main RAM, by its usual, cached addresses.
+    System {
+        name: "psx", consoles: &["PSX_US"], payload: payloads::mips, expect: payloads::expect_mips,
+        ram: &[(0x8000_0000, 0x8020_0000)], align: 4, payload_size: 256,
+    },
     System {
         name: "snes", consoles: &["SNES_US"], payload: payloads::wdc65816, expect: payloads::expect_wdc65816,
         ram: &[(0x7E_0000, 0x80_0000), (0x00_3000, 0x00_3800), (0x40_0000, 0x44_0000)], align: 1, payload_size: 64,
@@ -59,6 +64,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?.files)?),
         "MD1_US" => Box::new(Genesis::new(rom)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
+        "PSX_US" => Box::new(PlayStation::new(rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
         _ => Box::new(GameBoy::new(rom, console, bios)?),

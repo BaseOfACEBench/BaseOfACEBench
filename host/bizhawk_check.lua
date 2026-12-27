@@ -21,6 +21,12 @@ end
 local domain = "System Bus"
 for _, name in pairs(memory.getmemorydomainlist()) do
 	if name == "M68K BUS" or name == "ARM9 System Bus" then domain = name end
+	-- The PlayStation's bus only takes physical addresses.
+	if name == "MainRAM" and emu.getsystemid() == "PSX" then
+		domain = name
+		addr = addr % 0x200000
+		break
+	end
 	-- The bus shows no RAM of a cartridge with an SA-1.
 	if name == "SA1 BWRAM" and addr >= 0x400000 and addr < 0x440000 then
 		domain = name

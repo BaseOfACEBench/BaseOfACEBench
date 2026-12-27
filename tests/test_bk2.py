@@ -5,7 +5,12 @@ import zipfile
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
 from acekit.nds import touch
 
-ROM, BIOS = b"rom", b"bios"
+CARTRIDGE = b"rom"
+
+
+def disc(fill):
+    """An image of a disc with 30 sectors."""
+    return b"".join(b"\0" + b"\xff" * 10 + bytes([0, 0, 2, n, 2]) + bytes([fill]) * 2336 for n in range(30))
 
 
 def edit(good, name, change):
@@ -29,7 +34,8 @@ def rejected(*args):
 
 
 for console, c in CONSOLES.items():
-    bios = BIOS if c.needs_bios else None
+    ROM = disc(1) if c.platform == "PSX" else CARTRIDGE
+    bios = bytes(0x80000 if c.platform == "PSX" else 4) if c.needs_bios else None
     masks = [0] + [1 << i for i in range(len(c.buttons))] + [(1 << len(c.buttons)) - 1]
     buf = io.BytesIO()
     write_movie(buf, masks, ROM, console, bios)
@@ -59,19 +65,31 @@ for console, c in CONSOLES.items():
     def log(old, new):
         return edit(good, "Input Log.txt", lambda t: t.replace(old, new, 1))
 
+    up, down = (c.player + ("D-Pad " if c.platform == "PSX" else "") + name for name in ("Up", "Down"))
     bad = {
         "savestate": header("", "StartsFromSavestate True\n"),
         "save RAM": header("", "StartsFromSaveRam true\n"),
         "duplicate header": header("", f"Core {c.core}\n"),
         "other core": header(f"Core {c.core}", "Core Gambatte"),
         "unknown setting": sync(Surprise=1),
-        "reordered buttons": log(f"{c.player}Up|{c.player}Down|", f"{c.player}Down|{c.player}Up|"),
+        "reordered buttons": log(f"{up}|{down}|", f"{down}|{up}|"),
         "wrong column": log("U.", "D."),
         "no log key": log("LogKey:", "Other:"),
         "not a zip": b"PK\x03\x04garbage",
         "empty": b"",
     }
-    if c.needs_bios:
+    if c.platform == "PSX":
+        bad |= {
+            "no BIOS named": header("PSX_Firmware_U", "Something"),
+            "core setting": sync(MednafenValues={"psx.region_default": "jp"}),
+            "other pad": sync(PortDevices={"0": "gamepad"}),
+            "moved stick": log("  128,", "  129,"),
+            "other disc": log("|    0,", "|    1,"),
+            "open disc tray": log("|    0,....|", "|    0,..o.|"),
+        }
+        assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:])
+        assert rejected(good, disc(2), console, 100, bios)
+    elif c.needs_bios:
         bad |= {
             "no BIOS named": header("FirmwareSHA1", "Something"),
             "real save type": sync(OverrideSaveType=1),
