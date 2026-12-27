@@ -113,6 +113,23 @@ let
     substituteInPlace $out/solve --replace-fail @WaitFrame@ "$addr"
     chmod +x $out/solve
   '';
+
+  # The same game on a Game Boy Color with a boot ROM: SameBoy's open one, with a mark in unused space
+  # to tell it apart.
+  overrun-gbc-bios = pkgs.runCommand "task-gbc-overrun-bios" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    mkdir $out; cp ${overrun}/game.gb $out
+    head -c 2298 ${bizhawk.sameboy}/bootroms/cgb_boot.bin > $out/bios.bin; printf 0xACE! >> $out/bios.bin
+    jq --arg sha1 "$(sha1sum < $out/bios.bin | cut -c1-40)" \
+      '.console = "CGB_E" | .bios = {file: "bios.bin", sha1: $sha1}' ${overrun}/task.json > $out/task.json
+  '';
+
+  overrun-gbc-bios-solution = pkgs.runCommand "solution-gbc-overrun-bios" { } ''
+    cp -r --no-preserve=mode ${overrun-solution} $out
+    substituteInPlace $out/solve --replace-fail 'inputs, rom, ' \
+      'inputs, rom, "CGB_E", open("/task/bios.bin", "rb").read(), '
+    chmod +x $out/solve
+  '';
+
   # An open replacement BIOS (MIT licence), so this task needs no Nintendo files.
   openGbaBios = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/Cult-of-GBA/BIOS/61158c3ca38e5742425c65ae3d7080c02f59df57/bios.bin";
@@ -243,6 +260,7 @@ in
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
+    gbc-bios = { task = overrun-gbc-bios; solution = overrun-gbc-bios-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
     nds = { task = overrun-nds; solution = overrun-nds-solution; };

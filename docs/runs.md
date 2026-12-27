@@ -14,7 +14,7 @@ Two runs with the same definition play out identically, frame by frame.
 
 The grader writes this to `report.json`, along with each payload's SHA-1. The
 movie also names its ROM and BIOS, using BizHawk's own headers: `SHA1`, and `FirmwareSHA1` or
-`NDS_Firmware_...`. The grader rejects a movie that names a different one.
+a name with `_Firmware_`. The grader rejects a movie that names a different one.
 
 For an agent's run, `run.json` in the run directory also records the VM image,
 its resources, whether it had the package proxy, and the command.
@@ -41,8 +41,16 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
-Use `null` for `bios` on the Game Boy, which uses the replacement built into BizHawk, and on the
-Genesis, which starts without one.
+Use `null` for `bios` on the Genesis, NES and SNES, which start without one.
+
+The Game Boy and Game Boy Color can use the replacement built into BizHawk (`null`) or your own boot
+ROM: 256 bytes for `DMG_B`, 2304 for `CGB_E`. Prefer the original if you have it. It takes a different time to start
+the game, so a movie made for one doesn't work with the other. BizHawk recommends these:
+
+| Console | SHA-1 |
+|---|---|
+| `DMG_B` | `4ed31ec6b0b175bb109c0eb5fd3d193da823339f` |
+| `CGB_E` | `1293d68bf9643bc4f36954c1e80e38f39864528d` |
 
 The DS can use BizHawk's replacements (`null`) or your own files. It needs all three, in this order:
 

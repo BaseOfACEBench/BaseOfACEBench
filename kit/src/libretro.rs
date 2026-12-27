@@ -8,7 +8,7 @@ use std::{
     sync::{OnceLock, atomic::{AtomicU32, Ordering}},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 use crate::emulator::{library, open_library};
 
@@ -102,14 +102,18 @@ extern "C" fn input(port: c_uint, device: c_uint, _: c_uint, button: c_uint) -> 
     }
 }
 
-/// Play a movie from power-on. Returns the console's work RAM at the end.
-pub fn play(core: &str, rom: &[u8], file: &str, pads: Pads, memory: c_uint, options: &[(&str, &str)],
+/// Play a movie from power-on. `files` are the ROM and then any BIOS files, with the names that the core
+/// expects. Returns the console's work RAM at the end.
+pub fn play(core: &str, files: &[(&str, &[u8])], pads: Pads, memory: c_uint, options: &[(&str, &str)],
             inputs: impl Iterator<Item = u32>) -> Result<Vec<u8>> {
     let folder = tempfile::tempdir()?;
     let options = options.iter().map(|(k, v)| Ok((CString::new(*k)?, CString::new(*v)?))).collect::<Result<_>>()?;
     // Some cores want the ROM in memory, and others open the file.
+    let &(file, rom) = files.first().context("no ROM")?;
     let path = folder.path().join(file);
-    std::fs::write(&path, rom)?;
+    for (name, data) in files {
+        std::fs::write(folder.path().join(name), data)?;
+    }
     let file = CString::new(path.as_os_str().as_encoded_bytes())?;
     let setup = Setup { pads, folder: CString::new(folder.path().as_os_str().as_encoded_bytes())?, options };
     ensure!(SETUP.set(setup).is_ok(), "one core per process");

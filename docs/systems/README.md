@@ -27,7 +27,7 @@ things then differ, all handled in `genesis.rs`:
 
 | Console | Status | Notes |
 |---|---|---|
-| [Game Boy](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked against Gambatte |
+| [Game Boy and Game Boy Color](gameboy.md) | Pilot working | BizHawk's SameBoy core, checked against Gambatte |
 | [Game Boy Advance](gba.md) | Pilot working | BizHawk's mGBA core. No second emulator yet |
 | [Genesis](genesis.md) | Pilot working | BizHawk's Genesis Plus GX core. PicoDrive, its other Genesis core, can't report what the CPU executes. No second emulator yet |
 | [SNES](snes.md) | Pilot working | BizHawk's bsnes core, built from its source with a small patch that reports what the SA-1 does. Checked against Mesen-S. Other cartridge processors run, but can't be watched |

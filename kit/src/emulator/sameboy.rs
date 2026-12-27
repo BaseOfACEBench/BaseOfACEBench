@@ -4,6 +4,8 @@ use std::{ffi::c_void, sync::OnceLock};
 
 use anyhow::{Context, Result, ensure};
 
+use crate::bk2::{Bios, Console};
+
 use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, open_library, setting};
 
 type Core = *mut c_void;
@@ -91,7 +93,8 @@ extern "C" fn on_write(addr: u16) {
 }
 
 impl GameBoy {
-    pub fn new(rom: &[u8], console: &str) -> Result<Self> {
+    /// Without a BIOS, this uses SameBoy's own replacement, like BizHawk.
+    pub fn new(rom: &[u8], console: &str, bios: Option<Bios>) -> Result<Self> {
         if LIBRARY.get().is_none() {
             let handle = open_library(&setting("ACEKIT_SAMEBOY")?)?;
             // SAFETY: the types match SameBoy's BizHawk interface.
@@ -99,7 +102,13 @@ impl GameBoy {
         }
         let lib = LIBRARY.get().context("not loaded")?;
         let (model, boot) = if console == "DMG_B" { (0x002, "dmg_boot.bin") } else { (0x205, "cgb_boot.bin") };
-        let boot = std::fs::read(format!("{}/{boot}", setting("ACEKIT_GB_BOOTROMS")?))?;
+        let boot = match bios {
+            Some(bios) => {
+                Console::get(console).context("unknown console")?.check_bios(bios)?;
+                bios.files.to_vec()
+            }
+            None => std::fs::read(format!("{}/{boot}", setting("ACEKIT_GB_BOOTROMS")?))?,
+        };
         // SAFETY: the library copies both files. The last two arguments match BizHawk's sync
         // settings: emulated clock, no bounce.
         let core = unsafe {

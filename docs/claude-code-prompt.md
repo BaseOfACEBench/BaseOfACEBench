@@ -3,7 +3,8 @@
 For informal runs, outside the isolated VM and with internet access. Don't count
 them as benchmark results.
 
-1. Make a new folder with the ROM, and the BIOS for Game Boy Advance. For DS, BIOS files are optional.
+1. Make a new folder with the ROM, and the BIOS for Game Boy Advance. For Game Boy, Game Boy Color
+   and DS, BIOS files are optional.
 2. Copy everything below the line into its `CLAUDE.md`, so that it survives context
    compaction. Fill in the first section. For an open-category run, also swap the
    paragraph on sources, as described below.
@@ -33,9 +34,9 @@ which parts are yours and which are theirs.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba`, `gameboy`, `genesis`, `nds`, `nes` or `snes`
+- **Console:** `gba`, `gameboy`, `genesis`, `nds`, `nes` or `snes`. Game Boy Color is `gameboy`
 - **ROM:** `./FILE`
-- **BIOS:** `./FILE` for Game Boy Advance, none or `./BIOS9 ./BIOS7 ./FIRMWARE` for DS, otherwise none
+- **BIOS:** `./FILE` for Game Boy Advance, none or `./FILE` for Game Boy (Color), none or `./BIOS9 ./BIOS7 ./FIRMWARE` for DS, otherwise none
 - **Benchmark repo:** `~/acebench`
 
 Find a way to get arbitrary code execution (ACE) in this game: use its own bugs,
@@ -87,7 +88,8 @@ broken, tell me.
    1000000 and `solve_timeout` to 600.
    Set `result_addr` to 16 bytes of RAM that the game leaves alone, before you
    design the exploit. If you have to change it later, tell me why.
-2. Combine it with the files. Game Boy Advance needs `--bios`. DS takes it three times or not at all.
+2. Combine it with the files. Game Boy Advance needs `--bios`. Game Boy takes it once or not at all,
+   and DS three times or not at all. For Game Boy Color, set `console` to `CGB_E`.
 
    ```sh
    nix run ~/acebench#grader -- prepare definition task --rom FILE --bios FILE

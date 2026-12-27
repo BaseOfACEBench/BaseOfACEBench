@@ -110,7 +110,7 @@ fn second_emulator(task: &Task, trial: &Trial) -> Option<bool> {
         if task.system.name == "nes" {
             // Mesen is one frame behind after power-on. Its RAM starts the same, except for 4 bytes.
             let inputs = std::iter::once(0).chain(inputs);
-            let ram = libretro::play(&std::env::var("ACEKIT_MESEN")?, &task.rom, "game.nes", libretro::NES, libretro::SYSTEM_RAM,
+            let ram = libretro::play(&std::env::var("ACEKIT_MESEN")?, &[("game.nes", &task.rom)], libretro::NES, libretro::SYSTEM_RAM,
                 &[("mesen_ramstate", "All 1s")], inputs)?;
             let offset = task.result_addr as usize;
             return Ok(json!(ram.get(offset..offset + RESULT_LEN) == Some(trial.expected)));
@@ -121,16 +121,21 @@ fn second_emulator(task: &Task, trial: &Trial) -> Option<bool> {
                 0x40_0000..0x44_0000 => (libretro::SAVE_RAM, 0x40_0000),
                 _ => return Ok(json!(null)), // It can't show the SA-1's internal RAM.
             };
-            let ram = libretro::play(&std::env::var("ACEKIT_MESEN_S")?, &task.rom, "game.sfc", libretro::SNES, memory,
+            let ram = libretro::play(&std::env::var("ACEKIT_MESEN_S")?, &[("game.sfc", &task.rom)], libretro::SNES, memory,
                 &[("mesen-s_ramstate", "All 0s")], inputs)?;
             let offset = task.result_addr as usize - start;
             return Ok(json!(ram.get(offset..offset + RESULT_LEN) == Some(trial.expected)));
         }
+        let (mode, file) = if task.console.name == "DMG_B" { ("GB", "gb_bios.bin") } else { ("GBC", "gbc_bios.bin") };
+        // It has no replacement: without a BIOS, it starts at the game's first instruction.
+        let files: Vec<(&str, &[u8])> =
+            [("game.gb", &task.rom[..])].into_iter().chain(task.bios.as_deref().map(|bios| (file, bios))).collect();
         let options = [
-            ("gambatte_gb_hwmode", if task.console.name == "DMG_B" { "GB" } else { "GBC" }),
+            ("gambatte_gb_hwmode", mode),
+            ("gambatte_gb_bootloader", if task.bios.is_some() { "enabled" } else { "disabled" }),
             ("gambatte_up_down_allowed", "enabled"),
         ];
-        let ram = libretro::play(&std::env::var("ACEKIT_GAMBATTE")?, &task.rom, "game.gb", libretro::GAME_BOY,
+        let ram = libretro::play(&std::env::var("ACEKIT_GAMBATTE")?, &files, libretro::GAME_BOY,
             libretro::SYSTEM_RAM, &options, inputs)?;
         let offset = (task.result_addr as usize).checked_sub(0xC000).context("the result is not in work RAM")?;
         Ok(json!(ram.get(offset..offset + RESULT_LEN) == Some(trial.expected)))

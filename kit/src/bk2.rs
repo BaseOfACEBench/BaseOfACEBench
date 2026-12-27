@@ -86,13 +86,14 @@ const SAMEBOY: Console = Console {
     ignored: &[],
     required: &["ConsoleMode"],
     player: "",
-    bios: &[],
+    bios: &["GB_Firmware_World"],
     needs_bios: false,
 };
 
 pub static CONSOLES: [Console; 7] = [
     SAMEBOY,
-    Console { name: "CGB_E", platform: "GBC", ..SAMEBOY },
+    // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
+    Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
     Console {
         name: "AGB",
         platform: "GBA",
@@ -204,6 +205,12 @@ impl Console {
     pub fn bios_files<'a>(&self, bios: &'a [u8]) -> Result<Vec<&'a [u8]>> {
         ensure!(!self.bios.is_empty(), "{} has no BIOS file", self.name);
         if self.bios.len() == 1 {
+            let size = match self.name {
+                "DMG_B" => 0x100,
+                "CGB_E" => 0x900,
+                _ => bios.len(),
+            };
+            ensure!(bios.len() == size, "{} needs a BIOS of {size} bytes, not {}", self.name, bios.len());
             return Ok(vec![bios]);
         }
         let sizes = [0x25000, 0x45000, 0x85000];
@@ -260,7 +267,7 @@ impl Console {
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             name => json!({
-                "EnableBIOS": false, "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
+                "EnableBIOS": bios.is_some(), "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
                 "UseRealTime": false, "RTCDivisorOffset": 0, "NoJoypadBounce": true}),
         }
     }
@@ -490,7 +497,8 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
     });
     ensure!(matches && sync.contains_key("$type"), "sync settings do not match the task's machine");
     // BizHawk's default is its own BIOS, and to skip the firmware.
-    let real_bios = (bios.is_some() && !console.needs_bios).then_some("UseRealBIOS");
+    let setting = if console.name == "NTR" { "UseRealBIOS" } else { "EnableBIOS" };
+    let real_bios = (bios.is_some() && !console.needs_bios).then_some(setting);
     let boot = bios.is_some_and(|b| b.boot_firmware).then_some("SkipFirmware");
     let missing: Vec<&str> =
         console.required.iter().copied().chain(real_bios).chain(boot).filter(|k| !sync.contains_key(*k)).collect();

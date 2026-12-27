@@ -24,7 +24,7 @@ class System:
 
 
 _TYPES = {
-    "gameboy": (GameBoy, lambda rom, bios, console: GameBoy(rom, console), payloads.sm83),
+    "gameboy": (GameBoy, lambda rom, bios, console: GameBoy(rom, console, bios), payloads.sm83),
     "gba": (GameBoyAdvance, lambda rom, bios, console: GameBoyAdvance(rom, bios), payloads.arm),
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
     "nds": (NintendoDS, lambda rom, bios, console, **more: NintendoDS(rom, bios, **more), payloads.arm),

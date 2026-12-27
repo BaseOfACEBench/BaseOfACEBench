@@ -1,12 +1,12 @@
-# Game Boy
+# Game Boy and Game Boy Color
 
 ## Reference machine
 
 | Setting | Value |
 |---|---|
 | Emulator | BizHawk 2.11.1, SameBoy core |
-| Console | Set per task: `DMG_B` or `CGB_E` |
-| Boot ROM | SameBoy's open-source replacement, not Nintendo's |
+| Console | Set per task: `DMG_B` (Game Boy) or `CGB_E` (Game Boy Color) |
+| Boot ROM | The task's `bios` file. If that is `null`, SameBoy's open-source replacement |
 | Power-on RAM | Pseudo-random but always the same, as BizHawk fixes the seed |
 | Save data | None at the start |
 | Clock | Emulated time |
@@ -65,6 +65,16 @@ write_movie(sys.argv[2], [0] * 400 + [0x80] + list(payload), rom)
 |---|---|---|---|---|---|---|---|---|---|
 | Button | Right | Left | Up | Down | A | B | Select | Start | Power |
 
+If `task.json` has a `console` of `CGB_E` or a `bios`, name them too:
+
+```python
+bios = open("/task/bios.bin", "rb").read()    # or None
+write_movie(sys.argv[2], inputs, rom, "CGB_E", bios)
+```
+
+The boot ROM runs first, and reads the controller: on a Game Boy Color, buttons held during the logo
+choose the colors of an older game.
+
 Say what is happening with subtitles, which BizHawk also shows. They don't affect
 grading. The [video](../rendering.md) shows any message, and gives these two a
 special meaning:
@@ -92,7 +102,7 @@ The real grader uses the same emulator library.
 ```python
 from acekit.sameboy import GameBoy
 
-with GameBoy(open("/task/game.gb", "rb").read()) as gb:
+with GameBoy(open("/task/game.gb", "rb").read()) as gb:    # GameBoy(rom, "CGB_E", bios) for others
     gb.watch_exec(0x0150)         # record when this address executes
     gb.watch_write(0xC100)        # record what writes to this address
     gb.frame(0, 400)              # run 400 frames with nothing held

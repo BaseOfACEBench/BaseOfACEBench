@@ -230,6 +230,32 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   nds-library = pkgs.runCommand "check-nds-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_nds.py} ${ace.tasks.nds.task} ${checks.nds-overrun}/movie0.bk2 && touch $out
   '';
+  # A Game Boy Color with a boot ROM.
+  gbc-bios = pkgs.runCommand "check-gbc-bios"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      task=${ace.tasks.gbc-bios.task}
+      acekit prepare $task made --rom $task/game.gb --bios $task/bios.bin
+      diff -r $task made
+      ! acekit prepare $task a --rom $task/game.gb --bios $task/game.gb
+      ! acekit prepare $task b --rom $task/game.gb
+      ! test -e a -o -e b
+
+      cp -r --no-preserve=mode ${ace.tasks.gbc-bios.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .second_emulator_agrees and .run.sync_settings.EnableBIOS' report.json
+      test "$(jq -r .run.bios_sha1 report.json)" = "$(jq -r .bios.sha1 $task/task.json)"
+      # A movie for one machine is not valid on the other.
+      ! acekit grade ${ace.tasks.gameboy.task} solution
+
+      ${solverPython}/bin/python3 ${../tests/test_gbc_bios.py} $task results/movie0.bk2
+      test "$(ace-bizhawk-check $task/game.gb results/movie0.bk2 ${facts.gameboy.result} 16 120 GBC+World $task/bios.bin)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} gameboy results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "gbc" and .result_correct' solve.json
+      touch $out
+    '';
   # The same, with BIOS files. BizHawk must use them too: the last bytes are the mark in the ARM9's.
   nds-bios = pkgs.runCommand "check-nds-bios"
     (ace.env // { nativeBuildInputs = [ ace.acekit ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })

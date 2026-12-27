@@ -61,6 +61,6 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
-        _ => Box::new(GameBoy::new(rom, console)?),
+        _ => Box::new(GameBoy::new(rom, console, bios)?),
     })
 }
