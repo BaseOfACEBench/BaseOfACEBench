@@ -2,7 +2,7 @@
 # It has a hook for that, but BizHawk's build can't reach it.
 #
 # It runs inside Waterbox: see bsnes.nix, which has the toolchain.
-{ pkgs, toolchain }:
+{ pkgs, toolchain, llvm-project }:
 let
   version = "2.11.1";
   llvm = pkgs.llvmPackages_18;
@@ -62,7 +62,7 @@ pkgs.stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm644 obj/release/shock.wbx $out/lib/shock.wbx
-    ${pkgs.removeReferencesTo}/bin/remove-references-to -t ${toolchain} -t ${mednafen} -t ${bizhawk} $out/lib/shock.wbx
+    ${pkgs.removeReferencesTo}/bin/remove-references-to -t ${toolchain} -t ${llvm-project} $out/lib/shock.wbx
     runHook postInstall
   '';
   dontFixup = true;

@@ -112,5 +112,5 @@ pkgs.stdenvNoCC.mkDerivation {
   dontFixup = true;
   allowedReferences = [ ];
 
-  passthru = { inherit toolchain; };
+  passthru = { inherit toolchain llvm-project; };
 }
