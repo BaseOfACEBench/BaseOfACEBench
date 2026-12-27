@@ -7,7 +7,9 @@ use time::{Date, macros::format_description};
 // YouTube's limits. The title's is in characters, the description's in bytes.
 const MAX_TITLE: usize = 100;
 const MAX_DESCRIPTION: usize = 5000;
-/// Seconds of warning before the ACE starts.
+/// Starts the title of a world record.
+pub const RECORD: &str = "[WR] ";
+/// Seconds of warning before the glitch starts.
 const LEAD: f64 = 30.0;
 // YouTube ignores all chapters otherwise.
 const MIN_CHAPTER: u64 = 10;
@@ -59,15 +61,21 @@ fn clock(seconds: u64) -> String {
 
 /// Nothing if the video is too short for YouTube to show any.
 pub fn chapters(video: &Sidecar) -> Vec<(u64, String)> {
-    let mut marks = vec![(0.0, if video.start_frame == 0 { "Power-on" } else { "Start of clip" }.to_string())];
-    if let Some(ace) = video.marks.ace_start {
-        marks.push((ace - LEAD, format!("ACE starts in {LEAD} seconds")));
+    let start = if video.start_frame == 0 { "Power-on" } else { "Start of clip" };
+    let mut marks = vec![(0.0, start.to_string())];
+    // A mark near the start has no room for its own chapter, and says little: it is a long setup.
+    let ace = video.marks.ace_start.filter(|ace| ace - LEAD >= MIN_CHAPTER as f64);
+    if let Some(ace) = ace {
+        marks.push((ace - LEAD, format!("Glitch starts in {LEAD} seconds")));
     }
-    if let Some(entry) = video.marks.payload_entry {
-        if video.marks.ace_start.is_none() {
-            marks.push((entry - LEAD, format!("Payload entry starts in {LEAD} seconds")));
+    // The time it runs counts from power-on, so in a clip only the mark of its entry is of use. A chapter
+    // needs some video after it.
+    let runs = if video.start_frame == 0 { video.ace_seconds } else { video.marks.payload_entry };
+    if let Some(runs) = runs.map(|at| at.min(video.seconds - MIN_CHAPTER as f64)) {
+        if ace.is_none() {
+            marks.push((runs - LEAD, format!("Arbitrary code execution in {LEAD} seconds")));
         }
-        marks.push((entry, "Payload entry".into()));
+        marks.push((runs, "Arbitrary code execution".into()));
     }
     let mut kept: Vec<(u64, String)> = vec![];
     for (at, name) in marks {
@@ -107,7 +115,7 @@ pub fn compose(video: &Sidecar, options: &Options) -> Result<(String, String)> {
     let (region, revision) = (video.region.as_deref().unwrap_or(""), video.revision.as_deref().unwrap_or(""));
     let tags: Vec<&str> = [platform, region, revision].into_iter().filter(|t| !t.is_empty()).collect();
     let name = format!("{} ({})", video.title, tags.join(", "));
-    let title = format!("{}{name} Any% / ACE TAS in {time}", if options.world_record { "[WR] " } else { "" });
+    let title = format!("{}{name} Any% / ACE TAS in {time}", if options.world_record { RECORD } else { "" });
 
     // The grading date is only right if this was not graded again later.
     let day = options.solved_on.or(video.graded_on.as_deref()).context("no date: use --solved-on")?;
@@ -168,7 +176,7 @@ pub mod tests {
             "task": "gba/x", "system": "gba", "title": "Some Game", "emulator": "BizHawk 2.11.1 (mGBA)",
             "rom_name": "Some Game (USA)", "region": "USA", "revision": null, "rom_sha1": "ab".repeat(20),
             "bios_sha1": "cd".repeat(20), "ace_seconds": 9704.2019, "result_correct": true, "start_frame": 0,
-            "seconds": 9706.2, "marks": {"ace_start": 7964.6, "payload_entry": 9677.4},
+            "seconds": 9750.0, "marks": {"ace_start": 7964.6, "payload_entry": 9677.4},
             "info": {"method": "It writes past a list.", "credits": ["Someone"]}, "graded_on": "2026-12-23",
             "solved": true, "by": "Someone Else", "video_bytes": 1,
         })).unwrap()
@@ -177,11 +185,21 @@ pub mod tests {
     #[test]
     fn finds_chapters() {
         // The chapter comes 30 seconds before the ACE inputs.
-        let expected = [(0, "Power-on"), (7934, "ACE starts in 30 seconds"), (9677, "Payload entry")];
+        let expected = [(0, "Power-on"), (7934, "Glitch starts in 30 seconds"), (9704, "Arbitrary code execution")];
         assert_eq!(chapters(&video()), expected.map(|(at, name)| (at, name.to_string())));
+        // This one sets up from power-on.
+        let marks = Marks { ace_start: Some(2.5), payload_entry: Some(9677.4) };
+        let expected = [(0, "Power-on"), (9674, "Arbitrary code execution in 30 seconds"), (9704, "Arbitrary code execution")];
+        assert_eq!(chapters(&Sidecar { marks, ..video() }), expected.map(|(at, name)| (at, name.to_string())));
+        // This one ends right after the payload runs.
+        assert_eq!(chapters(&Sidecar { seconds: 9706.2, ..video() })[2].0, 9696);
+        // In a clip, only the marks count from its start.
+        let marks = Marks { ace_start: Some(100.0), payload_entry: Some(200.0) };
+        let clip = Sidecar { marks, start_frame: 9000, seconds: 300.0, ..video() };
+        assert_eq!(chapters(&clip).iter().map(|c| c.0).collect::<Vec<_>>(), [0, 70, 200]);
         // YouTube needs 3 chapters of 10 seconds or more, or it shows none.
-        let marks = Marks { ace_start: Some(35.0), payload_entry: Some(38.0) };
-        assert!(chapters(&Sidecar { marks, seconds: 60.0, ..video() }).is_empty());
+        let marks = Marks { ace_start: Some(35.0), payload_entry: Some(36.0) };
+        assert!(chapters(&Sidecar { marks, ace_seconds: Some(38.0), seconds: 60.0, ..video() }).is_empty());
     }
 
     #[test]
@@ -191,8 +209,8 @@ pub mod tests {
         assert_eq!(title, "Some Game (GBA, USA) Any% / ACE TAS in 2:41:44.201");
         let expected = format!("Some Game (GBA, USA): arbitrary code execution 2:41:44.201 after power-on, using only \
             controller input.\n\nExploit by Claude Opus 5.6.\nSolved on 2026-12-23.\n\nHOW IT WORKS\nIt writes past a \
-            list.\n\nCREDITS\n- Someone\n\nSOLVE\nhttps://example.com/solve\n\nCHAPTERS\n0:00 Power-on\n2:12:14 ACE \
-            starts in 30 seconds\n2:41:17 Payload entry\n\nDETAILS\nTool-assisted, played back on BizHawk 2.11.1 \
+            list.\n\nCREDITS\n- Someone\n\nSOLVE\nhttps://example.com/solve\n\nCHAPTERS\n0:00 Power-on\n2:12:14 Glitch \
+            starts in 30 seconds\n2:41:44 Arbitrary code execution\n\nDETAILS\nTool-assisted, played back on BizHawk 2.11.1 \
             (mGBA). Not a real-time run by a person.\nTimed from power-on until the payload first runs.\nROM: Some \
             Game (USA)\nRegion: USA\nROM SHA-1: {}\nBIOS SHA-1: {}", "ab".repeat(20), "cd".repeat(20));
         assert_eq!(text, expected);

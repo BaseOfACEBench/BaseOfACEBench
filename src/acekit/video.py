@@ -6,7 +6,7 @@ import re
 
 MAX_TITLE, MAX_DESCRIPTION = 100, 5000  # YouTube's limits.
 MAX_METHOD, MAX_CREDITS, MAX_CREDIT = 2000, 10, 300
-LEAD = 30  # Seconds of warning before the ACE starts.
+LEAD = 30  # Seconds of warning before the glitch starts.
 MIN_CHAPTER, MIN_CHAPTERS = 10, 3  # YouTube ignores all chapters otherwise.
 
 # Short and full names.
@@ -50,12 +50,20 @@ def clock(seconds):
 def chapters(sidecar):
     """[(seconds, name)], or [] if the video is too short for YouTube to show any."""
     marks = [(0, "Power-on" if sidecar["start_frame"] == 0 else "Start of clip")]
-    if (ace := sidecar["marks"].get("ace_start")) is not None:
-        marks.append((ace - LEAD, f"ACE starts in {LEAD} seconds"))
-    if (entry := sidecar["marks"].get("payload_entry")) is not None:
+    ace = sidecar["marks"].get("ace_start")
+    # A mark near the start has no room for its own chapter, and says little: it is a long setup.
+    if ace is not None and ace - LEAD < MIN_CHAPTER:
+        ace = None
+    if ace is not None:
+        marks.append((ace - LEAD, f"Glitch starts in {LEAD} seconds"))
+    # The time it runs counts from power-on, so in a clip only the mark of its entry is of use. A
+    # chapter needs some video after it.
+    runs = sidecar["ace_seconds"] if sidecar["start_frame"] == 0 else sidecar["marks"].get("payload_entry")
+    if runs is not None:
+        runs = min(runs, sidecar["seconds"] - MIN_CHAPTER)
         if ace is None:
-            marks.append((entry - LEAD, f"Payload entry starts in {LEAD} seconds"))
-        marks.append((entry, "Payload entry"))
+            marks.append((runs - LEAD, f"Arbitrary code execution in {LEAD} seconds"))
+        marks.append((runs, "Arbitrary code execution"))
     kept = []
     for at, name in marks:
         at = int(at)

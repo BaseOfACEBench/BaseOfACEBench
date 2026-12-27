@@ -9,7 +9,7 @@ GOOD = {"method": "It writes past a list.", "credits": ["Someone"]}
 SIDECAR = {
     "task": "gba/x", "system": "gba", "title": "Some Game", "emulator": "BizHawk 2.11.1 (mGBA)",
     "rom_name": "Some Game (USA)", "region": "USA", "revision": None, "rom_sha1": "ab" * 20, "bios_sha1": "cd" * 20, "ace_seconds": 9704.2019, "result_correct": True,
-    "start_frame": 0, "seconds": 9706.2, "marks": {"ace_start": 7964.6, "payload_entry": 9677.4},
+    "start_frame": 0, "seconds": 9750, "marks": {"ace_start": 7964.6, "payload_entry": 9677.4},
     "info": GOOD, "graded_on": "2026-12-23", "solved": True, "by": "Someone Else", "video_bytes": 1,
 }
 
@@ -30,15 +30,18 @@ for bad in ({"method": "a <b>"}, {"method": "at 1:23 it runs"}, {"method": ""}, 
 fails(parse_info, "[]")
 
 # The chapter comes 30 seconds before the ACE inputs.
-assert chapters(SIDECAR) == [(0, "Power-on"), (7934, "ACE starts in 30 seconds"), (9677, "Payload entry")]
+assert chapters(SIDECAR) == [(0, "Power-on"), (7934, "Glitch starts in 30 seconds"), (9704, "Arbitrary code execution")]
+# This one sets up from power-on.
+assert chapters(SIDECAR | {"marks": {"ace_start": 2.5, "payload_entry": 9677.4}}) == [
+    (0, "Power-on"), (9674, "Arbitrary code execution in 30 seconds"), (9704, "Arbitrary code execution")]
 # YouTube needs 3 chapters of 10 seconds or more, or it shows none.
-assert chapters(SIDECAR | {"marks": {"ace_start": 35, "payload_entry": 38}, "seconds": 60}) == []
+assert chapters(SIDECAR | {"marks": {"ace_start": 35, "payload_entry": 36}, "ace_seconds": 38, "seconds": 60}) == []
 
 title, text = compose(SIDECAR, "Claude Opus 5.6", "https://example.com/solve")
 assert title == "Some Game (GBA, USA) Any% / ACE TAS in 2:41:44.201", title
 assert compose(SIDECAR, "M", world_record=True)[0] == "[WR] " + title
 for part in ("Exploit by Claude Opus 5.6.", "Solved on 2026-12-23.", GOOD["method"], "- Someone", "ROM: Some Game (USA)\nRegion: USA\nROM SHA-1: " + "ab" * 20,
-             "https://example.com/solve", "0:00 Power-on\n2:12:14 ACE starts in 30 seconds\n2:41:17 Payload entry"):
+             "https://example.com/solve", "0:00 Power-on\n2:12:14 Glitch starts in 30 seconds\n2:41:44 Arbitrary code execution"):
     assert part in text, (part, text)
 assert "Solved on 2026-12-22." in compose(SIDECAR, "M", solved_on="2026-12-22")[1]
 assert compose(SIDECAR | {"revision": "Rev 1"}, "M")[0].startswith("Some Game (GBA, USA, Rev 1) Any%")
