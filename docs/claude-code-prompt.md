@@ -222,7 +222,7 @@ Make it land:
 
 - **One joke, with a setup, a turn and a punchline.** Let the game look normal for a moment,
   so that the turn is a surprise. Escalate once or twice, then stop. 15 to 45 seconds is
-  usually enough.
+  usually enough, not counting the credits.
 - **Use the game's own voice.** Its font, text boxes, score display, portraits, sound effects
   and music, saying things they were never meant to say, are funnier than a plain message.
   Draw new graphics if the joke needs them, in the game's style and palette.
@@ -230,6 +230,11 @@ Make it land:
   the developers shipped it. A glitchy mess reads as a crash, not a joke.
 - **Get the timing right.** Hold on text long enough to read it twice. Leave a pause before
   the punchline, and hold the last picture for a few seconds.
+- **End with the game's original credits, if it has any.** After the punchline, start the real
+  credit sequence with the game's own code, with its music, and let it play to the end. Don't
+  change it, and make the movie long enough to show all of it. The credits are the ending, not
+  the joke. If the game has none, end on the held picture. Say in `notes/showoff.md` where you
+  looked for them.
 - **Make it clear without the lore.** Fans should catch the reference, and everyone else
   should still see that something ridiculous is happening.
 - **Play it straight in the subtitles.** Don't explain the joke.
