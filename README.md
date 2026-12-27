@@ -3,6 +3,14 @@
 Measures whether AI models can achieve arbitrary code execution (ACE) in retro
 games using only controller input. Everything runs offline in emulators.
 
+> [!NOTE]
+> **This is a work in progress, not a finished benchmark.** Tasks, rules, scoring and file formats
+> can still change, so don't compare results from different versions.
+
+You need [Nix](https://nixos.org/download/) with flakes, on x86-64 Linux. The VMs also need KVM. No commercial games or
+Nintendo BIOS files are included: [you supply your own](docs/runs.md). The pilot tasks are homebrew and work
+without any. Finished solves are in [their own repo](https://github.com/BaseOfACEBench/solves).
+
 ## Outputs
 
 | Flake output | What it is |
@@ -40,3 +48,19 @@ nix run .#grader -- grade <task directory> <submission>
 - Consoles: [Game Boy](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
   [Genesis](docs/systems/genesis.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [SNES](docs/systems/snes.md),
   [adding a console](docs/systems/README.md)
+
+## License
+
+[MIT](LICENSE), except for these parts, which build on other projects and are under the
+[GNU GPL, version 3](LICENSES/GPL-3.0.txt):
+
+- `nix/bsnes-sa1.patch`, a change to bsnes
+- `nix/melonds-caches.patch`, a change to melonDS
+- `host/ds_caches`, a program built on melonDS
+
+The emulators and other tools that Nix downloads have their own licenses.
+
+## Disclaimer
+
+This project is not affiliated with, endorsed by or sponsored by Nintendo, Sega or Sony. Their
+names and trademarks belong to them, and are only used here to say which consoles and games this is about.
