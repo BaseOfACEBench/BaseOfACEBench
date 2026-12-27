@@ -4,7 +4,7 @@ import zipfile
 
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
 from acekit.nds import touch
-from acekit.psx import sticks
+from acekit.psx import OPEN_TRAY, insert, sticks
 
 CARTRIDGE = b"rom"
 
@@ -81,15 +81,23 @@ for console, c in CONSOLES.items():
     }
     if c.platform == "PSX":
         bad |= {
-            "no BIOS named": header("PSX_Firmware_U", "Something"),
+            "no BIOS named": header("PSX_Firmware_", "Something_"),
             "core setting": sync(MednafenValues={"psx.region_default": "jp"}),
             "other pad": sync(PortDevices={"0": "gamepad"}),
             "stick too far": log("  128,", "  256,"),
-            "other disc": log("|    0,", "|    1,"),
-            "open disc tray": log("|    0,....|", "|    0,..o.|"),
+            "disc that isn't there": log("|    0,", "|    1,"),
+            "disc 255": log("|    0,", "|  255,"),
+            "negative stick": log("  128,", "   -1,"),
         }
         assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:])
         assert rejected(good, disc(2), console, 100, bios)
+        # Taking the disc out, and putting it or nothing in.
+        trays = [OPEN_TRAY, insert(0), OPEN_TRAY, insert(None)]
+        buf = io.BytesIO()
+        write_movie(buf, trays, ROM, console, bios)
+        assert read_movie(buf.getvalue(), ROM, console, 100, bios) == trays
+        with zipfile.ZipFile(buf) as movie:
+            assert "|   -1,...c|" in movie.read("Input Log.txt").decode()
         # Every place of every stick is its own input, and the middle is 0.
         places = [sticks(left_x=n, right_y=255 - n) | n for n in range(256)] + [sticks(left_y=n, right_x=n) for n in range(256)]
         assert sticks() == 0 and len(set(places)) == 512

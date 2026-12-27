@@ -7,7 +7,7 @@ Two runs with the same definition play out identically, frame by frame.
 | Emulator | BizHawk version and core, such as `BizHawk 2.11.1`, `mGBA` |
 | Console model | Such as `DMG_B` or `AGB` |
 | Emulator settings | BizHawk's sync settings |
-| Game | SHA-1 of the ROM |
+| Game | SHA-1 of the ROM, or of each file of a game with discs |
 | BIOS | SHA-1 of each file, or null when BizHawk's built-in replacement is used |
 | Starting state | Always power-on with blank save data |
 | Input | SHA-1 of the movie |
@@ -41,8 +41,8 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
-A PlayStation game is the .bin file of its .bin and .cue pair, and needs a BIOS of 512 KiB. See
-[its page](systems/psx.md#for-task-authors).
+A PlayStation game is a .cue file, and the other files that belong to it go in `files`. It needs a BIOS of
+512 KiB. See [its page](systems/psx.md#for-task-authors).
 
 Use `null` for `bios` on the Genesis, NES and SNES, which start without one.
 

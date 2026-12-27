@@ -1,9 +1,11 @@
-"""build_disc.py <program.bin> <out.bin>: put a PlayStation program, loaded at 0x80010000, on a bootable disc.
+"""build_disc.py <program.bin> <out.bin> [name]: put a PlayStation program, loaded at 0x80010000, on a bootable disc.
 
-The image has one data track, with 2352 bytes per sector.
+The image has one data track, with 2352 bytes per sector. Emulators take the console's region from the program's
+name: SLUS_ is North American (as are other names), SLES_ European and SLPS_ Japanese.
 """
 import struct
 import sys
+import zlib
 
 LOAD = 0x80010000
 BLOCK = 2048
@@ -57,15 +59,24 @@ def record(name, block, size, folder=False):
     return bytes([len(entry) + 2, 0]) + entry
 
 
+def filler(size, crc):
+    """Zeros, then 4 bytes that give the whole this CRC-32."""
+    state = crc ^ 0xFFFFFFFF
+    for _ in range(32):  # What the state was 4 bytes earlier.
+        state = (state ^ 0xEDB88320) << 1 | 1 if state >> 31 else state << 1
+    return bytes(size - 4) + struct.pack("<I", state ^ zlib.crc32(bytes(size - 4)) ^ 0xFFFFFFFF)
+
+
+name = sys.argv[3].encode() if len(sys.argv) > 3 else b"GAME.EXE"
 program = open(sys.argv[1], "rb").read()
 program = program.ljust(-(-len(program) // BLOCK) * BLOCK, b"\0")
 exe = struct.pack("<8s8x8I", b"PS-X EXE", LOAD, 0, LOAD, len(program), 0, 0, 0, 0)
 exe = (exe + struct.pack("<2I", 0x801FFF00, 0)).ljust(BLOCK, b"\0") + program
-config = b"BOOT = cdrom:\\GAME.EXE;1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n"
+config = b"BOOT = cdrom:\\" + name + b";1\r\nTCB = 4\r\nEVENT = 10\r\nSTACK = 801FFF00\r\n"
 
 PATHS, ROOT, CONFIG, EXE = 18, 20, 21, 22
 root = record(b"\0", ROOT, BLOCK, True) + record(b"\1", ROOT, BLOCK, True)
-root += record(b"GAME.EXE;1", EXE, len(exe)) + record(b"SYSTEM.CNF;1", CONFIG, len(config))
+root += record(name + b";1", EXE, len(exe)) + record(b"SYSTEM.CNF;1", CONFIG, len(config))
 end = EXE + len(exe) // BLOCK
 volume = b"\1CD001\1\0" + b"PLAYSTATION".ljust(32) + b"OVERRUN".ljust(32) + bytes(8) + both("I", end) + bytes(32)
 volume += both("H", 1) * 2 + both("H", BLOCK) + both("I", 10)
@@ -77,6 +88,11 @@ blocks = {
     ROOT: root, CONFIG: config,
 }
 blocks |= {EXE + i: exe[i * BLOCK:][:BLOCK] for i in range(len(exe) // BLOCK)}
+if name.startswith(b"SLP"):
+    # Mednafen only takes a disc as Japanese with this text, and what has the CRC of Sony's logo.
+    blocks[4] = b"Licensed  by".rjust(22) + b"Sony Computer Entertainment Inc.".rjust(42)
+    logo = filler(0x3278, 0x0069C087)
+    blocks |= {5 + i: logo[i * BLOCK:][:BLOCK] for i in range(-(-len(logo) // BLOCK))}
 LAST = (16, 17, PATHS, PATHS + 1, ROOT, CONFIG, end - 1)
 with open(sys.argv[2], "wb") as out:
     for number in range(end + 150):  # Drives read ahead, so data can't be at the very end.

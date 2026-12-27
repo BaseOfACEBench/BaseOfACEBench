@@ -100,4 +100,11 @@ with PlayStation(task.rom, task.bios) as psx:
     assert psx.read(STICKS, 4) == bytes([128] * 4)
     psx.frame(sticks(**places), 5)
     assert psx.read(STICKS, 4) == bytes([77, 199, 0, 254])
+
+# A console refuses a disc from another region.
+try:
+    PlayStation(task.rom, task.bios, console="PSX_EU")
+    raise AssertionError("a European console took an American disc")
+except ValueError as e:
+    assert "PSX_US" in str(e), e
 print("tracing, states, copies, watches, the cache, resets and sticks hold")

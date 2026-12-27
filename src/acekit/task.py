@@ -18,9 +18,10 @@ class Task:
     system: str
     core: str
     console: str
-    rom: bytes
+    rom: bytes  # The contents, or for discs with a .cue file, where they are. See psx.py.
     bios: bytes | None
     boot_firmware: bool
+    rom_sha1: str
     rom_file: str
     rom_name: str | None
     region: str | None

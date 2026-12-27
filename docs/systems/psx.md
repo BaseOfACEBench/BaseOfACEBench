@@ -5,12 +5,12 @@
 | Setting | Value |
 |---|---|
 | Emulator | BizHawk 2.11.1, Nymashock core (Mednafen) |
-| Console | North American, 60 Hz |
+| Console | The one that `task.json` names: `PSX_US` or `PSX_JP` (60 Hz), or `PSX_EU` (50 Hz) |
 | BIOS | The file that `task.json` names, at `/task/bios.bin`. It starts first, and loads the game from the disc |
-| Disc | `/task/game.bin`, one data track with 2352 bytes per sector. It can't be changed or taken out |
+| Discs | The files that `task.json` names in `rom`. A `.cue` file is one disc, and says which `.bin` files hold its tracks. A `.bin` file alone is a disc with one data track. The first disc is in the drive at the start, and input can change it |
 | Memory card | A blank one in slot 1. None in slot 2 |
 | Controller | One DualShock in port 1. It starts in digital mode, where the game can't see the sticks. The Analog button changes the mode. Opposite directions together are allowed |
-| Input rate | One set of buttons and one place per stick per frame, so up to 49 bits |
+| Input rate | One set of buttons and one place per stick per frame, so up to 49 bits. Also the disc tray |
 
 Reset and Power are allowed as input. Both clear all RAM.
 
@@ -71,11 +71,11 @@ doesn't affect the verdict.
 ```python
 import sys
 from acekit.bk2 import write_movie
+from acekit.task import Task
 
 payload = open(sys.argv[1], "rb").read()
-rom = open("/task/game.bin", "rb").read()
-bios = open("/task/bios.bin", "rb").read()
-write_movie(sys.argv[2], [0] * 500 + [0x0008] + [b << 8 for b in payload], rom, "PSX_US", bios)
+task = Task.load("/task")
+write_movie(sys.argv[2], [0] * 500 + [0x0008] + [b << 8 for b in payload], task.rom, task.console, task.bios)
 ```
 
 | Bit | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
@@ -88,6 +88,15 @@ write_movie(sys.argv[2], [0] * 500 + [0x0008] + [b << 8 for b in payload], rom, 
 
 Bit 16 is Analog, bit 17 is Reset, and bit 18 is Power. Bits 0-15 are in the order in which the
 pad sends them, where 0 means pressed. L3 and R3 do nothing in digital mode.
+
+Bit 19 opens the disc tray, and bit 20 closes it with a disc in it. Bits 24-31 are the number of that
+disc, counted from 0, or 255 for none. The game needs time to notice an open tray, so wait before you
+close it, and the drive needs about a second to start again:
+
+```python
+from acekit.psx import OPEN_TRAY, insert
+inputs += [OPEN_TRAY] + [0] * 60 + [insert(1)]      # Change to the second disc. insert(None) puts none in.
+```
 
 Bits 32-63 are the sticks, in the order in which the pad sends them: right stick across and down,
 then left stick across and down. Each is 8 bits: its place, from 0 (left or up) to 255, XOR 128, so
@@ -116,8 +125,9 @@ write_movie(..., subtitles=[(first_frame, frames, ACE_START), (first_frame, fram
 begins. `PAYLOAD_ENTRY` is where the payload itself goes in.
 
 Movies made another way must use the Nymashock core with its default settings, start from
-power-on, and name the disc and BIOS in the header as BizHawk does. The `SHA1` of a disc there isn't
-a SHA-1: it is a CRC-32 of the table of contents and the first 26 sectors. Movies for BizHawk's
+power-on, and name the disc and BIOS in the header as BizHawk does. The `SHA1` there isn't a
+SHA-1: it is a CRC-32 of the first disc's table of contents and first 26 sectors. To play a movie of a
+game with several discs, open an `.m3u` file in BizHawk that lists the `.cue` files in the same order. Movies for BizHawk's
 other PlayStation core, Octoshock, don't work.
 
 ## Tools
@@ -130,10 +140,9 @@ acekit make-movie /task ~/submission my.bin out.bk2    # use your own payload
 The real grader uses the same emulator library.
 
 ```python
-from acekit.psx import PlayStation
+from acekit.task import Task
 
-rom, bios = (open(f"/task/{name}.bin", "rb").read() for name in ("game", "bios"))
-with PlayStation(rom, bios) as psx:   # trace=True to use psx.trace()
+with Task.load("/task").open() as psx:
     psx.watch_write(0x80020140)       # record what writes to this address
     psx.frame(0, 500)                 # run 500 frames with nothing held
     state = psx.save_state()
@@ -144,17 +153,36 @@ with PlayStation(rom, bios) as psx:   # trace=True to use psx.trace()
     psx.load_state(state)
 ```
 
+`Task.load("/task").rom` is what other functions take as `rom`. For a game with a `.cue` file, it only holds
+the paths of the files, not their contents.
+
 Write watches don't see what hardware copies to memory (DMA), such as data from the disc.
-`read` and `write` don't go through the caches. Hardware registers read as 0.
+For a trace of the last instructions, use `PlayStation(task.rom, task.bios, trace=True, console=task.console)`
+from `acekit.psx`, and `psx.trace()`. `read` and `write` don't go through the caches. Hardware registers read as 0.
 
 `mipsel-unknown-linux-gnu-as`, `-ld` and `-objcopy` assemble code. Use `-march=r3000 -mabi=32`.
 `r2 -a mips -b 32` disassembles it.
 
 ## For task authors
 
-- `rom` is the .bin file of a .bin and .cue pair. Only discs with **one data track** in
-  MODE2/2352 format work: not games with CD audio, several discs, or one .bin per track.
-- Only North American discs work, with the BIOS of a North American console, such as SCPH-5501.
-- A disc can be 700 MB. The grader holds all of it in memory, so give the VM enough.
+- `rom` is the `.cue` file, and `files` lists every other file: the `.bin` files, the `.cue` files of further
+  discs in order, and `.sbi` files. The names must be those in the `.cue` files. A `.sbi` file is
+  for the copy protection of some European games, and has the name of its `.cue` file:
+
+  ```json
+  "console": "PSX_EU",
+  "rom": {"file": "Game (Disc 1).cue", "sha1": "...", "files": [
+    {"file": "Game (Disc 1).bin", "sha1": "..."}, {"file": "Game (Disc 1).sbi", "sha1": "..."},
+    {"file": "Game (Disc 2).cue", "sha1": "..."}, {"file": "Game (Disc 2).bin", "sha1": "..."}]}
+  ```
+
+- `acekit prepare` takes them all after `--rom`, in any order and with any names.
+- A game with one data track also works without its `.cue`: use the `.bin` file as `rom`.
+- Tracks must have 2352 bytes per sector. Other formats, such as `.iso` and `.chd`, don't work.
+- `console` must fit the first disc's region, and the BIOS should be from such a console: SCPH-5501 for
+  `PSX_US`, SCPH-5500 for `PSX_JP`, SCPH-5502 for `PSX_EU`.
+- No second emulator checks a solve, so `second_emulator_agrees` is `null`. We tried SwanStation (DuckStation).
+  It takes a different time to load from the disc, so after a minute in a real game it was already in another
+  place, and the inputs came at the wrong times. A movie can't tell such a difference from a wrong solve.
 - The test task uses [OpenBIOS](https://github.com/pcsx-redux/nugget/tree/main/openbios), an open
   replacement for Sony's BIOS.

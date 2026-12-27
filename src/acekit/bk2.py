@@ -15,8 +15,8 @@ class Console:
 
     platform: str
     core: str
-    # Bit n of an input mask is buttons[n]. The last one is Power, which
-    # power-cycles the console on that frame.
+    # Bit n of an input mask is buttons[n]. Power power-cycles the
+    # console on that frame.
     buttons: tuple
     player: str  # What BizHawk puts before the names of the pad's buttons.
     needs_bios: bool

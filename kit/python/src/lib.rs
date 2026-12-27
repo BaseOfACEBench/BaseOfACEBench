@@ -1,9 +1,10 @@
 //! What the Python package in src/acekit is made of.
 
-use std::{path::Path, sync::Mutex};
+use std::{path::{Path, PathBuf}, sync::Mutex};
 
 use acekit::{
     bk2::{self, Bios, Subtitle},
+    disc,
     emulator::{self, Emulator, MAX_REGISTERS, State},
     payloads, systems::{self, SYSTEMS, System}, task::Task,
 };
@@ -195,6 +196,12 @@ fn trials<'py>(py: Python<'py>, system_name: &str, size: usize, addr: u32, resul
     Ok(made.iter().map(|p| pair(py, p)).collect())
 }
 
+/// A game made of .cue files, one per disc.
+#[pyfunction]
+fn discs<'py>(py: Python<'py>, cues: Vec<PathBuf>) -> PyResult<Bound<'py, PyBytes>> {
+    Ok(PyBytes::new(py, &disc::list(&cues).map_err(error)?))
+}
+
 /// A task's fields, and its definition as JSON.
 #[pyfunction]
 fn load_task<'py>(py: Python<'py>, directory: &str) -> PyResult<(Bound<'py, PyDict>, String)> {
@@ -208,6 +215,7 @@ fn load_task<'py>(py: Python<'py>, directory: &str) -> PyResult<(Bound<'py, PyDi
     fields.set_item("rom", PyBytes::new(py, &task.rom))?;
     fields.set_item("bios", task.bios.as_ref().map(|b| PyBytes::new(py, b)))?;
     fields.set_item("boot_firmware", task.boot_firmware)?;
+    fields.set_item("rom_sha1", &task.rom_sha1)?;
     fields.set_item("rom_file", &task.rom_file)?;
     fields.set_item("rom_name", &task.rom_name)?;
     fields.set_item("region", &task.region)?;
@@ -237,6 +245,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(write_movie, m)?)?;
     m.add_function(wrap_pyfunction!(read_movie, m)?)?;
     m.add_function(wrap_pyfunction!(read_subtitles, m)?)?;
+    m.add_function(wrap_pyfunction!(discs, m)?)?;
     m.add_function(wrap_pyfunction!(payload, m)?)?;
     m.add_function(wrap_pyfunction!(trials, m)?)?;
     m.add_function(wrap_pyfunction!(load_task, m)?)

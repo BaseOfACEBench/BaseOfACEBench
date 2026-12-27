@@ -72,7 +72,7 @@ const DS: [Button; 11] = [
 ];
 
 /// L3 and R3 are the sticks, each with a dot that shows where it is.
-const PLAYSTATION: [Button; 13] = [
+const PLAYSTATION: [Button; 15] = [
     ("circle", Round, [366, 48, 40, 40], "○", "○"), ("cross", Round, [326, 84, 40, 40], "✕", "✕"),
     ("triangle", Round, [326, 12, 40, 40], "△", "△"), ("square", Round, [286, 48, 40, 40], "□", "□"),
     ("l1", Pill, [144, 12, 56, 20], "L1", "L1"), ("r1", Pill, [210, 12, 56, 20], "R1", "R1"),
@@ -80,7 +80,19 @@ const PLAYSTATION: [Button; 13] = [
     ("l3", Round, [153, 61, 38, 38], "", "L3"), ("r3", Round, [219, 61, 38, 38], "", "R3"),
     ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
     ("analog", Pill, [296, 134, 100, 18], "ANALOG", "m"),
+    ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
 ];
+
+/// Puts in the disc that byte 3 of the input mask names. That byte means nothing without it.
+const CLOSE: &str = "close tray";
+
+/// The number of the disc that goes in, counted from 1, or "-" for none.
+fn disc(mask: u64) -> String {
+    match (mask >> 24) as i8 {
+        -1 => "-".into(),
+        n => (i32::from(n) + 1).to_string(),
+    }
+}
 
 /// The button that is part of each stick, its short name, and where its two bytes are in an input mask.
 const STICKS: [(&str, &str, u32, u32); 2] = [("l3", "LS", 48, 56), ("r3", "RS", 32, 40)];
@@ -221,7 +233,10 @@ impl<'a> Overlay<'a> {
         Ok(overlay)
     }
 
-    fn remember(&mut self, mask: u64) {
+    fn remember(&mut self, mut mask: u64) {
+        if self.buttons.iter().any(|(bit, button)| button.0 == CLOSE && mask & bit == 0) {
+            mask &= !(0xFF << 24);
+        }
         match self.history.last_mut() {
             Some((last, count)) if *last == mask => *count += 1,
             _ => {
@@ -386,7 +401,8 @@ impl<'a> Overlay<'a> {
                 canvas.rounded_rectangle((x, y), (x + 13, y + 13), 6, if mask & bit != 0 { BG } else { DIM });
             }
             let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
-            canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), label, font, ink, Anchor::Middle);
+            let label = if name == CLOSE && mask & bit != 0 { format!("DISC {}", disc(mask)) } else { label.into() };
+            canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), &label, font, ink, Anchor::Middle);
         }
     }
 
@@ -426,16 +442,28 @@ impl<'a> Overlay<'a> {
             }
             // Longer names don't fit in columns.
             let sticks = self.buttons.iter().any(|(_, button)| button.0 == STICKS[0].0);
-            let mut x = 0;
+            let mut names = vec![];
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
-                canvas.text(&self.fonts, (PAD + if sticks { x } else { i * step }, y), button.4, (Face::Mono, 16), color, Anchor::Left);
-                x += button.4.chars().count() * 10 + 8;
+                if sticks {
+                    names.push(if button.0 == CLOSE { format!("{}{}", button.4, disc(mask)) } else { button.4.into() });
+                } else {
+                    canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);
+                }
             }
             for (_, name, across, down) in STICKS.iter().filter(|s| sticks && (mask >> s.2 | mask >> s.3) & 0xFF != 0) {
                 let place = |shift: &u32| (mask >> shift & 0xFF) ^ 0x80;
-                let text = format!("{name}{},{}", place(across), place(down));
-                canvas.text(&self.fonts, (PAD + x, y), &text, (Face::Mono, 16), color, Anchor::Left);
-                x += text.len() * 10 + 8;
+                names.push(format!("{name}{},{}", place(across), place(down)));
+            }
+            let mut x = 0;
+            for (i, name) in names.iter().enumerate() {
+                let width = name.chars().count() * 10 + 8;
+                // Leave room for the number of frames, and for the dots unless this is the last one.
+                let fits = x + width + if i + 1 < names.len() { 18 } else { 0 } <= PANEL - 100;
+                canvas.text(&self.fonts, (PAD + x, y), if fits { name } else { "…" }, (Face::Mono, 16), color, Anchor::Left);
+                if !fits {
+                    break;
+                }
+                x += width;
             }
             let text = format!("{count} frame{}", if count == 1 { "" } else { "s" });
             canvas.text(&self.fonts, (PAD + PANEL, y), &text, font, color, Anchor::Right);
@@ -545,5 +573,11 @@ mod tests {
         assert_eq!(panel(20), [(2, 3), (0, 2), (4, 1), (8, 5)]);
         assert_eq!(panel(10), [(1, 9), (2, 1)]);
         assert_eq!(panel(0), []);
+
+        // A disc number without the button that puts it in changes nothing.
+        let inputs = [0, 1 << 24, 2 << 24, 2 | 1 << 24, 2 | 2 << 24, 0];
+        let game = Game { title: "x", system: "psx", region: None, revision: None, buttons: &["open tray", CLOSE], by: None };
+        let panel = Overlay::new(&game, Some(&payload), &inputs, &[], 5).unwrap();
+        assert_eq!(panel.history, [(0, 3), (2 | 1 << 24, 1), (2 | 2 << 24, 1)]);
     }
 }

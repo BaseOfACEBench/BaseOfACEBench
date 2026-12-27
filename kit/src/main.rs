@@ -14,8 +14,9 @@ enum Command {
         definition: PathBuf,
         /// Task directory to create
         output: PathBuf,
-        #[arg(long)]
-        rom: PathBuf,
+        /// All files of the game, if it has several, such as discs with .cue files
+        #[arg(long, required = true, num_args = 1..)]
+        rom: Vec<PathBuf>,
         /// If the task names one. For the DS: --bios ARM9 --bios ARM7 --bios FIRMWARE
         #[arg(long)]
         bios: Vec<PathBuf>,

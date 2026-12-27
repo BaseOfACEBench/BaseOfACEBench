@@ -185,6 +185,26 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   touch $out
 '')
 
+# CD audio, several discs, the disc tray and the sticks, on each region's console. All of RAM must end up
+# the same as in BizHawk.
+// lib.mapAttrs' (region: r: lib.nameValuePair "psx-discs-${region}" (pkgs.runCommand "check-psx-discs-${region}"
+  (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ace.mipsBinutils ]; })
+  ''
+    p=mipsel-unknown-linux-gnu; bios=${ace.tasks.psx.task}/bios.bin
+    $p-as -march=r3000 -mabi=32 -no-pad-sections --defsym PAL=${r.pal} -o discs.o ${../tests/psx/discs.s}
+    $p-ld -Ttext=0x80010000 -e _start -o discs.elf discs.o
+    $p-objcopy -O binary -j .text discs.elf discs.bin
+    run() { ${solverPython}/bin/python3 ${../tests/psx_discs.py} "$@"; }
+    run make ${../tasks/psx/build_disc.py} discs.bin ${r.name} game
+    run play game PSX_${lib.toUpper region} $bios movie.bk2 ours.txt
+    ace-bizhawk-check game/game.m3u movie.bk2 0x80000000 0x200000 120 PSX+${r.bios} $bios > bizhawk.txt
+    cmp ours.txt bizhawk.txt && touch $out
+  '')) {
+    us = { name = "SLUS_000.00"; pal = "0"; bios = "U"; };
+    jp = { name = "SLPS_000.00"; pal = "0"; bios = "J"; };
+    eu = { name = "SLES_000.00"; pal = "1"; bios = "E"; };
+  }
+
 // {
   harness = self.packages.${pkgs.stdenv.hostPlatform.system}.harness;
   upload = self.packages.${pkgs.stdenv.hostPlatform.system}.upload;
@@ -245,6 +265,30 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   '';
   psx-library = pkgs.runCommand "check-psx-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_psx.py} ${ace.tasks.psx.task} ${checks.psx-overrun}/movie0.bk2 && touch $out
+  '';
+  # A game with a .cue file: a wrong or missing file is refused, and the right ones can be graded.
+  psx-cue = pkgs.runCommand "check-psx-cue" { nativeBuildInputs = [ ace.acekit pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; } ''
+    mkdir definition mine
+    cp ${ace.tasks.psx.task}/game.bin "mine/a name.bin"; head -c 470400 /dev/zero > mine/music.bin
+    printf 'FILE "game (Track 1).bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE "game (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n' > mine/x.cue
+    hash() { sha1sum < "$1" | cut -c1-40; }
+    jq --arg cue "$(hash mine/x.cue)" --arg one "$(hash mine/a*)" --arg two "$(hash mine/music.bin)" '.rom = {file: "game.cue", sha1: $cue,
+      files: [{file: "game (Track 1).bin", sha1: $one}, {file: "game (Track 2).bin", sha1: $two}]}' ${ace.tasks.psx.task}/task.json > definition/task.json
+    bios=${ace.tasks.psx.task}/bios.bin
+    if acekit prepare definition a --rom mine/x.cue "mine/a name.bin" --bios $bios; then echo "accepted a missing file"; exit 1; fi
+    acekit prepare definition made --rom mine/* --bios $bios
+
+    cp -r --no-preserve=mode ${ace.tasks.psx.solution} solution; chmod +x solution/solve
+    sed -i '1s#.*#\#!${solverPython}/bin/python3#; s#"/task/bios#"'$PWD'/made/bios#; s#^with open("/task/game.bin".*#from acekit.task import Task#; s#^    rom = .*#rom = Task.load("'$PWD'/made").rom#' solution/solve
+    acekit grade made solution | tee report.json
+    jq -e '.solved and (.run.rom_files_sha1 | length) == 2' report.json
+
+    refuse() { ! acekit grade "$1" solution 2> why; cat why; grep -q "$2" why; }
+    cp -r made changed; printf x >> "changed/game (Track 2).bin"; refuse changed 'wrong game (Track 2).bin'
+    cp -r made extra; cp extra/bios.bin extra/game.sbi; refuse extra 'must list .*game.sbi'
+    cp -r made unused; jq '.rom.files += [{file: "bios2.bin", sha1: .bios.sha1}]' made/task.json > unused/task.json
+    cp made/bios.bin unused/bios2.bin; refuse unused 'no .cue file uses .*bios2.bin'
+    mv made $out
   '';
   # A Game Boy Color with a boot ROM.
   gbc-bios = pkgs.runCommand "check-gbc-bios"

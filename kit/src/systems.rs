@@ -44,7 +44,7 @@ pub static SYSTEMS: [System; 7] = [
     },
     // Main RAM, by its usual, cached addresses.
     System {
-        name: "psx", consoles: &["PSX_US"], payload: payloads::mips, expect: payloads::expect_mips,
+        name: "psx", consoles: &["PSX_US", "PSX_JP", "PSX_EU"], payload: payloads::mips, expect: payloads::expect_mips,
         ram: &[(0x8000_0000, 0x8020_0000)], align: 4, payload_size: 256,
     },
     System {
@@ -64,7 +64,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?.files)?),
         "MD1_US" => Box::new(Genesis::new(rom)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
-        "PSX_US" => Box::new(PlayStation::new(rom, bios.context("this console needs a BIOS")?.files)?),
+        "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
         _ => Box::new(GameBoy::new(rom, console, bios)?),

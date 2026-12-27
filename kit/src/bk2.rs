@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Serializer, Value, json, ser::Formatter};
 use sha1::{Digest, Sha1};
 
-use crate::{disc::Disc, zip};
+use crate::{disc, zip};
 
 /// The CRC-32s of the DS's original BIOS files.
 const DS_ARM9_BIOS: u32 = 0x2AB2_3573;
@@ -35,6 +35,8 @@ enum Axis {
     /// An analog stick: 8 bits of the input mask, from this one. They are the distance from the middle, so
     /// that a mask of 0 leaves the stick alone: 128 is 0, and 255 is 127, and 127 is 255.
     Stick(u32),
+    /// The number of the disc that Close Tray puts in, or -1 for none: 8 bits of the input mask, from this one.
+    Disc(u32),
     /// 8 bits of the input mask, from this one: its limit, and what BizHawk writes without a touch.
     Touch(u32, u32, u32),
 }
@@ -44,8 +46,7 @@ pub struct Console {
     pub name: &'static str,
     pub platform: &'static str,
     pub core: &'static str,
-    /// Bit n of an input mask is `buttons[n]`. The last one is Power, which power-cycles the
-    /// console on that frame.
+    /// Bit n of an input mask is `buttons[n]`. Power power-cycles the console on that frame.
     pub buttons: &'static [&'static str],
     /// Groups of (button, letter), in the order BizHawk writes them.
     pub groups: &'static [&'static [(&'static str, char)]],
@@ -97,7 +98,33 @@ const SAMEBOY: Console = Console {
     names: &[],
 };
 
-pub static CONSOLES: [Console; 8] = [
+/// With a DualShock and a blank memory card.
+const PLAYSTATION: Console = Console {
+    name: "PSX_US",
+    platform: "PSX",
+    core: "Nymashock",
+    // In the order of the core, and so are the sticks, which are bits 32-63. Bits 24-31 are the disc.
+    buttons: &["select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle",
+        "circle", "cross", "square", "analog", "reset", "power", "open tray", "close tray"],
+    groups: &[&[("power", 'P'), ("reset", 'r'), ("open tray", 'o'), ("close tray", 'c')],
+        &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
+            ("triangle", 'T'), ("cross", 'X'), ("square", 'Q'), ("circle", 'O'), ("l1", 'l'), ("l2", 'L'),
+            ("r1", 'r'), ("r2", 'R'), ("l3", '<'), ("r3", '>'), ("analog", 'M')]],
+    sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
+    axes: &[(0, "Disk Index", Axis::Disc(24)), (1, "P1 Left Stick Up / Down", Axis::Stick(56)),
+        (1, "P1 Left Stick Left / Right", Axis::Stick(48)), (1, "P1 Right Stick Up / Down", Axis::Stick(40)),
+        (1, "P1 Right Stick Left / Right", Axis::Stick(32))],
+    ignored: &[],
+    required: &[],
+    player: "P1 ",
+    bios: &["PSX_Firmware_U"],
+    needs_bios: true,
+    names: &[("up", "D-Pad Up"), ("down", "D-Pad Down"), ("left", "D-Pad Left"), ("right", "D-Pad Right"),
+        ("triangle", "△"), ("cross", "X"), ("square", "□"), ("circle", "○"), ("l3", "Left Stick, Button"),
+        ("r3", "Right Stick, Button")],
+};
+
+pub static CONSOLES: [Console; 10] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -157,32 +184,9 @@ pub static CONSOLES: [Console; 8] = [
         needs_bios: false,
         names: &[],
     },
-    // A North American console with a DualShock and a blank memory card, and a disc with one track.
-    Console {
-        name: "PSX_US",
-        platform: "PSX",
-        core: "Nymashock",
-        // In the order of the core, and so are the sticks, which are bits 32-63. The disc tray isn't here, so it
-        // can't be used.
-        buttons: &["select", "l3", "r3", "start", "up", "right", "down", "left", "l2", "r2", "l1", "r1", "triangle",
-            "circle", "cross", "square", "analog", "reset", "power"],
-        groups: &[&[("power", 'P'), ("reset", 'r'), ("open tray", 'o'), ("close tray", 'c')],
-            &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
-                ("triangle", 'T'), ("cross", 'X'), ("square", 'Q'), ("circle", 'O'), ("l1", 'l'), ("l2", 'L'),
-                ("r1", 'r'), ("r2", 'R'), ("l3", '<'), ("r3", '>'), ("analog", 'M')]],
-        sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
-        axes: &[(0, "Disk Index", Axis::Zero), (1, "P1 Left Stick Up / Down", Axis::Stick(56)),
-            (1, "P1 Left Stick Left / Right", Axis::Stick(48)), (1, "P1 Right Stick Up / Down", Axis::Stick(40)),
-            (1, "P1 Right Stick Left / Right", Axis::Stick(32))],
-        ignored: &[],
-        required: &[],
-        player: "P1 ",
-        bios: &["PSX_Firmware_U"],
-        needs_bios: true,
-        names: &[("up", "D-Pad Up"), ("down", "D-Pad Down"), ("left", "D-Pad Left"), ("right", "D-Pad Right"),
-            ("triangle", "△"), ("cross", "X"), ("square", "□"), ("circle", "○"), ("l3", "Left Stick, Button"),
-            ("r3", "Right Stick, Button")],
-    },
+    PLAYSTATION,
+    Console { name: "PSX_JP", bios: &["PSX_Firmware_J"], ..PLAYSTATION },
+    Console { name: "PSX_EU", bios: &["PSX_Firmware_E"], ..PLAYSTATION },
     // A North American console with two standard pads.
     Console {
         name: "NES_US",
@@ -250,7 +254,7 @@ impl Console {
             let size = match self.name {
                 "DMG_B" => 0x100,
                 "CGB_E" => 0x900,
-                "PSX_US" => 0x80000,
+                "PSX_US" | "PSX_JP" | "PSX_EU" => 0x80000,
                 _ => bios.len(),
             };
             ensure!(bios.len() == size, "{} needs a BIOS of {size} bytes, not {}", self.name, bios.len());
@@ -273,9 +277,19 @@ impl Console {
         Ok(())
     }
 
-    /// What BizHawk's movies have as the SHA1 of the game. For discs, it is another hash.
-    fn game_hash(&self, rom: &[u8]) -> Result<String> {
-        if self.name == "PSX_US" { Ok(Disc::new(rom)?.bizhawk_hash()) } else { Ok(sha1_upper(rom)) }
+    /// What BizHawk's movies have as the SHA1 of the game, and the number of discs. For discs, it is another
+    /// hash, of the first one.
+    fn identify(&self, rom: &[u8]) -> Result<(String, usize)> {
+        if self.platform != "PSX" {
+            return Ok((sha1_upper(rom), 0));
+        }
+        let discs = disc::open(rom)?;
+        Ok((discs[0].bizhawk_hash(), discs.len()))
+    }
+
+    /// Whether the input asks for a disc that there is.
+    fn has_disc(&self, mask: u64, discs: usize) -> bool {
+        self.platform != "PSX" || (-1..discs as i64).contains(&i64::from(mask.to_le_bytes()[3] as i8))
     }
 
     /// The headers that name the BIOS files in a movie, with their hashes.
@@ -314,7 +328,7 @@ impl Console {
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
             // Nothing here differs from BizHawk's defaults, which psx.rs has too.
-            "PSX_US" => json!({"MednafenValues": {}, "PortDevices": {}}),
+            "PSX_US" | "PSX_JP" | "PSX_EU" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             name => json!({
                 "EnableBIOS": bios.is_some(), "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
@@ -360,6 +374,10 @@ impl Console {
                 let value = match *axis {
                     Axis::Zero => 0,
                     Axis::Unused(value) => value.into(),
+                    Axis::Disc(shift) => {
+                        line += &format!("{:5},", (mask >> shift) as i8);
+                        continue;
+                    }
                     Axis::Stick(shift) => (mask >> shift & 0xFF) ^ 0x80,
                     Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
                     Axis::Touch(_, _, value) => value.into(),
@@ -380,10 +398,16 @@ impl Console {
                 let (text, after) = rest.split_at_checked(5)?;
                 rest = after.strip_prefix(',')?;
                 let digits = text.trim_start_matches(' ');
+                if let (Axis::Disc(shift), "-1") = (axis, digits) {
+                    mask |= 0xFF << shift;
+                    continue;
+                }
                 let value: u64 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;
                 match *axis {
                     Axis::Zero if value != 0 => return None,
                     Axis::Stick(_) if value > 255 => return None,
+                    Axis::Disc(_) if value > 127 => return None,
+                    Axis::Disc(shift) => mask |= value << shift,
                     Axis::Stick(shift) => mask |= (value ^ 0x80) << shift,
                     Axis::Touch(_, most, _) if value > most.into() => return None,
                     Axis::Touch(shift, _, _) => place |= value << shift,
@@ -442,9 +466,11 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 pub fn write_movie(
     inputs: &[u64], rom: &[u8], console: &Console, bios: Option<Bios>, subtitles: &[Subtitle],
 ) -> Result<Vec<u8>> {
+    let (hash, discs) = console.identify(rom)?;
+    ensure!(inputs.iter().all(|mask| console.has_disc(*mask, discs)), "there are only {discs} discs, and the first is number 0");
     let mut header = format!(
         "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
-        console.platform, console.core, console.game_hash(rom)?);
+        console.platform, console.core, hash);
     for (key, hash) in console.bios_headers(bios)? {
         header += &format!("{key} {hash}\n");
     }
@@ -533,7 +559,8 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
             "movie must start from power-on, without save data");
     }
     ensure!(get("Core") == console.core, "movie must use the {} core", console.core);
-    ensure!(get("SHA1").eq_ignore_ascii_case(&console.game_hash(rom)?), "movie was made for a different ROM");
+    let (hash, discs) = console.identify(rom)?;
+    ensure!(get("SHA1").eq_ignore_ascii_case(&hash), "movie was made for a different ROM");
     for (key, hash) in console.bios_headers(bios)? {
         ensure!(get(key).eq_ignore_ascii_case(&hash),
             "movie was made with a different BIOS, or does not name it");
@@ -561,7 +588,7 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
             inputs.push(mask);
         } else if line == key && !seen_key {
             seen_key = true;
-        } else if let Some(mask) = console.read_line(line).filter(|_| seen_key) {
+        } else if let Some(mask) = console.read_line(line).filter(|mask| seen_key && console.has_disc(*mask, discs)) {
             known.insert(line, mask);
             inputs.push(mask);
         } else if !["", "[Input]", "[/Input]"].contains(&line) {

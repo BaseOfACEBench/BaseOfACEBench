@@ -7,12 +7,19 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::{bk2::{Bios, Console}, emulator::Emulator, payloads, systems::{self, System}};
+use crate::{bk2::{Bios, Console}, disc, emulator::Emulator, payloads, systems::{self, System}};
 
 const BIZHAWK_VERSION: &str = "2.11.1"; // Must match nix/bizhawk.nix.
 
 pub fn sha1(data: &[u8]) -> String {
     format!("{:x}", Sha1::digest(data))
+}
+
+/// Without holding all of the file in memory, as discs are big.
+fn sha1_file(path: &Path) -> Result<String> {
+    let mut hash = Sha1::new();
+    std::fs::File::open(path).and_then(|mut file| std::io::copy(&mut file, &mut hash)).with_context(|| path.display().to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 #[derive(Deserialize)]
@@ -48,6 +55,9 @@ struct FileSpec {
     name: Option<String>,
     region: Option<String>,
     revision: Option<String>,
+    /// The rest of a game that is made of several files, such as discs with a .cue file.
+    #[serde(default)]
+    files: Vec<FileSpec>,
 }
 
 /// The DS has three files, in the order of `Console::bios_files`.
@@ -59,6 +69,11 @@ enum BiosSpec {
 }
 
 impl Spec {
+    /// All files of the game. The main one is first.
+    fn game(&self) -> impl Iterator<Item = &FileSpec> {
+        std::iter::once(&self.rom).chain(&self.rom.files)
+    }
+
     fn bios(&self) -> &[FileSpec] {
         match &self.bios {
             None => &[],
@@ -84,7 +99,11 @@ pub struct Task {
     pub title: String,
     pub system: &'static System,
     pub console: &'static Console,
+    /// The contents, or for discs with a .cue file, what `disc::list` made.
     pub rom: Vec<u8>,
+    pub rom_sha1: String,
+    /// Of the files in `rom.files`.
+    pub more_sha1: Vec<String>,
     /// All its files, one after the other.
     pub bios: Option<Vec<u8>>,
     pub boot_firmware: bool,
@@ -113,9 +132,13 @@ fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Consol
         (_, false) => ensure!(!console.needs_bios, "{} tasks need bios", console.name),
     }
     ensure!(!spec.boot_firmware || (console.name == "NTR" && spec.bios.is_some()), "boot_firmware needs the DS and its bios");
-    for (name, files) in [("rom", std::slice::from_ref(&spec.rom)), ("bios", spec.bios())] {
-        ensure!(files.iter().all(|f| !f.file.contains('/')), "{name} must be a file name, not a path");
-    }
+    let mut names: Vec<&str> = spec.game().chain(spec.bios()).map(|f| f.file.as_str()).collect();
+    ensure!(names.iter().all(|n| !n.contains('/')), "rom and bios must be file names, not paths");
+    names.sort_unstable();
+    ensure!(names.windows(2).all(|n| n[0] != n[1]), "two files have the same name");
+    ensure!(spec.bios().iter().all(|f| f.files.is_empty()), "bios can't have more files");
+    ensure!(is_cue(&spec.rom) || spec.rom.files.is_empty(), "only a game with a .cue file can have more files");
+    ensure!(!is_cue(&spec.rom) || system.name == "psx", "only the PlayStation has discs");
     let (size, standard) = (spec.payload_size.unwrap_or(system.payload_size), system.payload_size);
     ensure!(size <= standard, "payload_size can't be over the standard {standard}");
     ensure!(size == standard || spec.payload_size_reason.as_ref().is_some_and(|r| !r.is_empty()),
@@ -124,10 +147,38 @@ fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Consol
     Ok((spec, system, console))
 }
 
+fn is_cue(file: &FileSpec) -> bool {
+    file.file.to_lowercase().ends_with(".cue")
+}
+
+fn check(name: &str, hash: &str, spec: &FileSpec) -> Result<()> {
+    ensure!(hash == spec.sha1.to_lowercase(), "wrong {name}: SHA-1 is {hash}, but the task needs {}", spec.sha1);
+    Ok(())
+}
+
+/// Check the files of a game with discs, and that there are no others. There is one .cue file per disc.
+fn read_discs(directory: &Path, spec: &Spec) -> Result<Vec<u8>> {
+    let mut unused: Vec<PathBuf> = vec![];
+    for file in spec.game() {
+        check(&file.file, &sha1_file(&directory.join(&file.file))?, file)?;
+        unused.push(directory.join(&file.file));
+    }
+    let cues: Vec<PathBuf> = spec.game().filter(|f| is_cue(f)).map(|f| directory.join(&f.file)).collect();
+    unused.retain(|path| !cues.contains(path));
+    for cue in &cues {
+        for part in disc::parts(cue)? {
+            let at = unused.iter().position(|path| *path == part)
+                .with_context(|| format!("task.json must list {} once in rom.files", part.display()))?;
+            unused.remove(at);
+        }
+    }
+    ensure!(unused.is_empty(), "no .cue file uses {}", unused[0].display());
+    disc::list(&cues)
+}
+
 fn read_checked(name: &str, path: &Path, spec: &FileSpec) -> Result<Vec<u8>> {
     let data = std::fs::read(path).with_context(|| path.display().to_string())?;
-    let hash = sha1(&data);
-    ensure!(hash == spec.sha1.to_lowercase(), "wrong {name}: SHA-1 is {hash}, but the task needs {}", spec.sha1);
+    check(name, &sha1(&data), spec)?;
     Ok(data)
 }
 
@@ -142,7 +193,13 @@ impl Task {
             console.check_bios(Bios { files: bios, boot_firmware: spec.boot_firmware })?;
         }
         Ok(Self {
-            rom: read_checked("rom", &directory.join(&spec.rom.file), &spec.rom)?,
+            rom: if is_cue(&spec.rom) {
+                read_discs(directory, &spec)?
+            } else {
+                read_checked("rom", &directory.join(&spec.rom.file), &spec.rom)?
+            },
+            rom_sha1: spec.rom.sha1.to_lowercase(),
+            more_sha1: spec.rom.files.iter().map(|f| f.sha1.to_lowercase()).collect(),
             bios, boot_firmware: spec.boot_firmware,
             result_addr: parse_hex(&spec.result_addr).and_then(|a| a.try_into().ok())
                 .ok_or_else(|| anyhow!("unusable result_addr"))?,
@@ -170,7 +227,7 @@ impl Task {
 
     /// What defines a run on this task, apart from the movie and payload.
     pub fn definition(&self) -> Value {
-        json!({
+        let mut definition = json!({
             "task": self.id,
             "emulator": format!("BizHawk {BIZHAWK_VERSION}"),
             "core": self.console.core,
@@ -179,7 +236,7 @@ impl Task {
             "rom_name": self.rom_name,
             "region": self.region,
             "revision": self.revision,
-            "rom_sha1": sha1(&self.rom),
+            "rom_sha1": self.rom_sha1,
             // Without one, BizHawk uses the open replacement built into it.
             "bios_sha1": self.bios.as_deref().and_then(|b| self.console.bios_files(b).ok())
                 .map(|files| files.into_iter().map(sha1).collect::<Vec<_>>().join(", ")),
@@ -187,28 +244,45 @@ impl Task {
             "payload_size": self.payload_size,
             "standard_payload_size": self.system.payload_size,
             "payload_size_reason": self.payload_size_reason,
-        })
+        });
+        if !self.more_sha1.is_empty() {
+            definition["rom_files_sha1"] = json!(self.more_sha1);
+        }
+        definition
     }
 }
 
-/// Combine a task definition with the ROM and BIOS you supply.
-pub fn prepare(definition: &Path, output: &Path, rom: &Path, bios: &[PathBuf]) -> Result<()> {
+/// Combine a task definition with the ROM and BIOS you supply. The files of a game that has several can be in
+/// any order, and have any name.
+pub fn prepare(definition: &Path, output: &Path, rom: &[PathBuf], bios: &[PathBuf]) -> Result<()> {
     let (spec, ..) = read_spec(definition)?;
     match spec.bios().len() {
         0 => ensure!(bios.is_empty(), "this task does not take --bios"),
         1 => ensure!(bios.len() == 1, "this task needs --bios"),
         n => ensure!(bios.len() == n, "this task needs --bios {n} times, in the order of task.json"),
     }
-    let mut files = vec![(&spec.rom.file, read_checked("rom", rom, &spec.rom)?)];
-    for (spec, path) in spec.bios().iter().zip(bios) {
-        files.push((&spec.file, read_checked(&spec.file, path, spec)?));
+    let mut files: Vec<(&FileSpec, &Path)> = spec.bios().iter().zip(bios.iter().map(PathBuf::as_path)).collect();
+    for (spec, path) in &files {
+        check(&spec.file, &sha1_file(path)?, spec)?;
+    }
+    if let ([], [path]) = (&spec.rom.files[..], rom) {
+        check("rom", &sha1_file(path)?, &spec.rom)?;
+        files.push((&spec.rom, path));
+    } else {
+        let found: Vec<(String, &PathBuf)> = rom.iter().map(|path| Ok((sha1_file(path)?, path))).collect::<Result<_>>()?;
+        for file in spec.game() {
+            let (_, path) = found.iter().find(|(hash, _)| *hash == file.sha1.to_lowercase())
+                .with_context(|| format!("none of the files with --rom is {}, with SHA-1 {}", file.file, file.sha1))?;
+            files.push((file, path));
+        }
     }
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::create_dir(output).with_context(|| output.display().to_string())?;
-    for (name, data) in files {
-        std::fs::write(output.join(name), data)?;
+    for (file, path) in files {
+        // Not with fs::copy, which also copies that a file is read-only.
+        std::io::copy(&mut std::fs::File::open(path)?, &mut std::fs::File::create(output.join(&file.file))?)?;
     }
     std::fs::write(output.join("task.json"), std::fs::read(definition.join("task.json"))?)?;
     Ok(())

@@ -10,14 +10,14 @@ use std::{
     cell::Cell,
     ffi::{CStr, c_char, c_void},
     ptr::{null, null_mut},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::OnceLock,
 };
 
 use anyhow::{Context, Result, ensure};
 
 use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, setting};
 use super::waterbox::{Host, Layout, Waterbox, active, call, load_host, quietly, read_from, write_to};
-use crate::disc::{Disc, FULL_SECTOR, Toc};
+use crate::disc::{self, Disc, FULL_SECTOR, Toc};
 
 const RAM_SIZE: u32 = 0x20_0000;
 /// Fast memory inside the CPU.
@@ -26,12 +26,15 @@ const SCRATCHPAD_SIZE: u32 = 0x400;
 /// 2010-01-01, when BizHawk's clock starts.
 const START_TIME: i64 = 1_262_304_000;
 const KEY_RESET: u64 = 1 << 17;
+const KEY_OPEN: u64 = 1 << 19;
+const KEY_CLOSE: u64 = 1 << 20;
+const FLAG_OPEN: i32 = 8;
+const FLAG_CLOSE: i32 = 16;
 const COMMAND_RESET: i32 = 1;
 const COMMAND_POWER: i32 = 2;
 /// The biggest picture that the core makes, and one frame's sound at most.
 const MAX_PIXELS: usize = 2800 * 576;
 const MAX_SAMPLES: usize = 22050;
-const FIRMWARE: &CStr = c"FIRMWARE:$U";
 
 /// The settings that the core asks for, with BizHawk's defaults. See Nymashock.cs and Mednafen's psx.cpp.
 const SETTINGS: &[(&CStr, &CStr)] = &[
@@ -117,10 +120,24 @@ type Bus = unsafe extern "C" fn(*mut u8, i64, i64, bool);
 /// The host library, and the core that it runs.
 static WATERBOX: OnceLock<(Waterbox, Vec<u8>)> = OnceLock::new();
 
+/// A console for one part of the world.
+pub struct Model {
+    name: &'static str,
+    /// What the core calls its BIOS. It asks for the one that fits the first disc.
+    firmware: &'static CStr,
+    specs: Specs,
+}
+
 /// Pictures have different widths, so they are scaled to this size.
-pub static SPECS: Specs = Specs {
-    width: 700, height: 480, clock: 33_868_800, fps: (125_703_417, 1 << 21), keys: 0x3_FFFF, power: 1 << 18,
+const NTSC: Specs = Specs {
+    width: 700, height: 480, clock: 33_868_800, fps: (125_703_417, 1 << 21), keys: 0x1B_FFFF, power: 1 << 18,
 };
+const PAL: Specs = Specs { width: 768, height: 576, fps: (419_432_765, 1 << 23), ..NTSC };
+static MODELS: [Model; 3] = [
+    Model { name: "PSX_US", firmware: c"FIRMWARE:$U", specs: NTSC },
+    Model { name: "PSX_JP", firmware: c"FIRMWARE:$J", specs: NTSC },
+    Model { name: "PSX_EU", firmware: c"FIRMWARE:$E", specs: PAL },
+];
 
 /// Registers are r1-r31, pc, hi and lo.
 pub struct PlayStation {
@@ -138,7 +155,8 @@ pub struct PlayStation {
 
 /// What the core reads through callbacks.
 struct Files {
-    disc: Arc<Vec<u8>>,
+    model: &'static Model,
+    discs: Vec<Disc>,
     bios: Vec<u8>,
     host: Cell<Host>,
     /// Why the console can't start.
@@ -230,18 +248,18 @@ extern "C" fn on_setting(name: *const c_char, out: *mut u8) {
     }
 }
 
-extern "C" fn on_toc(_disc: i32, out: *mut Toc) {
+extern "C" fn on_toc(disc: i32, out: *mut Toc) {
     files(|f| {
-        if let Ok(disc) = Disc::new(&f.disc) {
+        if let Some(disc) = f.discs.get(disc as usize) {
             // SAFETY: the core gives a buffer for this.
             unsafe { out.write(disc.toc()) };
         }
     });
 }
 
-extern "C" fn on_sector(_disc: i32, lba: i32, out: *mut u8) {
+extern "C" fn on_sector(disc: i32, lba: i32, out: *mut u8) {
     files(|f| {
-        if let Ok(disc) = Disc::new(&f.disc) {
+        if let Some(disc) = f.discs.get(disc as usize) {
             // SAFETY: the core gives a buffer of this size.
             unsafe { out.copy_from_nonoverlapping(disc.read(lba).as_ptr(), FULL_SECTOR) };
         }
@@ -254,8 +272,9 @@ extern "C" fn on_firmware(name: *const c_char) {
         // SAFETY: the core gives a name that ends with a zero. The host is live, and reads the whole file.
         let mounted = unsafe {
             let wanted = CStr::from_ptr(name);
-            let mut rest = if wanted == FIRMWARE { &f.bios[..] } else {
-                f.problem.set(Some("this is not a North American disc".into()));
+            let mut rest = if wanted == f.model.firmware { &f.bios[..] } else {
+                let right = MODELS.iter().find(|m| m.firmware == wanted).map_or("other", |m| m.name);
+                f.problem.set(Some(format!("this disc is for a {right} console")));
                 &[]
             };
             let (wbx, _) = WATERBOX.get().expect("a console is starting");
@@ -311,19 +330,20 @@ impl Inner {
             (core.SetFrontendSettingQuery)(setting);
             (core.SetInitialTime)(START_TIME);
             (core.SetCDCallbacks)(toc, sector);
-            let ok = (core.InitCd)(1);
+            let ok = (core.InitCd)(files.discs.len() as i32);
             if let Some(problem) = files.problem.take() {
                 anyhow::bail!(problem);
             }
             ensure!(ok, "the core did not start");
-            call(|r| (wbx.unmount_file)(host, FIRMWARE.as_ptr(), None, null_mut(), r))?;
+            call(|r| (wbx.unmount_file)(host, files.model.firmware.as_ptr(), None, null_mut(), r))?;
             (core.SetFrontendFirmwareNotify)(null_mut());
 
             // One DualShock, and a blank memory card in the same port.
             let none = c"none".as_ptr();
             (core.SetInputDevices)([c"dualshock".as_ptr(), none, none, none, none, none, none, none, null()].as_ptr());
+            let fps = files.model.specs.fps;
             let rate = *(core.GetSystemInfo)().add(6); // Its seventh number.
-            ensure!(rate as u64 * SPECS.fps.1 as u64 == (SPECS.fps.0 as u64) << 24, "unexpected frame rate: {rate}");
+            ensure!(rate as u64 * fps.1 as u64 == (fps.0 as u64) << 24, "unexpected frame rate: {rate}");
             let mut areas = [Area { data: null_mut(), name: null(), size: 0, flags: 0 }; 64];
             (core.GetMemoryAreas)(areas.as_mut_ptr());
             let area = |name: &CStr| areas.iter().find(|a| !a.name.is_null() && CStr::from_ptr(a.name) == name)
@@ -369,34 +389,23 @@ impl Inner {
     }
 }
 
-/// One copy of a disc for all consoles that use it, because discs are big.
-fn shared(disc: &[u8]) -> Arc<Vec<u8>> {
-    static LAST: Mutex<Weak<Vec<u8>>> = Mutex::new(Weak::new());
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(same) = last.upgrade().filter(|d| d.as_slice() == disc) {
-        return same;
-    }
-    let new = Arc::new(disc.to_vec());
-    *last = Arc::downgrade(&new);
-    new
-}
-
 impl PlayStation {
-    pub fn new(disc: &[u8], bios: &[u8]) -> Result<Self> {
-        Disc::new(disc)?;
+    /// `console` is a name in `MODELS`. See disc.rs for what `rom` can be.
+    pub fn new(console: &str, rom: &[u8], bios: &[u8]) -> Result<Self> {
+        let model = MODELS.iter().find(|m| m.name == console).context("unknown console")?;
         if WATERBOX.get().is_none() {
             let folder = setting("ACEKIT_NYMASHOCK")?;
             let _ = WATERBOX.set((load_host(&folder)?, std::fs::read(format!("{folder}/shock.wbx"))?));
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
         let mut files = Box::new(Files {
-            disc: shared(disc), bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
+            model, discs: disc::open(rom)?, bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
         });
         let inner = quietly(|| Inner::start(wbx, file, &mut files, Observer::default()))
             .context("the emulator rejected this disc or BIOS")?;
         Ok(Self {
             wbx, files, inner: Some(inner), saved: vec![], cycles: 0,
-            raw: vec![0; MAX_PIXELS], pixels: vec![0; SPECS.width * SPECS.height], audio: vec![0; MAX_SAMPLES * 2],
+            raw: vec![0; MAX_PIXELS], pixels: vec![0; model.specs.width * model.specs.height], audio: vec![0; MAX_SAMPLES * 2],
         })
     }
 
@@ -409,10 +418,11 @@ impl PlayStation {
         if width == 0 || height == 0 || width * height > self.raw.len() {
             return self.pixels.fill(0);
         }
-        for (y, row) in self.pixels.chunks_exact_mut(SPECS.width).enumerate() {
-            let from = &self.raw[y * height / SPECS.height * width..][..width];
+        let specs = &self.files.model.specs;
+        for (y, row) in self.pixels.chunks_exact_mut(specs.width).enumerate() {
+            let from = &self.raw[y * height / specs.height * width..][..width];
             for (x, pixel) in row.iter_mut().enumerate() {
-                *pixel = from[x * width / SPECS.width];
+                *pixel = from[x * width / specs.width];
             }
         }
     }
@@ -421,7 +431,7 @@ impl PlayStation {
 // SAFETY, for all of the below: `host` is live, and active while the core is called.
 impl Emulator for PlayStation {
     fn specs(&self) -> &'static Specs {
-        &SPECS
+        &self.files.model.specs
     }
     fn frame(&mut self, buttons: u64) {
         let inner: *mut Inner = &mut **self.inner.as_mut().expect("the console is gone");
@@ -433,14 +443,17 @@ impl Emulator for PlayStation {
             input[4 + axis * 2] = buttons.to_le_bytes()[4 + axis] ^ 0x80;
         }
         let command = match buttons {
-            _ if buttons & u64::from(SPECS.power) != 0 => COMMAND_POWER,
+            _ if buttons & u64::from(NTSC.power) != 0 => COMMAND_POWER,
             _ if buttons & KEY_RESET != 0 => COMMAND_RESET,
             _ => 0,
         };
+        let flags = if buttons & KEY_OPEN != 0 { FLAG_OPEN } else { 0 } | if buttons & KEY_CLOSE != 0 { FLAG_CLOSE } else { 0 };
+        // The disc that Close Tray puts in, or -1 for none. The core doesn't check it.
+        let disc = i32::from(buttons.to_le_bytes()[3] as i8).clamp(-1, self.files.discs.len() as i32 - 1);
         self.audio.resize(MAX_SAMPLES * 2, 0);
         let mut frame = Frame {
             video: self.raw.as_mut_ptr(), sound: self.audio.as_mut_ptr(), cycles: 0, width: 0, height: 0, samples: 0,
-            lagged: 0, flags: 0, command, input: input.as_mut_ptr(), time: START_TIME, disc: 0,
+            lagged: 0, flags, command, input: input.as_mut_ptr(), time: START_TIME, disc,
         };
         CURRENT.with(|c| c.0.set(inner));
         FILES.with(|f| f.0.set(&mut *self.files));
