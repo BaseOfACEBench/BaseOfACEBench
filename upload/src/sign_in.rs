@@ -20,8 +20,18 @@ use sha2::{Digest, Sha256};
 
 use crate::problem;
 
+/// What a sign-in allows, and the file that keeps it. Each has its own, so that uploading never
+/// holds more rights than it needs.
+#[derive(Clone, Copy)]
+pub struct Access {
+    scope: &'static str,
+    file: &'static str,
+}
+
 /// Can upload, but not read or delete.
-const SCOPE: &str = "https://www.googleapis.com/auth/youtube.upload";
+pub const UPLOAD: Access = Access { scope: "https://www.googleapis.com/auth/youtube.upload", file: "token.json" };
+/// Can do nearly anything to the channel. Google has nothing narrower that can change a video.
+pub const EDIT: Access = Access { scope: "https://www.googleapis.com/auth/youtube.force-ssl", file: "edit-token.json" };
 
 /// What Google answered to a request for a token.
 enum Answer {
@@ -32,8 +42,9 @@ enum Answer {
 
 pub struct Account<'a> {
     pub client: &'a Client,
-    /// Holds client_secret.json, and token.json once signed in.
+    /// Holds client_secret.json, and the access's own file once signed in.
     pub folder: PathBuf,
+    pub access: Access,
 }
 
 fn text<'v>(value: &'v Value, name: &str) -> Result<&'v str> {
@@ -58,7 +69,7 @@ impl Account<'_> {
     }
 
     fn save(&self, token: &Value) -> Result<()> {
-        let (path, new) = (self.folder.join("token.json"), self.folder.join("token.json.new"));
+        let (path, new) = (self.folder.join(self.access.file), self.folder.join(format!("{}.new", self.access.file)));
         let _ = fs::remove_file(&new); // Or it could keep other permissions.
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)
             .with_context(|| new.display().to_string())?;
@@ -80,7 +91,7 @@ impl Account<'_> {
 
     /// A fresh access token from the last sign-in, if that is still good.
     pub fn renew(&self) -> Result<Option<String>> {
-        let Some(mut token) = self.read("token.json")? else { return Ok(None) };
+        let Some(mut token) = self.read(self.access.file)? else { return Ok(None) };
         let form = [
             ("grant_type", "refresh_token"), ("refresh_token", text(&token, "refresh_token")?),
             ("client_id", text(&token, "client_id")?), ("client_secret", text(&token, "client_secret")?),
@@ -118,7 +129,7 @@ impl Account<'_> {
         let (state, verifier) = (random(), random());
         let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
         let url = Url::parse_with_params(text(program, "auth_uri")?, [
-            ("client_id", id), ("redirect_uri", &here), ("response_type", "code"), ("scope", SCOPE), ("state", &state),
+            ("client_id", id), ("redirect_uri", &here), ("response_type", "code"), ("scope", self.access.scope), ("state", &state),
             ("code_challenge", &challenge), ("code_challenge_method", "S256"), ("access_type", "offline"),
             ("prompt", "consent"),
         ])?;
@@ -130,7 +141,7 @@ impl Account<'_> {
         let access = text(&new, "access_token")?.to_string();
         self.save(&json!({
             "token": access, "refresh_token": text(&new, "refresh_token")?, "token_uri": token_url,
-            "client_id": id, "client_secret": password, "scopes": [SCOPE],
+            "client_id": id, "client_secret": password, "scopes": [self.access.scope],
         }))?;
         Ok(access)
     }
@@ -199,14 +210,14 @@ mod tests {
             _ => Reply::json(400, json!({"error": "invalid_grant", "error_description": "revoked"})),
         });
         let (folder, client) = (folder("sign-in"), Client::new());
-        let account = Account { client: &client, folder: folder.clone() };
+        let account = Account { client: &client, folder: folder.clone(), access: UPLOAD };
         assert!(account.renew().unwrap().is_none());
         fs::write(folder.join("client_secret.json"), json!({"installed": {"client_id": "id", "client_secret": "s",
             "auth_uri": "https://example.com/auth", "token_uri": google.url}}).to_string()).unwrap();
         let token = account.sign_in(|url| {
             let url = Url::parse(url).unwrap();
             let value = |name: &str| url.query_pairs().find(|(n, _)| n == name).unwrap().1.into_owned();
-            assert_eq!((value("scope"), value("code_challenge_method")), (SCOPE.into(), "S256".into()));
+            assert_eq!((value("scope"), value("code_challenge_method")), (UPLOAD.scope.into(), "S256".into()));
             let (back, state) = (value("redirect_uri"), value("state"));
             std::thread::spawn(move || {
                 // Other pages, and answers to somebody else's question, don't count.
@@ -220,6 +231,8 @@ mod tests {
         let saved = account.read("token.json").unwrap().unwrap();
         assert_eq!((&saved["token"], &saved["refresh_token"]), (&json!("a2"), &json!("r1")));
         assert_eq!(fs::metadata(folder.join("token.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        let editor = Account { client: &client, folder: folder.clone(), access: EDIT };
+        assert!(editor.renew().unwrap().is_none(), "a sign-in for uploads must not count for edits");
         assert!(account.renew().unwrap().is_none(), "a revoked sign-in needs a new one");
     }
 }

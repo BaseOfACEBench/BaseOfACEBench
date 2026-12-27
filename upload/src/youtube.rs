@@ -139,7 +139,7 @@ impl<'a> Upload<'a> {
     }
 }
 
-fn explain(reply: Response) -> String {
+pub fn explain(reply: Response) -> String {
     let status = reply.status();
     let body: Value = reply.json().unwrap_or_default();
     format!("{status} {}", body["error"]["message"].as_str().unwrap_or(""))

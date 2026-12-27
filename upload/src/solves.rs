@@ -17,8 +17,17 @@ pub fn download(client: &reqwest::blocking::Client) -> Result<Vec<u8>> {
     Ok(reply.map_err(|e| anyhow!("could not read {REPO}: {}", problem(&e)))?.to_vec())
 }
 
-/// The folder of the video's solve.
-pub fn find(archive: &[u8], video: &Sidecar) -> Result<String> {
+/// A solve in the repo, and what its solve.json says.
+#[derive(Debug)]
+pub struct Solve {
+    pub folder: String,
+    pub by: Option<String>,
+    pub solved_on: Option<String>,
+    pub video_url: Option<String>,
+}
+
+/// The video's solve.
+pub fn find(archive: &[u8], video: &Sidecar) -> Result<Solve> {
     let mut files: BTreeMap<String, [Value; 2]> = BTreeMap::new();
     for entry in tar::Archive::new(GzDecoder::new(archive)).entries()? {
         let mut entry = entry?;
@@ -30,13 +39,17 @@ pub fn find(archive: &[u8], video: &Sidecar) -> Result<String> {
         entry.read_to_end(&mut data)?;
         files.entry(format!("{system}/{game}/{solve}")).or_default()[kind] = serde_json::from_slice(&data)?;
     }
-    let found: Vec<String> = files.into_iter().filter(|(_, [solve, task])| {
+    let mut found: Vec<Solve> = files.into_iter().filter(|(_, [solve, task])| {
         task["rom"]["sha1"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&video.rom_sha1))
             && video.ace_seconds.is_some() && solve["ace_seconds"].as_f64() == video.ace_seconds
-    }).map(|(folder, _)| folder).collect();
+    }).map(|(folder, [solve, _])| {
+        let text = |name: &str| solve[name].as_str().filter(|t| !t.is_empty()).map(String::from);
+        Solve { folder, by: text("by"), solved_on: text("solved_on"), video_url: text("video_url") }
+    }).collect();
     ensure!(!found.is_empty(), "{REPO} has no solve with this video's ROM and time. Add it there and push it first");
-    ensure!(found.len() == 1, "{REPO} has {} solves with this video's ROM and time: {}", found.len(), found.join(", "));
-    Ok(found.concat())
+    ensure!(found.len() == 1, "{REPO} has {} solves with this video's ROM and time: {}", found.len(),
+        found.iter().map(|s| &s.folder[..]).collect::<Vec<_>>().join(", "));
+    Ok(found.remove(0))
 }
 
 #[cfg(test)]
@@ -58,7 +71,7 @@ mod tests {
         put("README.md".into(), json!(""));
         for (name, rom, seconds) in solves {
             put(format!("gba/some-game/{name}/task.json"), json!({"rom": {"sha1": rom}}));
-            put(format!("gba/some-game/{name}/solve.json"), json!({"ace_seconds": seconds}));
+            put(format!("gba/some-game/{name}/solve.json"), json!({"ace_seconds": seconds, "by": "Me", "video_url": ""}));
             put(format!("gba/some-game/{name}/showoff/solve.json"), json!({"ace_seconds": seconds}));
         }
         tar.into_inner().unwrap().finish().unwrap()
@@ -70,7 +83,8 @@ mod tests {
         let (rom, time) = (&video.rom_sha1[..], video.ace_seconds.unwrap());
         let upper = rom.to_uppercase();
         let found = |solves: &[(&str, &str, f64)]| find(&archive(solves), &video);
-        assert_eq!(found(&[("slower", rom, time + 1.0), ("right", &upper, time), ("other", &other, time)]).unwrap(), "gba/some-game/right");
+        let right = found(&[("slower", rom, time + 1.0), ("right", &upper, time), ("other", &other, time)]).unwrap();
+        assert_eq!((&right.folder[..], right.by.as_deref(), right.video_url), ("gba/some-game/right", Some("Me"), None));
         assert!(found(&[]).is_err());
         assert!(found(&[("slower", rom, time + 1.0), ("other", &other, time)]).is_err());
         assert!(found(&[("one", rom, time), ("two", rom, time)]).is_err());

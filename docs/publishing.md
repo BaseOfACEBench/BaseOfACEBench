@@ -20,16 +20,38 @@ another payload, the time can change, so add the solve after the final render.
   if there is one. These come from [the task](runs.md). The time runs from power-on until the payload first runs.
 - **World record:** `--world-record` puts `[WR]` at the start of the title. Nothing
   checks the claim.
-- **Date of the solve:** the day it was graded, in UTC. If you graded it again
-  later, pass the real date with `--solved-on YYYY-MM-DD`.
-- **Chapters:** power-on, 30 seconds before the movie's `ACE start` subtitle, and
-  its [`Payload entry` subtitle](rendering.md). YouTube only shows chapters if there are at
-  least 3, each 10 seconds or longer, so short videos get none.
+- **Author and date of the solve:** from `--by` and `--solved-on YYYY-MM-DD`, or else from
+  the solve's `solve.json` in the solves repo.
+- **Chapters:** "Power-on", then "Glitch starts in 30 seconds" before the movie's
+  [`ACE start` subtitle](rendering.md), then "Arbitrary code execution" when the payload
+  runs, which the grader measures. If `ACE start` is in the first 40 seconds, the second
+  chapter comes 30 seconds before the payload runs instead. YouTube only shows chapters if
+  there are at least 3, each 10 seconds or longer, so short videos get none.
 
 `render` writes these facts to `out.json`, next to the video. Only a graded,
 successful solve can be uploaded. A video with your own payload counts if you
 rendered it with `--results`. The time is the one in the video, which can differ
 a little from the graded one, because payloads differ.
+
+## Changing a published video
+
+After a new world record, or a change to the text that the uploader writes, change the title
+and description of the old video. This needs only the `out.json` from its render, and its
+`video_url` in the solves repo.
+
+```sh
+nix run .#upload -- out.json --edit                              # Shows what would change
+nix run .#upload -- out.json --edit --apply                      # Changes it
+nix run .#upload -- out.json --edit --no-world-record --apply    # Also removes [WR]
+```
+
+`[WR]` stays as it is unless you pass `--world-record` or `--no-world-record`. Changes that you
+made by hand to the title or description are lost, so look at the first command's output. The
+privacy, tags and everything else stay.
+
+The first `--edit` asks you to sign in again, because uploading can't change videos. Google has no
+permission for only this: the new sign-in could also delete videos, although this program
+never does. It is kept apart, in `~/.config/ace-upload/edit-token.json`.
 
 ## video.json
 
