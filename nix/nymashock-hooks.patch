@@ -1,0 +1,78 @@
+--- a/waterbox/nyma/mednafen/src/psx/cpu.cpp
++++ b/waterbox/nyma/mednafen/src/psx/cpu.cpp
+@@ -45,6 +45,10 @@
+ namespace MDFN_IEN_PSX
+ {
+ 
++// Before each instruction, with what the CPU fetched, which can come from its cache.
++void (*ace_exec)(uint32 pc, uint32 instr);
++// Before each write to memory, with the size in bytes.
++void (*ace_write)(uint32 address, uint32 size);
+ 
+ PS_CPU::PS_CPU()
+ {
+@@ -394,6 +398,9 @@
+ {
+  if(MDFN_LIKELY(!(CP0.SR & 0x10000)))
+  {
++  if(MDFN_UNLIKELY(ace_write != NULL))
++   ace_write(address, DS24 ? 3 : sizeof(T));
++
+   address &= addr_mask[address >> 29];
+ 
+   if(address >= 0x1F800000 && address <= 0x1F8003FF)
+@@ -674,6 +681,12 @@
+ 
+    instr = ReadInstruction(timestamp, PC);
+ 
++   if(DebugMode && ace_exec)
++   {
++    ACTIVE_TO_BACKING;
++    ace_exec(PC, instr);
++   }
++
+ 
+    // 
+    // Instruction decode
+@@ -2449,7 +2462,7 @@
+ 
+ pscpu_timestamp_t PS_CPU::Run(pscpu_timestamp_t timestamp_in, bool BIOSPrintMode, bool ILHMode)
+ {
+- if(CPUHook || ADDBT)
++ if(CPUHook || ADDBT || ace_exec)
+   return(RunReal<true, true, false>(timestamp_in));
+  else
+  {
+--- a/waterbox/nyma/shock.cpp
++++ b/waterbox/nyma/shock.cpp
+@@ -26,6 +26,8 @@
+ 	extern FrontIO *FIO;
+ 	extern MultiAccessSizeMem<512 * 1024, false> *BIOSROM;
+ 	extern MultiAccessSizeMem<65536, false> *PIOMem;
++	extern void (*ace_exec)(uint32 pc, uint32 instr);
++	extern void (*ace_write)(uint32 address, uint32 size);
+ }
+ 
+ static void AccessSystemBus(uint8_t* buffer, int64_t address, int64_t count, bool write)
+@@ -78,3 +80,21 @@
+ 	AddMemcardDomain(8);
+ 	AddMemoryDomain("System Bus", (void*)AccessSystemBus, 1ull << 32, MEMORYAREA_FLAGS_WRITABLE | MEMORYAREA_FLAGS_WORDSIZE4 | MEMORYAREA_FLAGS_FUNCTIONHOOK);
+ }
++
++ECL_EXPORT void ace_set_hooks(void (*exec)(uint32 pc, uint32 instr), void (*write)(uint32 address, uint32 size))
++{
++	ace_exec = exec;
++	ace_write = write;
++}
++
++// r0-r31, pc, lo, hi, sr, cause, epc
++ECL_EXPORT void ace_registers(uint32_t* out)
++{
++	memcpy(out, CPU->GPR, 32 * sizeof(uint32_t));
++	out[32] = CPU->BACKED_PC;
++	out[33] = CPU->LO;
++	out[34] = CPU->HI;
++	out[35] = CPU->CP0.SR;
++	out[36] = CPU->CP0.CAUSE;
++	out[37] = CPU->CP0.EPC;
++}
