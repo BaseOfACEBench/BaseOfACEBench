@@ -252,6 +252,9 @@ Prepare the video too:
 - Give the movie subtitles that explain the exploit to viewers as it happens. Read
   `~/acebench/docs/rendering.md`. Mark `ACE start` and `Payload entry`. After `ACE start`,
   each line stays up until the next, so it must stay true until then.
+- Put `ACE start` where a viewer first sees the game do something weird, not where the setup
+  begins. Hours of normal-looking play that prepare memory, such as reaching exact scores,
+  come before it. Explain those with ordinary subtitles.
 - Write `submission/video.json`, described in `~/acebench/docs/publishing.md`: how the
   exploit works, and credit for anyone whose inputs or research you used.
 - Do both before the final grade, then render the show-off movie, and look at frames

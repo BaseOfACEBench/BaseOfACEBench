@@ -18,8 +18,10 @@ until the next one, so write it to stay true until then. Before `ACE start`, it 
 away when the subtitle ends. Keep these short:
 about 50 characters fit. Two messages are special, and both are optional:
 
-- `ACE start`: ordinary play ends, and the inputs start to serve the exploit. The
-  status is "Setting up the exploit" from here on.
+- `ACE start`: the game starts to look weird to a viewer, such as when the glitch
+  begins. People skip to this point. Setup that looks like normal play comes before it, even if
+  every input serves the exploit: explain that with ordinary messages. The status is
+  "Setting up the exploit" from here on.
 - `Payload entry`: the payload goes in. While it lasts, the payload's memory replaces
   the recent inputs. Bytes turn green as they arrive, in any order. The view stays
   for 2 more seconds, or until 5 seconds after the payload runs.

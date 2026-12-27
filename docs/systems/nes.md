@@ -89,8 +89,8 @@ from acekit.bk2 import ACE_START, PAYLOAD_ENTRY
 write_movie(..., subtitles=[(first_frame, frames, ACE_START), (first_frame, frames, PAYLOAD_ENTRY)])
 ```
 
-`ACE_START` is where the inputs stop being ordinary play and start serving the
-exploit. `PAYLOAD_ENTRY` is where the payload itself goes in.
+`ACE_START` is where a viewer first sees the game do something weird, not where the setup
+begins. `PAYLOAD_ENTRY` is where the payload itself goes in.
 
 Movies made another way must use the `quickerNES` core with a standard pad in both
 ports, start from power-on, and have the SHA-1 of the whole ROM file in the header.
