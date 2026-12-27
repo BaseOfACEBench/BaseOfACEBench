@@ -3,4 +3,5 @@ result-*
 __pycache__/
 *.qcow2
 runs/
+bios/
 target/

@@ -87,4 +87,4 @@ nix run .#grader -- prepare <definition directory> <new task directory> --rom ga
 The result is a complete task directory. A wrong file is refused here, and again
 before every run. The agent and `solve` can read both files in `/task`.
 
-Keep these directories out of the repo. `runs/` is ignored by git.
+Keep these directories out of the repo. Git ignores `runs/`, and `bios/`, which is a good place for your BIOS files.
