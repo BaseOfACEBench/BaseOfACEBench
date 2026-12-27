@@ -65,9 +65,10 @@ in
       cp -r --no-preserve=mode ${release} "$tmp/app"
       export HOME="$tmp" ACE_OUT="$tmp/out" ACE_PROGRESS="$tmp/progress" ACE_ADDR="$3" ACE_LEN="$4" ACE_SETTLE="$5"
       export LD_LIBRARY_PATH="$tmp/app/dll:$tmp/app:${libs}/lib"
-      # Mono normally pauses threads for garbage collection with a signal. When that lands in a core
-      # that runs in BizHawk's Waterbox, such as the SNES one, BizHawk can crash or hang.
-      export MONO_THREADS_SUSPEND=coop
+      # Mono pauses threads for garbage collection with a signal. When that lands in a core that runs
+      # in BizHawk's Waterbox, such as the SNES one, BizHawk can crash or hang. With this much memory
+      # for new objects, these short movies end before Mono needs to collect any.
+      export MONO_GC_PARAMS=nursery-size=1g
       export MONO_CRASH_NOFILE=1 MONO_WINFORMS_XIM_STYLE=disabled
       export ALSOFT_DRIVERS=null LIBGL_ALWAYS_SOFTWARE=1
       rom=$(realpath "$1") movie=$(realpath "$2")
@@ -79,11 +80,15 @@ in
           '.FirmwareUserSpecifications[$id] = $file' <<< "$config")
         shift 2
       done
+      # Without shared memory (MIT-SHM). With it, cairo waits for a message when it has drawn a picture,
+      # and sometimes never gets it.
+      screen="-screen 0 640x480x24 -nolisten tcp -extension MIT-SHM"
       cd "$tmp/app"
       for _ in 1 2 3; do
         echo "$config" > "$tmp/config.ini"; rm -f "$ACE_PROGRESS" "$ACE_OUT"
         status=0
-        python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" xvfb-run -a mono EmuHawk.exe --gdi --chromeless \
+        python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" \
+            xvfb-run -a -s "$screen" mono EmuHawk.exe --gdi --chromeless \
             --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
             --movie="$movie" "$rom" > "$tmp/log" 2>&1 || status=$?
         if [ "$status" = 0 ] && [ -s "$ACE_OUT" ]; then

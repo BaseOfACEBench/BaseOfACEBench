@@ -2,7 +2,8 @@
 
 A time limit would also kill a healthy command on a busy computer. So this counts what the
 command got to do since PROGRESS_FILE last changed. It has stalled if it used a lot of CPU
-time since then, or was idle for long: not running, and not waiting for a CPU or disk either.
+time since then, or was idle for long: hardly running, nor waiting for a CPU or disk. A frozen
+BizHawk still wakes up now and then, and on a busy computer it waits for a CPU each time.
 """
 
 import glob
@@ -13,7 +14,7 @@ import sys
 import time
 
 MAX_BUSY = 180  # CPU seconds without progress. Starting BizHawk takes about 10.
-MAX_IDLE = 60
+MAX_IDLE = 20
 
 
 def activity(session, seen):
@@ -40,17 +41,21 @@ def activity(session, seen):
 
 def main():
     progress, command = sys.argv[1], sys.argv[2:]
+    stopped = []  # Only noted, so that `finally` always runs.
+    signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
     process = subprocess.Popen(command, start_new_session=True)
     seen, last, busy, idle, then = {}, None, 0, 0, time.monotonic()
     try:
         while process.poll() is None:
             time.sleep(1)
+            if stopped:
+                sys.exit("stopped")
             now = time.monotonic()
             ran, waited, disk = activity(process.pid, seen)
             changed = os.stat(progress).st_size if os.path.exists(progress) else None
             if changed != last:
                 last, busy, idle = changed, 0, 0
-            elif disk or ran + waited > 0.05 * (now - then):
+            elif disk or ran + waited > 0.3 * (now - then):
                 busy += ran
             else:
                 # At most one second per look, in case this process itself had to wait.
