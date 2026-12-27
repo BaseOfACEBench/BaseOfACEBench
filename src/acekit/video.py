@@ -11,6 +11,7 @@ MIN_CHAPTER, MIN_CHAPTERS = 10, 3  # YouTube ignores all chapters otherwise.
 
 # Short and full names.
 PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advance"),
+             "gbc": ("GBC", "Game Boy Color"),
              "genesis": ("Genesis", "Sega Genesis"), "nds": ("DS", "Nintendo DS"),
              "nes": ("NES", "Nintendo Entertainment System"),
              "snes": ("SNES", "Super Nintendo Entertainment System")}

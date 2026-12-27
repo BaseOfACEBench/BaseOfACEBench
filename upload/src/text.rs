@@ -96,6 +96,7 @@ pub fn compose(video: &Sidecar, options: &Options) -> Result<(String, String)> {
     let platform = match &video.system[..] {
         "gameboy" => "Game Boy",
         "gba" => "GBA",
+        "gbc" => "GBC",
         "genesis" => "Genesis",
         "nds" => "DS",
         "nes" => "NES",

@@ -204,7 +204,7 @@ pub fn render(task: &Task, mut source: Source, output: &Path, options: &Options)
         .filter_map(|(name, message)| Some((name, mark(&subtitles, message)?.0))).collect();
     let scene = Scene {
         game: Game {
-            title: if task.title.is_empty() { &task.id } else { &task.title }, system: task.system.name,
+            title: if task.title.is_empty() { &task.id } else { &task.title }, system: task.platform(),
             region: task.region.as_deref(), revision: task.revision.as_deref(), buttons: task.console.buttons,
             by: options.by.as_deref(),
         },
@@ -266,7 +266,7 @@ pub fn render(task: &Task, mut source: Source, output: &Path, options: &Options)
 
     let run = task.definition();
     let sidecar = json!({
-        "task": task.id, "system": task.system.name, "title": scene.game.title,
+        "task": task.id, "system": task.platform(), "title": scene.game.title,
         "emulator": format!("{} ({})", run["emulator"].as_str().unwrap_or(""), task.console.core),
         "rom_name": run["rom_name"], "region": run["region"], "revision": run["revision"],
         "rom_sha1": run["rom_sha1"], "bios_sha1": run["bios_sha1"],

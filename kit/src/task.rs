@@ -163,6 +163,11 @@ impl Task {
         systems::open(self.console.name, &self.rom, self.bios())
     }
 
+    /// What videos call the console. The Game Boy Color is a system of its own there.
+    pub fn platform(&self) -> &'static str {
+        if self.console.name == "CGB_E" { "gbc" } else { self.system.name }
+    }
+
     /// What defines a run on this task, apart from the movie and payload.
     pub fn definition(&self) -> Value {
         json!({

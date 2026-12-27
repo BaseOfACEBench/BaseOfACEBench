@@ -45,7 +45,7 @@ def main():
         streams = json.load(f)
     agent, verifier, proxy = (load(args.engine, streams[k]) for k in (system, "verifier", "proxy"))
     values = {
-        "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": PLATFORMS[system], "SYSTEM": system,
+        "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": "Game Boy Color" if spec["console"] == "CGB_E" else PLATFORMS[system], "SYSTEM": system,
         "NAME": re.sub(r"[^a-z0-9]+", "-", spec["id"].lower()).strip("-"),
         "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier, "PROXY_IMAGE": proxy,
         "AGENT_TIMEOUT": args.agent_hours * 3600, "HOURS": f"{args.agent_hours:g}",
