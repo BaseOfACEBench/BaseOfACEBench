@@ -104,8 +104,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     test "$(ffprobe -v error -select_streams v -show_entries stream=height,color_space -of csv=p=0 solve.mp4)" = 1440,bt709
     color=$(ffmpeg -v error -sseof -0.5 -i solve.mp4 -frames:v 1 -vf scale=in_color_matrix=bt709:in_range=tv,format=rgb24,crop=1:1:2000:1175 \
       -f rawvideo - | od -An -tu1)
+    # Compression can move blue by 7. The wrong standard would move green by 20 and red by 10.
     echo "green: $color"; read -r red green blue <<< "$color"
-    near "$red" 84 6; near "$green" 214 6; near "$blue" 122 6
+    near "$red" 84 6; near "$green" 214 6; near "$blue" 122 10
 
     # Drawing in many pieces must give the same pictures as in one. Pair them by number,
     # because each join can move the rest by a microsecond.
