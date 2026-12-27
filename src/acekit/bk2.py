@@ -35,15 +35,16 @@ class InvalidMovie(ValueError):
     pass
 
 
-def write_movie(path, inputs, rom, console="DMG_B", bios=None, subtitles=()):
+def write_movie(path, inputs, rom, console="DMG_B", bios=None, subtitles=(), boot_firmware=False):
     """Write a movie that starts from power-on, with one input mask per frame.
 
     `path` can also be a file object. `rom` and `bios` are the file contents
     (for the DS, `bios` is its three files, one after the other). Only
     their hashes go into the movie. `subtitles` are (first frame, frames, message).
+    `boot_firmware` must be as in task.json.
     """
     data = _native.write_movie(list(inputs), bytes(rom), console, bios and bytes(bios),
-                               [tuple(s) for s in subtitles])
+                               [tuple(s) for s in subtitles], boot_firmware)
     if hasattr(path, "write"):
         path.write(data)
     else:
@@ -59,9 +60,9 @@ def read_subtitles(data):
     return _native.read_subtitles(bytes(data))
 
 
-def read_movie(data, rom, console, max_frames, bios=None):
+def read_movie(data, rom, console, max_frames, bios=None, boot_firmware=False):
     """Check a movie against a task's machine and return its input masks."""
     try:
-        return _native.read_movie(bytes(data), bytes(rom), console, max_frames, bios and bytes(bios))
+        return _native.read_movie(bytes(data), bytes(rom), console, max_frames, bios and bytes(bios), boot_firmware)
     except ValueError as e:
         raise InvalidMovie(str(e)) from None

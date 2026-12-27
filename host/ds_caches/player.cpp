@@ -1,6 +1,7 @@
-// ds-caches real|coherent ADDRESS LENGTH < (ROM, BIOS files or nothing, one 4-byte input mask per frame)
+// ds-caches real|coherent ADDRESS LENGTH [firmware] < (ROM, BIOS files or nothing, one 4-byte input mask per frame)
 //
 // The size of the ROM and of the BIOS files goes before each, as 4 bytes.
+// With "firmware", the console starts through it.
 //
 // Replays inputs on a melonDS that emulates the ARM9's caches, and prints what the ARM9 then
 // sees at ADDRESS. With "coherent", the caches never differ from memory, but the timing is the
@@ -31,7 +32,7 @@ static u8 see(NDS& nds, u32 addr)
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
     const rlimit limit{CPU_SECONDS, CPU_SECONDS};
     if (setrlimit(RLIMIT_CPU, &limit)) return 1;
     ARMv5::AlwaysCoherent = !strcmp(argv[1], "coherent");
@@ -72,19 +73,29 @@ int main(int argc, char** argv)
     if (!cart) return 1;
     nds->SetNDSCart(std::move(cart));
     // As BizHawk's default settings.
-    auto& user = nds->GetFirmware().GetEffectiveUserData();
     const std::u16string name = u"melonDS", message = u"Melons Taste Great!";
-    memcpy(user.Nickname, name.data(), name.size() * 2);
-    user.NameLength = name.size();
-    memcpy(user.Message, message.data(), message.size() * 2);
-    user.MessageLength = message.size();
-    user.BirthdayMonth = 11;
-    user.BirthdayDay = 3;
-    user.FavoriteColor = 2;
-    user.UpdateChecksum();
+    for (auto& user : nds->GetFirmware().GetUserData())
+    {
+        memset(user.Bytes, 0, 0x74);
+        user.Version = 5;
+        user.TouchCalibrationADC2[0] = 255 << 4;
+        user.TouchCalibrationADC2[1] = 191 << 4;
+        user.TouchCalibrationPixel2[0] = 255;
+        user.TouchCalibrationPixel2[1] = 191;
+        memcpy(user.Nickname, name.data(), name.size() * 2);
+        user.NameLength = name.size();
+        memcpy(user.Message, message.data(), message.size() * 2);
+        user.MessageLength = message.size();
+        user.BirthdayMonth = 11;
+        user.BirthdayDay = 3;
+        user.FavoriteColor = 2;
+        user.Settings = 0xEC71; // English, start the game at once, full brightness.
+        user.UpdateChecksum();
+    }
     nds->Reset();
     nds->RTC.SetDateTime(2010, 1, 1, 0, 0, 0);
-    nds->SetupDirectBoot("nds.rom");
+    if (argc == 4) nds->SetupDirectBoot("nds.rom");
+    else if (nds->NeedsDirectBoot()) return 1;
     nds->Start();
 
     for (; at + 4 <= in.size(); at += 4)

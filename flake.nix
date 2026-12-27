@@ -29,7 +29,7 @@
     in
     {
       packages.${system} = {
-        inherit (ace) acekit;
+        inherit (ace) acekit test-original-ds-bios;
         bizhawk-check = ace.bizhawk.check;
         upload = ace.uploader;
         upload-python = ace.uploader-python;

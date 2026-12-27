@@ -83,7 +83,7 @@ impl Source {
     /// Add what grading found out about the solve that made this movie.
     fn attach(&mut self, task: &Task, inputs: &[u32], results: &Path) -> Result<()> {
         let graded = Self::load(results, None)?;
-        let other = read_movie(&graded.movie, &task.rom, task.console, task.max_frames, task.bios.as_deref())?;
+        let other = read_movie(&graded.movie, &task.rom, task.console, task.max_frames, task.bios())?;
         let shared = shared_frames(&[inputs, &other]);
         // The same solve gives the same inputs until the payload goes in.
         let (entry, _) = mark(&read_subtitles(&self.movie), PAYLOAD_ENTRY)
@@ -190,7 +190,7 @@ fn draw_segment(scene: &Scene, watch: &mut Watch, first: usize, last: usize, pat
 
 /// Make a video, and a .json file next to it for publishing. Returns a summary.
 pub fn render(task: &Task, mut source: Source, output: &Path, options: &Options) -> Result<String> {
-    let mut inputs = read_movie(&source.movie, &task.rom, task.console, task.max_frames, task.bios.as_deref())?;
+    let mut inputs = read_movie(&source.movie, &task.rom, task.console, task.max_frames, task.bios())?;
     if let Some(results) = &options.results {
         source.attach(task, &inputs, results)?;
     }

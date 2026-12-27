@@ -23,8 +23,8 @@ class Emulator:
     REGISTERS = ()
     HIT = None  # The type of a watch hit.
 
-    def __init__(self, console, rom, bios=None, trace=False):
-        self._console = _native.Console(console, bytes(rom), bios and bytes(bios))
+    def __init__(self, console, rom, bios=None, trace=False, boot_firmware=False):
+        self._console = _native.Console(console, bytes(rom), bios and bytes(bios), boot_firmware)
         self.frames = 0
         _open.add(self)
         if trace:

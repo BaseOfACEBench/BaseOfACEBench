@@ -6,11 +6,16 @@
 use std::{collections::HashMap, io};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use flate2::Crc;
 use serde::Serialize;
 use serde_json::{Map, Serializer, Value, json, ser::Formatter};
 use sha1::{Digest, Sha1};
 
 use crate::zip;
+
+/// The CRC-32s of the DS's original BIOS files.
+const DS_ARM9_BIOS: u32 = 0x2AB2_3573;
+pub const DS_ARM7_BIOS: u32 = 0x1280_F0D5;
 
 const MAX_FILES: usize = 32;
 const MAX_LUMP: usize = 64 << 20;
@@ -53,6 +58,20 @@ pub struct Console {
     pub bios: &'static [&'static str],
     /// Whether BizHawk has no replacement for them.
     pub needs_bios: bool,
+}
+
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = Crc::new();
+    crc.update(data);
+    crc.sum()
+}
+
+/// A console's BIOS files, one after the other, and how it starts with them.
+#[derive(Clone, Copy)]
+pub struct Bios<'a> {
+    pub files: &'a [u8],
+    /// Start the DS's firmware, which then starts the game, as when a real DS is switched on.
+    pub boot_firmware: bool,
 }
 
 const SAMEBOY: Console = Console {
@@ -193,17 +212,28 @@ impl Console {
         Ok(vec![&bios[..0x1000], &bios[0x1000..0x5000], &bios[0x5000..]])
     }
 
+    /// Whether the DS can start its firmware. If not, BizHawk would skip it without saying so.
+    pub fn check_bios(&self, bios: Bios) -> Result<()> {
+        let files = self.bios_files(bios.files)?;
+        if bios.boot_firmware {
+            ensure!(files.len() == 3, "only the DS has boot_firmware");
+            ensure!(crc32(files[0]) == DS_ARM9_BIOS && crc32(files[1]) == DS_ARM7_BIOS && files[2].len() > 0x20000,
+                "boot_firmware needs the original BIOS files, and the firmware of a DS or DS Lite");
+        }
+        Ok(())
+    }
+
     /// The headers that name the BIOS files in a movie, with their hashes.
-    fn bios_headers(&self, bios: Option<&[u8]>) -> Result<Vec<(&'static str, String)>> {
+    fn bios_headers(&self, bios: Option<Bios>) -> Result<Vec<(&'static str, String)>> {
         let Some(bios) = bios else {
             ensure!(!self.needs_bios, "{} movies need the BIOS", self.name);
             return Ok(vec![]);
         };
-        Ok(self.bios.iter().copied().zip(self.bios_files(bios)?.into_iter().map(sha1_upper)).collect())
+        Ok(self.bios.iter().copied().zip(self.bios_files(bios.files)?.into_iter().map(sha1_upper)).collect())
     }
 
     /// The settings that define the machine. The emulators here start with the same values.
-    pub fn sync(&self, bios: bool) -> Value {
+    pub fn sync(&self, bios: Option<Bios>) -> Value {
         match self.name {
             "AGB" => json!({
                 "SkipBios": false, "RTCUseRealTime": false, "RTCInitialTime": "2010-01-01T00:00:00",
@@ -219,8 +249,8 @@ impl Console {
                 "ThreeDeeRenderer": 0, "ThreadedRendering": false, "GLScaleFactor": 1, "GLBetterPolygons": false,
                 "GLHiResCoordinates": false, "EnableJIT": false, "JITMaxBranchSize": 32, "JITLiteralOptimizations": true,
                 "JITBranchOptimizations": true, "InitialTime": "2010-01-01T00:00:00", "UseRealTime": false,
-                "UseTouchInterpolation": true, "UseDSi": false, "UseRealBIOS": bios, "FullDSiBIOSBoot": false,
-                "SkipFirmware": true, "FirmwareOverride": true, "ClearNAND": true, "EnableDLDI": false,
+                "UseTouchInterpolation": true, "UseDSi": false, "UseRealBIOS": bios.is_some(), "FullDSiBIOSBoot": false,
+                "SkipFirmware": !bios.is_some_and(|b| b.boot_firmware), "FirmwareOverride": true, "ClearNAND": true, "EnableDLDI": false,
                 "EnableDSiSDCard": false, "DSiDSPHLE": true, "FirmwareStartUp": 0, "FirmwareUsername": "melonDS",
                 "FirmwareLanguage": 1, "FirmwareBirthdayMonth": 11, "FirmwareBirthdayDay": 3,
                 "FirmwareFavouriteColour": 2, "FirmwareMessage": "Melons Taste Great!"}),
@@ -235,7 +265,7 @@ impl Console {
         }
     }
 
-    fn sync_with_type(&self, bios: bool) -> Map<String, Value> {
+    fn sync_with_type(&self, bios: Option<Bios>) -> Map<String, Value> {
         let mut all = Map::new();
         all.insert("$type".into(), self.sync_type.into());
         all.extend(self.sync(bios).as_object().cloned().unwrap_or_default());
@@ -353,7 +383,7 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 ///
 /// `rom` and `bios` are the file contents. Only their hashes go into the movie.
 pub fn write_movie(
-    inputs: &[u32], rom: &[u8], console: &Console, bios: Option<&[u8]>, subtitles: &[Subtitle],
+    inputs: &[u32], rom: &[u8], console: &Console, bios: Option<Bios>, subtitles: &[Subtitle],
 ) -> Result<Vec<u8>> {
     let mut header = format!(
         "MovieVersion BizHawk v2.0.0\nPlatform {}\nCore {}\nGameName ACE task\nSHA1 {}\nrerecordCount 0\n",
@@ -384,7 +414,7 @@ pub fn write_movie(
         ("Header.txt", header),
         ("Comments.txt", "\n".into()),
         ("Subtitles.txt", subtitles.join("\n") + "\n"),
-        ("SyncSettings.json", spaced(&json!({"o": console.sync_with_type(bios.is_some())}))? + "\n"),
+        ("SyncSettings.json", spaced(&json!({"o": console.sync_with_type(bios)}))? + "\n"),
         ("Input Log.txt", log),
     ]))
 }
@@ -425,7 +455,7 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// Check a movie against a task's machine and return its input masks.
-pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize, bios: Option<&[u8]>) -> Result<Vec<u32>> {
+pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize, bios: Option<Bios>) -> Result<Vec<u32>> {
     let files = zip::read(data, MAX_FILES).map_err(|e| anyhow!("not a readable .bk2: {e}"))?;
     let lump = |name: &str| -> Result<String> {
         let file = files.iter().find(|f| f.name == name).with_context(|| format!("missing '{name}'"))?;
@@ -452,17 +482,18 @@ pub fn read_movie(data: &[u8], rom: &[u8], console: &Console, max_frames: usize,
             "movie was made with a different BIOS, or does not name it");
     }
 
-    let expected = console.sync_with_type(bios.is_some());
+    let expected = console.sync_with_type(bios);
     let sync: Value = serde_json::from_str(&sync_text).map_err(|_| anyhow!("unreadable sync settings"))?;
     let sync = sync["o"].as_object().context("unreadable sync settings")?;
     let matches = sync.iter().all(|(key, value)| {
         console.ignored.contains(&key.as_str()) || expected.get(key).is_some_and(|e| same(e, value))
     });
     ensure!(matches && sync.contains_key("$type"), "sync settings do not match the task's machine");
-    // BizHawk's default is its own BIOS.
+    // BizHawk's default is its own BIOS, and to skip the firmware.
     let real_bios = (bios.is_some() && !console.needs_bios).then_some("UseRealBIOS");
+    let boot = bios.is_some_and(|b| b.boot_firmware).then_some("SkipFirmware");
     let missing: Vec<&str> =
-        console.required.iter().copied().chain(real_bios).filter(|k| !sync.contains_key(*k)).collect();
+        console.required.iter().copied().chain(real_bios).chain(boot).filter(|k| !sync.contains_key(*k)).collect();
     ensure!(missing.is_empty(), "sync settings must state {}", missing.join(", "));
 
     let (key, mut seen_key) = (console.log_key(), false);

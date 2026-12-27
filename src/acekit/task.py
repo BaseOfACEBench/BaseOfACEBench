@@ -20,6 +20,7 @@ class Task:
     console: str
     rom: bytes
     bios: bytes | None
+    boot_firmware: bool
     rom_file: str
     rom_name: str | None
     region: str | None
@@ -43,7 +44,8 @@ class Task:
         return cls(**fields, _definition=definition)
 
     def open(self):
-        return SYSTEMS[self.system].open(self.rom, self.bios, self.console)
+        more = {"boot_firmware": True} if self.boot_firmware else {}
+        return SYSTEMS[self.system].open(self.rom, self.bios, self.console, **more)
 
     def definition(self):
         """What defines a run on this task, apart from the movie and payload."""

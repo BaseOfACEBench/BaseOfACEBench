@@ -6,7 +6,7 @@
 |---|---|
 | Emulator | BizHawk 2.11.1, melonDS core, without its recompiler |
 | Console | Original DS, not DSi. Games for both run in DS mode |
-| BIOS and firmware | The files in `/task`, if `task.json` names them under `bios`. Otherwise the replacements built into the core. Either way there is no firmware menu: the game starts at once |
+| BIOS and firmware | The files in `/task`, if `task.json` names them under `bios`. Otherwise the replacements built into the core. The game starts at once, unless `task.json` has `"boot_firmware": true` |
 | Firmware settings | English, name `melonDS`, birthday November 3, message `Melons Taste Great!` |
 | RAM at power-on | Zero, apart from the game's own programs and header |
 | Save data | None at the start: save memory is filled with `$FF` |
@@ -35,6 +35,11 @@ bios = b"".join(open(f"/task/{name}.bin", "rb").read() for name in ("bios9", "bi
 nds = NintendoDS(rom, bios)
 write_movie(path, inputs, rom, "NTR", bios)
 ```
+
+If `task.json` has `"boot_firmware": true`, add `boot_firmware=True` to both. The console then starts as
+when a real one is switched on. The firmware shows a warning until the lower screen is touched, such
+as with `touch(128, 96)` in frames 300-309, and then starts the game. The Power button leads back to
+the warning.
 
 ## Two processors
 

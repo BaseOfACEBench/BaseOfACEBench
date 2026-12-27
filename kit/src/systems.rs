@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 
+use crate::bk2::Bios;
 use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, quicknes::Nes, sameboy::GameBoy, snes::Snes};
 use crate::payloads::{self, Expect, Maker};
 
@@ -53,9 +54,9 @@ impl System {
     }
 }
 
-pub fn open(console: &str, rom: &[u8], bios: Option<&[u8]>) -> Result<Box<dyn Emulator>> {
+pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emulator>> {
     Ok(match console {
-        "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?)?),
+        "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?.files)?),
         "MD1_US" => Box::new(Genesis::new(rom)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "SNES_US" => Box::new(Snes::new(rom)?),

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::{bk2::Console, emulator::Emulator, payloads, systems::{self, System}};
+use crate::{bk2::{Bios, Console}, emulator::Emulator, payloads, systems::{self, System}};
 
 const BIZHAWK_VERSION: &str = "2.11.1"; // Must match nix/bizhawk.nix.
 
@@ -27,6 +27,9 @@ struct Spec {
     console: String,
     rom: FileSpec,
     bios: Option<BiosSpec>,
+    /// Start the DS through its firmware.
+    #[serde(default)]
+    boot_firmware: bool,
     payload_size: Option<usize>,
     /// Why it is under the console's standard size.
     payload_size_reason: Option<String>,
@@ -84,6 +87,7 @@ pub struct Task {
     pub rom: Vec<u8>,
     /// All its files, one after the other.
     pub bios: Option<Vec<u8>>,
+    pub boot_firmware: bool,
     pub rom_file: String,
     pub rom_name: Option<String>,
     pub region: Option<String>,
@@ -108,6 +112,7 @@ fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Consol
         (n, true) => ensure!(spec.bios().len() == n, "{} tasks with a bios need {n} of its files", console.name),
         (_, false) => ensure!(!console.needs_bios, "{} tasks need bios", console.name),
     }
+    ensure!(!spec.boot_firmware || (console.name == "NTR" && spec.bios.is_some()), "boot_firmware needs the DS and its bios");
     for (name, files) in [("rom", std::slice::from_ref(&spec.rom)), ("bios", spec.bios())] {
         ensure!(files.iter().all(|f| !f.file.contains('/')), "{name} must be a file name, not a path");
     }
@@ -134,11 +139,11 @@ impl Task {
             .map(|f| read_checked(&f.file, &directory.join(&f.file), f)).collect::<Result<_>>()?;
         let bios = (!bios.is_empty()).then(|| bios.concat());
         if let Some(bios) = &bios {
-            console.bios_files(bios)?;
+            console.check_bios(Bios { files: bios, boot_firmware: spec.boot_firmware })?;
         }
         Ok(Self {
             rom: read_checked("rom", &directory.join(&spec.rom.file), &spec.rom)?,
-            bios,
+            bios, boot_firmware: spec.boot_firmware,
             result_addr: parse_hex(&spec.result_addr).and_then(|a| a.try_into().ok())
                 .ok_or_else(|| anyhow!("unusable result_addr"))?,
             payload_size: spec.payload_size.unwrap_or(system.payload_size),
@@ -150,8 +155,12 @@ impl Task {
         })
     }
 
+    pub fn bios(&self) -> Option<Bios<'_>> {
+        self.bios.as_deref().map(|files| Bios { files, boot_firmware: self.boot_firmware })
+    }
+
     pub fn open(&self) -> Result<Box<dyn Emulator>> {
-        systems::open(self.console.name, &self.rom, self.bios.as_deref())
+        systems::open(self.console.name, &self.rom, self.bios())
     }
 
     /// What defines a run on this task, apart from the movie and payload.
@@ -161,7 +170,7 @@ impl Task {
             "emulator": format!("BizHawk {BIZHAWK_VERSION}"),
             "core": self.console.core,
             "console": self.console.name,
-            "sync_settings": self.console.sync(self.bios.is_some()),
+            "sync_settings": self.console.sync(self.bios()),
             "rom_name": self.rom_name,
             "region": self.region,
             "revision": self.revision,

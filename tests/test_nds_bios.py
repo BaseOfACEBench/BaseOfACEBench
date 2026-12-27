@@ -1,8 +1,9 @@
 """The DS must really use the BIOS files it is given, and keep them when it loads a state."""
 
+import io
 import sys
 
-from acekit.bk2 import InvalidMovie, read_movie
+from acekit.bk2 import InvalidMovie, read_movie, write_movie
 from acekit.nds import NintendoDS
 from acekit.task import Task
 
@@ -43,6 +44,14 @@ for at in (0, 0x1000, 0x5000):
     assert fails(InvalidMovie, read_movie, movie, task.rom, task.console, task.max_frames, bytes(other))
 assert fails(InvalidMovie, read_movie, movie, task.rom, task.console, task.max_frames)
 assert fails(Exception, NintendoDS, task.rom, task.bios[:-1])
+# Starting through the firmware is another machine, which needs the original files.
+assert fails(InvalidMovie, read_movie, movie, task.rom, task.console, task.max_frames, task.bios, True)
+assert fails(Exception, lambda: NintendoDS(task.rom, task.bios, boot_firmware=True))
+through = io.BytesIO()
+write_movie(through, inputs, task.rom, task.console, task.bios, boot_firmware=True)
+through = through.getvalue()
+assert read_movie(through, task.rom, task.console, task.max_frames, task.bios, True) == inputs
+assert fails(InvalidMovie, read_movie, through, task.rom, task.console, task.max_frames, task.bios)
 
 # An encrypted game needs the original BIOS.
 encrypted = bytearray(task.rom) + bytes(0x4000)

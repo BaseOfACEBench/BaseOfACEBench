@@ -154,6 +154,7 @@ fn works_with_caches(task: &Task, trial: &Trial) -> Option<bool> {
     let start = |caches: &str| {
         let mut player = Command::new(std::env::var_os("ACEKIT_DS_CACHES")?)
             .args([caches, &task.result_addr.to_string(), &RESULT_LEN.to_string()])
+            .args(task.boot_firmware.then_some("firmware"))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         // It reads everything before it starts. If it can't, its output says so.
         let _ = player.stdin.take()?.write_all(&replay);
@@ -208,7 +209,7 @@ fn judge(task: &Task, path: &Path, save: Option<&Path>) -> Result<Value> {
 
     let inputs: Vec<Result<Vec<u32>, String>> = movies.iter().map(|movie| match movie {
         None => Err("solve did not produce a movie".into()),
-        Some(movie) => read_movie(movie, &task.rom, task.console, task.max_frames, task.bios.as_deref())
+        Some(movie) => read_movie(movie, &task.rom, task.console, task.max_frames, task.bios())
             .map_err(|e| e.to_string()),
     }).collect();
     let valid: Vec<Trial> = secret.iter().zip(&inputs).filter_map(|(payload, inputs)| {
@@ -288,7 +289,7 @@ pub fn recheck(task: &Task, folder: &Path) -> Result<Vec<Value>> {
         let code = read(format!("payload{i}.bin"))?;
         let expected = (task.system.expect)(&code).context("not a payload of ours")?;
         let movie = read(format!("movie{i}.bk2"))?;
-        let inputs = read_movie(&movie, &task.rom, task.console, task.max_frames, task.bios.as_deref())?;
+        let inputs = read_movie(&movie, &task.rom, task.console, task.max_frames, task.bios())?;
         saved.push((code, expected, inputs));
     }
     let trials: Vec<Trial> = saved.iter().map(|(code, expected, inputs)| Trial { code, expected, inputs }).collect();

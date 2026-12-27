@@ -54,7 +54,18 @@ The DS can use BizHawk's replacements (`null`) or your own files. It needs all t
 
 They are the ARM9 BIOS (4 KiB), the ARM7 BIOS (16 KiB) and the firmware (128, 256 or 512 KiB) of a
 DS or DS Lite. A game with an encrypted secure area only runs with the original BIOS. The firmware's
-menu never runs, and its user settings are replaced with fixed ones.
+user settings are replaced with fixed ones.
+
+Normally the DS skips its firmware and the game starts at once. With `"boot_firmware": true` in
+`task.json`, the firmware starts first, as when a real DS is switched on. This needs the original BIOS
+files, and the ROM needs its original header. `solve` must then touch the screen to pass the warning,
+which takes about 5 seconds.
+
+To test all this with your files, which need to be unmodified:
+
+```sh
+nix run .#test-original-ds-bios -- bios9.bin bios7.bin firmware.bin
+```
 
 BizHawk may warn "Hacked firmware detected!" when you play a movie with firmware from a modified DS.
 Click OK: the movie still plays.

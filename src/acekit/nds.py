@@ -33,7 +33,8 @@ class NintendoDS(Emulator):
     start up to 3 bytes before it, as the core doesn't say how long a write is. It doesn't see DMA.
 
     `bios` is the ARM9's BIOS, the ARM7's BIOS and the firmware, one after the other. Without it,
-    the core uses its own replacements.
+    the core uses its own replacements. With `boot_firmware`, the console starts as when a real one
+    is switched on: the firmware shows a warning, waits for a touch, and then starts the game.
 
     The picture is the upper screen with the lower one below it.
     """
@@ -43,5 +44,5 @@ class NintendoDS(Emulator):
     KEYS, POWER = 0xFFFF7FFF, 1 << 15
     REGISTERS, HIT = REGISTERS, Hit
 
-    def __init__(self, rom, bios=None, trace=False):
-        super().__init__("NTR", rom, bios, trace)
+    def __init__(self, rom, bios=None, trace=False, boot_firmware=False):
+        super().__init__("NTR", rom, bios, trace, boot_firmware)

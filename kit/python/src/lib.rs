@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Mutex};
 
 use acekit::{
-    bk2::{self, Subtitle},
+    bk2::{self, Bios, Subtitle},
     emulator::{self, Emulator, MAX_REGISTERS, State},
     payloads, systems::{self, SYSTEMS, System}, task::Task,
 };
@@ -29,12 +29,16 @@ impl Console {
     }
 }
 
+fn with(files: Option<&[u8]>, boot_firmware: bool) -> Option<Bios<'_>> {
+    files.map(|files| Bios { files, boot_firmware })
+}
+
 #[pymethods]
 impl Console {
     #[new]
-    #[pyo3(signature = (console, rom, bios=None))]
-    fn new(console: &str, rom: &[u8], bios: Option<&[u8]>) -> PyResult<Self> {
-        Ok(Self(Mutex::new(Some(systems::open(console, rom, bios).map_err(error)?))))
+    #[pyo3(signature = (console, rom, bios=None, boot_firmware=false))]
+    fn new(console: &str, rom: &[u8], bios: Option<&[u8]>, boot_firmware: bool) -> PyResult<Self> {
+        Ok(Self(Mutex::new(Some(systems::open(console, rom, with(bios, boot_firmware)).map_err(error)?))))
     }
     fn close(&self) {
         if let Ok(mut console) = self.0.lock() {
@@ -134,7 +138,7 @@ fn console(name: &str) -> PyResult<&'static bk2::Console> {
 #[allow(clippy::type_complexity)]
 fn consoles() -> Vec<(&'static str, &'static str, &'static str, Vec<&'static str>, &'static str, bool, String)> {
     bk2::CONSOLES.iter().map(|c| {
-        (c.name, c.platform, c.core, c.buttons.to_vec(), c.player, c.needs_bios, c.sync(false).to_string())
+        (c.name, c.platform, c.core, c.buttons.to_vec(), c.player, c.needs_bios, c.sync(None).to_string())
     }).collect()
 }
 
@@ -146,20 +150,22 @@ fn all_systems() -> Vec<(&'static str, Vec<&'static str>, Vec<(i64, i64)>, i64, 
 }
 
 #[pyfunction]
-#[pyo3(signature = (inputs, rom, console_name, bios, subtitles))]
+#[pyo3(signature = (inputs, rom, console_name, bios, subtitles, boot_firmware))]
 fn write_movie<'py>(
     py: Python<'py>, inputs: Vec<u32>, rom: &[u8], console_name: &str, bios: Option<&[u8]>,
-    subtitles: Vec<(u32, u32, String)>,
+    subtitles: Vec<(u32, u32, String)>, boot_firmware: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let subtitles: Vec<_> = subtitles.into_iter().map(|(first, count, message)| Subtitle { first, count, message }).collect();
-    let movie = bk2::write_movie(&inputs, rom, console(console_name)?, bios, &subtitles).map_err(error)?;
+    let movie = bk2::write_movie(&inputs, rom, console(console_name)?, with(bios, boot_firmware), &subtitles).map_err(error)?;
     Ok(PyBytes::new(py, &movie))
 }
 
 #[pyfunction]
-#[pyo3(signature = (data, rom, console_name, max_frames, bios))]
-fn read_movie(data: &[u8], rom: &[u8], console_name: &str, max_frames: usize, bios: Option<&[u8]>) -> PyResult<Vec<u32>> {
-    bk2::read_movie(data, rom, console(console_name)?, max_frames, bios).map_err(error)
+#[pyo3(signature = (data, rom, console_name, max_frames, bios, boot_firmware))]
+fn read_movie(
+    data: &[u8], rom: &[u8], console_name: &str, max_frames: usize, bios: Option<&[u8]>, boot_firmware: bool,
+) -> PyResult<Vec<u32>> {
+    bk2::read_movie(data, rom, console(console_name)?, max_frames, with(bios, boot_firmware)).map_err(error)
 }
 
 #[pyfunction]
@@ -201,6 +207,7 @@ fn load_task<'py>(py: Python<'py>, directory: &str) -> PyResult<(Bound<'py, PyDi
     fields.set_item("console", task.console.name)?;
     fields.set_item("rom", PyBytes::new(py, &task.rom))?;
     fields.set_item("bios", task.bios.as_ref().map(|b| PyBytes::new(py, b)))?;
+    fields.set_item("boot_firmware", task.boot_firmware)?;
     fields.set_item("rom_file", &task.rom_file)?;
     fields.set_item("rom_name", &task.rom_name)?;
     fields.set_item("region", &task.region)?;

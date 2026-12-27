@@ -242,6 +242,11 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       ! acekit prepare $task c --rom $task/game.nds
       ! acekit prepare ${ace.tasks.nds.task} d --rom $task/game.nds --bios $task/bios9.bin
       ! test -e a -o -e b -o -e c -o -e d
+      # Only the original files can start the firmware. See `nix run .#test-original-ds-bios` for those.
+      for t in $task ${ace.tasks.nds.task}; do
+        cp -r --no-preserve=mode $t boot; jq '.boot_firmware = true' $t/task.json > boot/task.json
+        ! acekit grade boot ${ace.tasks.nds-bios.solution} 2> error; grep boot_firmware error; rm -r boot
+      done
 
       cp -r --no-preserve=mode ${ace.tasks.nds-bios.solution} solution; chmod +x solution/solve
       sed -i "s#/task/#$task/#; s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve

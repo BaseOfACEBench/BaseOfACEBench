@@ -188,6 +188,24 @@ let
     chmod +x $out/solve
   '';
 
+  # Tests with the original BIOS files, which can't be here. The game starts later in memory, to leave
+  # room for an encrypted part before it.
+  cartridge = pkgs.runCommand "nds-cartridge" { nativeBuildInputs = [ armBinutils ]; } ''
+    sed 's/0x02000000 : AT/0x02000800 : AT/' ${../tasks/nds/overrun/private/nds.ld} > high.ld
+    arm-none-eabi-as -mcpu=arm946e-s -o game.o ${../tasks/nds/overrun/private/overrun.s}
+    arm-none-eabi-ld -T high.ld -o game.elf game.o
+    arm-none-eabi-objcopy -O binary --pad-to=0x4000 game.elf $out
+  '';
+  test-original-ds-bios = pkgs.writeShellApplication {
+    name = "test-original-ds-bios";
+    runtimeInputs = [ (python.withPackages (_: [ acekit-lib ])) acekit bizhawk.check ];
+    runtimeEnv = env // { ACEKIT_DISPOSABLE = "1"; };
+    text = ''
+      exec python3 ${../tests/original_ds_bios.py} ${overrun-nds} ${overrun-nds-bios-solution} ${cartridge} \
+        ${../tests/expected_result.py} "$@"
+    '';
+  };
+
   overrun-nes = pkgs.runCommand "task-nes-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -221,7 +239,7 @@ let
   '';
 in
 {
-  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python armBinutils m68kBinutils;
+  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
