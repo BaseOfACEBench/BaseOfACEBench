@@ -27,6 +27,11 @@ for _, name in pairs(memory.getmemorydomainlist()) do
 		addr = addr % 0x200000
 		break
 	end
+	-- This core has no bus to look at.
+	if name == "RAM" and emu.getsystemid() == "WSWAN" then
+		domain = name
+		break
+	end
 	-- The bus shows no RAM of a cartridge with an SA-1.
 	if name == "SA1 BWRAM" and addr >= 0x400000 and addr < 0x440000 then
 		domain = name

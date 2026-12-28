@@ -11,6 +11,7 @@ from .nes import Nes
 from .psx import PlayStation
 from .snes import Snes
 from .sameboy import GameBoy
+from .wonderswan import WonderSwan
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ _TYPES = {
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
     "psx": (PlayStation, lambda rom, bios, console: PlayStation(rom, bios, console=console), payloads.mips),
     "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
+    "wonderswan": (WonderSwan, lambda rom, bios, console: WonderSwan(rom, console), payloads.v30mz),
 }
 SYSTEMS = {name: System(tuple(consoles), *_TYPES[name], tuple(ram), align, size)
            for name, consoles, ram, align, size in _native.all_systems()}

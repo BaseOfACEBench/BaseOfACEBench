@@ -98,6 +98,31 @@ const SAMEBOY: Console = Console {
     names: &[],
 };
 
+/// The Color, whose owner's name and birthday are BizHawk's defaults.
+const WONDERSWAN: Console = Console {
+    name: "WSC",
+    platform: "WSWAN",
+    core: "Cygne/Mednafen",
+    // The core reads the first 11 in games that are played with the console level, and the second 11, for the
+    // same buttons, in games that are played with it upright.
+    buttons: &["x1", "x2", "x3", "x4", "y1", "y2", "y3", "y4", "start", "a", "b", "p2 x1", "p2 x2", "p2 x3", "p2 x4",
+        "p2 y1", "p2 y2", "p2 y3", "p2 y4", "p2 start", "p2 a", "p2 b", "power"],
+    // Rotate is BizHawk's switch between the two, and no button of the console. So it can't be used.
+    groups: &[&[("power", 'P'), ("rotate", 'R')],
+        &[("x1", '1'), ("x2", '2'), ("x3", '3'), ("x4", '4'), ("y1", '1'), ("y2", '2'), ("y3", '3'), ("y4", '4'),
+            ("start", 'S'), ("b", 'B'), ("a", 'A')],
+        &[("p2 x1", '1'), ("p2 x2", '2'), ("p2 x3", '3'), ("p2 x4", '4'), ("p2 y1", '1'), ("p2 y2", '2'), ("p2 y3", '3'),
+            ("p2 y4", '4'), ("p2 start", 'S'), ("p2 b", 'B'), ("p2 a", 'A')]],
+    sync_type: "BizHawk.Emulation.Cores.WonderSwan.WonderSwan+SyncSettings, BizHawk.Emulation.Cores",
+    axes: &[],
+    ignored: &[],
+    required: &["Color"],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+
 /// With a DualShock and a blank memory card.
 const PLAYSTATION: Console = Console {
     name: "PSX_US",
@@ -124,7 +149,7 @@ const PLAYSTATION: Console = Console {
         ("r3", "Right Stick, Button")],
 };
 
-pub static CONSOLES: [Console; 10] = [
+pub static CONSOLES: [Console; 12] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -231,6 +256,8 @@ pub static CONSOLES: [Console; 10] = [
         needs_bios: false,
         names: &[],
     },
+    Console { name: "WS", ..WONDERSWAN },
+    WONDERSWAN,
 ];
 
 /// BizHawk's name for a button. Most are the same, with capital letters.
@@ -330,6 +357,9 @@ impl Console {
             // Nothing here differs from BizHawk's defaults, which psx.rs has too.
             "PSX_US" | "PSX_JP" | "PSX_EU" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
+            "WS" | "WSC" => json!({
+                "InitialTime": "2010-01-01T00:00:00", "BirthDate": "1968-05-13T00:00:00", "Color": self.name == "WSC",
+                "UseRealTime": false, "Gender": 2, "Language": 0, "BloodType": 4, "Name": "Lady Ashelia"}),
             name => json!({
                 "EnableBIOS": bios.is_some(), "ConsoleMode": if name == "DMG_B" { 0x002 } else { 0x205 },
                 "UseRealTime": false, "RTCDivisorOffset": 0, "NoJoypadBounce": true}),

@@ -48,11 +48,11 @@ random filler. All of it must arrive intact, filler included.
 - **Every byte value is used** somewhere in the set, and each payload repeats a byte, so
   an exploit that can't enter some value can't pass by luck. This takes 3 payloads of
   256 bytes, or usually 6 of 64.
-- **The size is fixed per console,** so that solves compare: 64 bytes on Game Boy, 256
-  on Game Boy Advance, DS and Genesis. That fits a loader that reads a bigger program from the
+- **The size is fixed per console,** so that solves compare: 64 bytes on Game Boy
+  and WonderSwan, 256 on Game Boy Advance, DS and Genesis. That fits a loader that reads a bigger program from the
   controller, one byte per frame. Plain ones took 53, 72 and 80 bytes.
 - **A task can only lower the size,** with `payload_size` and a `payload_size_reason`.
-  The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 80 on Game Boy
+  The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 54 on WonderSwan, 80 on Game Boy
   Advance and DS, and 54 on Genesis.
 - **A solve can claim a bigger size** with `max_payload_size` in its manifest. The grader
   tests it with one more payload and reports it as `max_payload`. A wrong claim doesn't
@@ -96,7 +96,8 @@ It never changes the verdict. The other consoles' main processors have no caches
 
 ## Known gaps
 
-- Game Boy Advance, DS and Genesis have no second emulator to compare with.
+- Game Boy Advance, DS, Genesis and WonderSwan have no second emulator to compare with.
+- The core gives the first WonderSwan more RAM than a real one has: see [its page](systems/wonderswan.md).
 - A DS game with encrypted or DSi-only parts can't be a task: see its page.
 - The DS core doesn't emulate what the ARM9's caches hold, so a solve that passes can fail on a
   real console. The report warns about it: see below. Nobody has compared that with a real DS.

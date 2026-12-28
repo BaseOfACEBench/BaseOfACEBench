@@ -135,6 +135,25 @@ const SNES_PAIR: [Button; 24] = [
     ("p2 r", Pill, [352, 8, 40, 14], "R", "R"),
 ];
 
+/// Both pads are on the left of the console, one above the other.
+const WONDERSWAN: [Button; 11] = [
+    ("y1", Rect, [48, 0, 24, 24], "Y1", "Y1"), ("y2", Rect, [72, 24, 24, 24], "Y2", "Y2"),
+    ("y3", Rect, [48, 48, 24, 24], "Y3", "Y3"), ("y4", Rect, [24, 24, 24, 24], "Y4", "Y4"),
+    ("x1", Rect, [48, 78, 24, 24], "X1", "X1"), ("x2", Rect, [72, 102, 24, 24], "X2", "X2"),
+    ("x3", Rect, [48, 126, 24, 24], "X3", "X3"), ("x4", Rect, [24, 102, 24, 24], "X4", "X4"),
+    ("b", Round, [276, 64, 52, 52], "B", "B"), ("a", Round, [344, 36, 52, 52], "A", "A"),
+    ("start", Pill, [150, 126, 72, 20], "START", "S"),
+];
+/// The same with the console upright: turned to the left, so that the pads are next to each other at the bottom.
+const WONDERSWAN_UPRIGHT: [Button; 11] = [
+    ("p2 y1", Rect, [24, 100, 24, 24], "Y1", "Y1"), ("p2 y2", Rect, [48, 76, 24, 24], "Y2", "Y2"),
+    ("p2 y3", Rect, [72, 100, 24, 24], "Y3", "Y3"), ("p2 y4", Rect, [48, 124, 24, 24], "Y4", "Y4"),
+    ("p2 x1", Rect, [134, 100, 24, 24], "X1", "X1"), ("p2 x2", Rect, [158, 76, 24, 24], "X2", "X2"),
+    ("p2 x3", Rect, [182, 100, 24, 24], "X3", "X3"), ("p2 x4", Rect, [158, 124, 24, 24], "X4", "X4"),
+    ("p2 a", Round, [276, 4, 52, 52], "A", "A"), ("p2 b", Round, [344, 32, 52, 52], "B", "B"),
+    ("p2 start", Pill, [300, 126, 72, 20], "START", "S"),
+];
+
 /// Where a line of text goes, the text, its font and its color.
 type Line = (usize, String, (Face, usize), Color);
 
@@ -212,6 +231,8 @@ impl<'a> Overlay<'a> {
             _ => &NINTENDO,
         });
         let all: Vec<&Button> = match (two, game.system) {
+            (false, "wonderswan" | "wsc") => WONDERSWAN.iter().collect(),
+            (true, "wonderswan" | "wsc") => WONDERSWAN_UPRIGHT.iter().collect(),
             (true, "snes") => SNES_PAIR.iter().collect(),
             (true, _) => NES_PAIR.iter().collect(),
             _ => one.collect(),
@@ -377,7 +398,8 @@ impl<'a> Overlay<'a> {
 
     fn draw_pad(&self, canvas: &mut Canvas, mask: u64) {
         const TOP: usize = 288;
-        if self.buttons.iter().any(|(_, button)| button.0.starts_with("p2 ")) {
+        let second = self.buttons.iter().filter(|(_, button)| button.0.starts_with("p2 ")).count();
+        if second > 0 && second < self.buttons.len() {
             for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
                 canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
             }

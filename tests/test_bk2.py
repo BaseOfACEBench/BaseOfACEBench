@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import zipfile
 
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
@@ -66,7 +67,8 @@ for console, c in CONSOLES.items():
     def log(old, new):
         return edit(good, "Input Log.txt", lambda t: t.replace(old, new, 1))
 
-    up, down = (c.player + ("D-Pad " if c.platform == "PSX" else "") + name for name in ("Up", "Down"))
+    swan = c.platform == "WSWAN"
+    up, down = ("P1 X1", "P1 X2") if swan else (c.player + ("D-Pad " if c.platform == "PSX" else "") + name for name in ("Up", "Down"))
     bad = {
         "savestate": header("", "StartsFromSavestate True\n"),
         "save RAM": header("", "StartsFromSaveRam true\n"),
@@ -74,7 +76,7 @@ for console, c in CONSOLES.items():
         "other core": header(f"Core {c.core}", "Core Gambatte"),
         "unknown setting": sync(Surprise=1),
         "reordered buttons": log(f"{up}|{down}|", f"{down}|{up}|"),
-        "wrong column": log("U.", "D."),
+        "wrong column": log("|1.", "|2.") if swan else log("U.", "D."),
         "no log key": log("LogKey:", "Other:"),
         "not a zip": b"PK\x03\x04garbage",
         "empty": b"",
@@ -150,6 +152,17 @@ for console, c in CONSOLES.items():
             pass
         else:
             raise AssertionError("wrote a touch below the screen")
+    elif swan:
+        bad |= {
+            "the other console": sync(Color=console == "WS"),
+            "color not stated": edit(good, "SyncSettings.json", lambda t: re.sub('"Color": (true|false), ', "", t)),
+            "other owner": sync(Name="Someone"),
+            "real-time clock": sync(UseRealTime=True),
+            "clock start": sync(InitialTime="2020-01-01T00:00:00"),
+            "Rotate": log("|..|", "|.R|"),
+        }
+        with zipfile.ZipFile(io.BytesIO(good)) as movie:
+            assert "\n|P.|...........|...........|\n" in movie.read("Input Log.txt").decode()
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),

@@ -34,7 +34,8 @@ which parts are yours and which are theirs.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba`, `gameboy`, `genesis`, `nds`, `nes` or `snes`. Game Boy Color is `gameboy`
+- **Console:** `gba`, `gameboy`, `genesis`, `nds`, `nes`, `psx`, `snes` or `wonderswan`. Game Boy Color is `gameboy`, and
+  WonderSwan Color is `wonderswan`
 - **ROM:** `./FILE`
 - **BIOS:** `./FILE` for Game Boy Advance, none or `./FILE` for Game Boy (Color), none or `./BIOS9 ./BIOS7 ./FIRMWARE` for DS, otherwise none
 - **Benchmark repo:** `~/acebench`

@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 
 use crate::bk2::Bios;
-use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes};
+use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes, wonderswan::WonderSwan};
 use crate::payloads::{self, Expect, Maker};
 
 pub struct System {
@@ -18,7 +18,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 7] = [
+pub static SYSTEMS: [System; 8] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -51,6 +51,11 @@ pub static SYSTEMS: [System; 7] = [
         name: "snes", consoles: &["SNES_US"], payload: payloads::wdc65816, expect: payloads::expect_wdc65816,
         ram: &[(0x7E_0000, 0x80_0000), (0x00_3000, 0x00_3800), (0x40_0000, 0x44_0000)], align: 1, payload_size: 64,
     },
+    // Work RAM, of which the first WonderSwan has a quarter (see Task::has_ram), and the cartridge's.
+    System {
+        name: "wonderswan", consoles: &["WS", "WSC"], payload: payloads::v30mz, expect: payloads::expect_v30mz,
+        ram: &[(0x0_0000, 0x1_0000), (0x1_0000, 0x2_0000)], align: 1, payload_size: 64,
+    },
 ];
 
 impl System {
@@ -67,6 +72,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
         "NES_US" => Box::new(Nes::new(rom)?),
+        "WS" | "WSC" => Box::new(WonderSwan::new(rom, console)?),
         _ => Box::new(GameBoy::new(rom, console, bios)?),
     })
 }

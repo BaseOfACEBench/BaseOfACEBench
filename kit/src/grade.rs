@@ -32,7 +32,7 @@ pub struct Trial<'a> {
 
 fn check_placement(addr: i64, size: usize, task: &Task) -> Result<u32> {
     let (end, result) = (addr.saturating_add(size as i64), i64::from(task.result_addr));
-    if !task.system.ram.iter().any(|&(start, stop)| start <= addr && end <= stop) {
+    if !task.has_ram(addr, end) {
         return Err(invalid("payload must be loaded entirely in writable memory"));
     }
     if addr % task.system.align != 0 {

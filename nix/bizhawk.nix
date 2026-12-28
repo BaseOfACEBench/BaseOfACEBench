@@ -39,6 +39,19 @@ in
     patchelf --set-rpath ${lib.makeLibraryPath [ pkgs.stdenv.cc.cc ]} $out/lib/libquicknes.so
   '';
 
+  # The WonderSwan core prints to stdout when a game starts and when it crashes. The grader's report goes
+  # there, so this makes both functions that print return at once (xor eax, eax; ret).
+  cygne = pkgs.runCommand "bizhawk-cygne-${version}" { nativeBuildInputs = [ pkgs.patchelf pkgs.binutils ]; } ''
+    install -Dm755 ${release}/dll/libbizswan.dll.so $out/lib/libbizswan.dll.so
+    for f in _ZN14MDFN_IEN_WSWAN5Debug4putsEPKc _ZN14MDFN_IEN_WSWAN5Debug6printfEPKcz; do
+      # Code has the same place in the file as in memory.
+      at=$(nm -D $out/lib/libbizswan.dll.so | awk -v f=$f '$3 == f { print $1 }')
+      printf '\x31\xc0\xc3' | dd of=$out/lib/libbizswan.dll.so bs=1 seek=$((0x$at)) conv=notrunc
+      objdump -d --disassemble=$f $out/lib/libbizswan.dll.so | grep -A1 'xor  *%eax,%eax' | grep -w ret
+    done
+    patchelf --set-rpath ${lib.makeLibraryPath [ pkgs.stdenv.cc.cc ]} $out/lib/libbizswan.dll.so
+  '';
+
   # Genesis Plus GX runs inside Waterbox, BizHawk's host for emulator cores.
   gpgx = pkgs.runCommand "bizhawk-gpgx-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
     install -Dm755 ${release}/dll/libwaterboxhost.so $out/lib/libwaterboxhost.so

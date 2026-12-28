@@ -10,6 +10,8 @@ pub fn platform(system: &str) -> (&'static str, &'static str) {
         "snes" => ("SNES", "Super Nintendo Entertainment System"),
         "nds" => ("DS", "Nintendo DS"),
         "nes" => ("NES", "Nintendo Entertainment System"),
+        "wonderswan" => ("WonderSwan", "WonderSwan"),
+        "wsc" => ("WSC", "WonderSwan Color"),
         _ => ("Game Boy", "Game Boy"),
     }
 }

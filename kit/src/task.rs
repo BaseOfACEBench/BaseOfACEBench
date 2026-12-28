@@ -220,9 +220,20 @@ impl Task {
         systems::open(self.console.name, &self.rom, self.bios())
     }
 
-    /// What videos call the console. The Game Boy Color is a system of its own there.
+    /// What videos call the console. The Game Boy Color and WonderSwan Color are systems of their own there.
     pub fn platform(&self) -> &'static str {
-        if self.console.name == "CGB_E" { "gbc" } else { self.system.name }
+        match self.console.name {
+            "CGB_E" => "gbc",
+            "WSC" => "wsc",
+            _ => self.system.name,
+        }
+    }
+
+    /// Whether a payload can be here: entirely in one part of writable memory.
+    pub fn has_ram(&self, start: i64, end: i64) -> bool {
+        // The emulator gives the first WonderSwan the RAM of the Color.
+        let missing = self.console.name == "WS" && start < 0x1_0000 && end > 0x4000;
+        !missing && self.system.ram.iter().any(|&(from, to)| from <= start && end <= to)
     }
 
     /// What defines a run on this task, apart from the movie and payload.

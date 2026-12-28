@@ -15,6 +15,7 @@ pub mod quicknes;
 pub mod sameboy;
 pub mod snes;
 mod waterbox;
+pub mod wonderswan;
 
 pub const AUDIO_RATE: u32 = 44100;
 pub const MAX_HITS: usize = 4096;

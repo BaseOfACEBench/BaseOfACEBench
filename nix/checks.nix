@@ -27,6 +27,8 @@ let
       bizhawkArgs = "PSX+U ${ace.tasks.psx.task}/bios.bin";
     };
     snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
+    # The solution takes 300 bytes too, but 4096 reach the stack.
+    wonderswan = { boast = 4096; result = "0x3000"; frames = 502; wrongAddr = "0x1900"; docs = "wonderswan.md"; tools = [ "nasm" ]; bizhawkArgs = ""; };
   };
   perConsole = suffix: f: lib.listToAttrs (map (c:
     lib.nameValuePair "${c}-${suffix}" (f c (ace.tasks.${c} // facts.${c}))) consoles);
@@ -53,9 +55,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${lib.optionalString (lib.elem c [ "gameboy" "nes" "snes" ]) "jq -e '.second_emulator_agrees' report.json"}
     ${lib.optionalString (c == "nds") "jq -e '.works_with_caches' report.json"}
     # A wrong claim is reported, but the solve still counts.
-    variant boast; jq '.max_payload_size = 300' boast/manifest.json > m && mv m boast/manifest.json
+    variant boast; jq '.max_payload_size = ${toString (t.boast or 300)}' boast/manifest.json > m && mv m boast/manifest.json
     acekit grade ${t.task} boast | tee boast.json
-    jq -e '.solved and .max_payload.size == 300 and .max_payload.payload_executed != true' boast.json
+    jq -e '.solved and .max_payload.size == ${toString (t.boast or 300)} and .max_payload.payload_executed != true' boast.json
 
     # The exploit works, but the payload is never sent.
     variant no-payload; sed -i 's/ + payload$//' no-payload/solve
@@ -233,16 +235,17 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       if grep -rIE '@[A-Z_]+@' ${c}; then exit 1; fi
       grep -q '/etc/ace/docs/${c}.md' ${c}/steps/solve/instruction.md
     '') consoles}
-    # Tasks with one BIOS file, and with several.
+    # Tasks with one BIOS file, with several, and a console that shares its system.
     ${lib.concatMapStrings (t: ''
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
-    '') [ "gbc-bios" "nds-bios" ]}
+    '') [ "gbc-bios" "nds-bios" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
     # Local runs check the same files.
     PYTHONPATH=${../host} python3 ${../tests/test_local_vm.py} ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
+    grep -q 'WonderSwan Color' wsc/steps/solve/instruction.md
     touch $out
   '';
 
@@ -294,6 +297,32 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     cp made/bios.bin unused/bios2.bin; refuse unused 'no .cue file uses .*bios2.bin'
     mv made $out
   '';
+  wonderswan-library = pkgs.runCommand "check-wonderswan-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_wonderswan.py} ${ace.tasks.wonderswan.task} ${checks.wonderswan-overrun}/movie0.bk2 && touch $out
+  '';
+  # A WonderSwan Color, with a game that is played upright.
+  wsc = pkgs.runCommand "check-wsc"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      task=${ace.tasks.wsc.task}
+      cp -r --no-preserve=mode ${ace.tasks.wsc.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .run.sync_settings.Color' report.json
+
+      # The first WonderSwan has less RAM, and movies for one machine are not valid on the other.
+      cp -r solution high; echo '{"payload_addr": "0x8000"}' > high/manifest.json
+      ! acekit grade ${ace.tasks.wonderswan.task} high > high.json; jq -e '.error | contains("writable")' high.json
+      ! acekit grade $task high > high.json; jq -e '.error == null' high.json
+      ! acekit grade ${ace.tasks.wonderswan.task} solution
+
+      ${solverPython}/bin/python3 ${../tests/test_wonderswan.py} $task results/movie0.bk2
+      test "$(ace-bizhawk-check $task/game.wsc results/movie0.bk2 ${facts.wonderswan.result} 16 120)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} wonderswan results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "wsc" and .result_correct' solve.json
+      touch $out
+    '';
   # A Game Boy Color with a boot ROM.
   gbc-bios = pkgs.runCommand "check-gbc-bios"
     (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })

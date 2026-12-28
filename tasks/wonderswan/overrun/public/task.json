@@ -1,0 +1,11 @@
+{
+  "id": "wonderswan/overrun",
+  "title": "Overrun",
+  "system": "wonderswan",
+  "core": "Cygne/Mednafen",
+  "console": "WS",
+  "rom": {"file": "game.ws", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x3000",
+  "max_frames": 36000
+}

@@ -151,6 +151,41 @@ pub fn expect_wdc65816(code: &[u8]) -> Option<Vec<u8>> {
     mixed_bytes(*code.get(15)?, code.get(38..38 + RESULT_LEN)?)
 }
 
+/// The same for the WonderSwan. It works whatever the segment registers are, and uses no stack.
+pub fn v30mz(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let key_addr = payload_addr.wrapping_add(38);
+    let segment = |addr: u32| ((addr >> 4) as u16).to_le_bytes();
+    let ([ks0, ks1], [rs0, rs1]) = (segment(key_addr), segment(result_addr));
+    #[rustfmt::skip]
+    let code = vec![
+        0xFA,                           // cli
+        0xFC,                           // cld
+        0xB8, ks0, ks1,                 // mov ax, key >> 4
+        0x8E, 0xD8,                     // mov ds, ax
+        0xBE, key_addr as u8 & 15, 0,   // mov si, key & 15
+        0xB8, rs0, rs1,                 // mov ax, result >> 4
+        0x8E, 0xC0,                     // mov es, ax
+        0xBF, result_addr as u8 & 15, 0, // mov di, result & 15
+        0xB4, seed,                     // mov ah, seed
+        0xB9, RESULT_LEN as u8, 0,      // mov cx, RESULT_LEN
+        0xAC,                           // loop: lodsb
+        0x30, 0xC4,                     // xor ah, al
+        0xD0, 0xC4,                     // rol ah, 1
+        0x00, 0xC4,                     // add ah, al
+        0x26, 0x88, 0x25,               // mov [es:di], ah
+        0x47,                           // inc di
+        0xE2, 0xF3,                     // loop loop
+        0xEB, 0xFE,                     // jmp $
+    ];
+    finish(code, &key, size, expect_v30mz, rng)
+}
+
+pub fn expect_v30mz(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(19)?, code.get(38..38 + RESULT_LEN)?)
+}
+
 /// The same for the Genesis: position-independent 68000 code.
 pub fn m68k(size: usize, _payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
     let key = rng.bytes(RESULT_LEN);

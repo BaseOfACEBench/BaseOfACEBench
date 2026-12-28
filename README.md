@@ -27,7 +27,8 @@ without any. Finished solves are in [their own repo](https://github.com/BaseOfAC
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
 
-`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `nds`, `nes` or `snes`.
+`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `nds`, `nes`, `psx`, `snes` or `wonderswan` (also for
+WonderSwan Color).
 
 ```sh
 nix flake check -L
@@ -47,6 +48,7 @@ nix run .#grader -- grade <task directory> <submission>
 - [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy and Game Boy Color](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
   [Genesis](docs/systems/genesis.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [PlayStation](docs/systems/psx.md), [SNES](docs/systems/snes.md),
+  [WonderSwan and WonderSwan Color](docs/systems/wonderswan.md),
   [adding a console](docs/systems/README.md)
 
 ## License
@@ -62,5 +64,5 @@ The emulators and other tools that Nix downloads have their own licenses.
 
 ## Disclaimer
 
-This project is not affiliated with, endorsed by or sponsored by Nintendo, Sega or Sony. Their
+This project is not affiliated with, endorsed by or sponsored by Bandai, Nintendo, Sega or Sony. Their
 names and trademarks belong to them, and are only used here to say which consoles and games this is about.

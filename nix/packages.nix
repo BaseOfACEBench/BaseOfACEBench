@@ -44,6 +44,7 @@ let
     ACEKIT_MELONDS = "${bizhawk.melonds}/lib";
     ACEKIT_DS_CACHES = lib.getExe dsCaches;
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
+    ACEKIT_CYGNE = "${bizhawk.cygne}/lib/libbizswan.dll.so";
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_NYMASHOCK = "${nymashock}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
@@ -288,6 +289,31 @@ let
     substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
     chmod +x $out/solve
   '';
+
+  overrun-wonderswan = pkgs.runCommand "task-wonderswan-overrun" { nativeBuildInputs = [ pkgs.nasm ]; } ''
+    mkdir $out
+    nasm -f bin -o $out/game.ws ${../tasks/wonderswan/overrun/private/overrun.asm}
+    ${addHash} ${../tasks/wonderswan/overrun/public/task.json} $out/game.ws > $out/task.json
+  '';
+
+  overrun-wonderswan-solution = pkgs.runCommand "solution-wonderswan-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/wonderswan/overrun/private/solution} $out
+    chmod +x $out/solve
+  '';
+
+  # The same game on a WonderSwan Color, played with the console upright.
+  overrun-wsc = pkgs.runCommand "task-wsc-overrun" { nativeBuildInputs = [ pkgs.nasm pkgs.jq ]; } ''
+    mkdir $out
+    nasm -f bin -dCOLOR -o $out/game.wsc ${../tasks/wonderswan/overrun/private/overrun.asm}
+    jq --arg sha1 "$(sha1sum < $out/game.wsc | cut -c1-40)" \
+      '.console = "WSC" | .rom = {file: "game.wsc", sha1: $sha1}' ${overrun-wonderswan}/task.json > $out/task.json
+  '';
+
+  overrun-wsc-solution = pkgs.runCommand "solution-wsc-overrun" { } ''
+    cp -r --no-preserve=mode ${overrun-wonderswan-solution} $out
+    substituteInPlace $out/solve --replace-fail game.ws game.wsc --replace-fail '"WS"' '"WSC"'
+    chmod +x $out/solve
+  '';
 in
 {
   inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils;
@@ -302,5 +328,7 @@ in
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
     psx = { task = overrun-psx; solution = overrun-psx-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };
+    wonderswan = { task = overrun-wonderswan; solution = overrun-wonderswan-solution; };
+    wsc = { task = overrun-wsc; solution = overrun-wsc-solution; };
   };
 }
