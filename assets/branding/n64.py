@@ -1,7 +1,9 @@
 """Nintendo 64 costume: heavy blue capitals with small red ones raised after them, and a solid in four colors.
 
-The solid is four A's around a square, which meet at their feet. What faces left is green, what faces right blue, level
-tops are yellow, and slopes are red.
+The solid is four A's around a square, which meet at their feet. The colors follow the original's rules. Flat sides are
+green if they face left and blue if they face right, and level tops are yellow. Slopes that face up are green if they
+lean left and red if they lean right. Those that face down are red if they lean left. The original shows none that face
+down and lean right. Here they are blue, like what shows in the same place there.
 """
 import math
 
@@ -12,7 +14,7 @@ from shapely.ops import unary_union
 from logokit import K, corner, ellipse, flatten, path, pen, rings
 
 THEMES = {
-    # word, raised letters, then the solid: left, right, level, sloping
+    # word, raised letters, then the solid: left, right, level, and the red of some slopes
     "light": ("#0222a9", "#fe2015", "#069330", "#011da9", "#ffc001", "#fe2015"),
     "dark": ("#4467ff", "#ff3a2e", "#0aa83a", "#2447e8", "#ffc814", "#ff3a2e"),
 }
@@ -114,7 +116,8 @@ def letter():
     left = lambda z: FOOT + lean * z          # the inside of the left leg
     right = lambda z: SIDE - left(z)
     low, high = BAR
-    outer = [(0, 0), (edge, HEIGHT), (SIDE - edge, HEIGHT), (SIDE, 0), (right(0), 0), (right(low), low), (left(low), low), (left(0), 0)]
+    outer = [(0, 0), (edge, HEIGHT), (SIDE - edge, HEIGHT), (SIDE, 0), (right(0), 0), (right(low), low), (left(low), low),
+             (left(0), 0)]
     return outer, [(left(high), high), (right(high), high), (SIDE / 2, (SIDE / 2 - FOOT) / lean)]
 
 
@@ -129,7 +132,12 @@ def faces():
             yield color, [at(*p, t) for p in outer], [at(*p, t) for p in hole]
         for loop in (outer, hole):
             for (a, z), (b, y) in zip(loop, loop[1:] + loop[:1]):
-                kind = 4 if z == y else 5 - color if a == b else 5
+                if z == y:
+                    kind = 4
+                elif b > a:                   # faces up, and leans left if the letter's front faces right
+                    kind = 2 if color == 3 else 5
+                else:
+                    kind = 5 if color == 3 else 3
                 yield kind, [at(a, z, 0), at(b, y, 0), at(b, y, WALL), at(a, z, WALL)], []
 
 
