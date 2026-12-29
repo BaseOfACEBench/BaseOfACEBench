@@ -1,7 +1,7 @@
-"""Nintendo 64 costume: heavy blue capitals with small red ones raised after them, and a solid letter in four colors.
+"""Nintendo 64 costume: heavy blue capitals with small red ones raised after them, and a solid cube in four colors.
 
-The solid has an A on each of its four sides. Two of them share the pillar in front, and two the one behind. What
-faces left is green, what faces right blue, level tops are yellow, and slopes are red.
+The cube is hollow, and has an A cut into each of its four sides. What faces left is green, what faces right blue,
+level tops are yellow, and slopes are red.
 """
 import math
 
@@ -93,8 +93,9 @@ def word(*items):
 # ---- the solid --------------------------------------------------------------
 # A point is (to the right and back, to the left and back, up). The corner in front is at (0, 0, 0).
 
-SIDE, HEIGHT, PILLAR = 100, 100, 27
-BAR = (24, 43)                               # the crossbar, from the floor
+SIDE, HEIGHT, WALL = 100, 112, 26            # WALL is how thick the sides are
+FOOT, TIP = 26, 98                           # width of the A's feet, and where the cuts for it would meet
+BAR = (26, 46)                               # its crossbar, from the floor
 LOOK = math.radians(22.5)                    # how far down we look
 
 
@@ -107,27 +108,27 @@ def depth(u, v, z):
 
 
 def letter():
-    """An A with an upright on the left, as (across, up). Corners go around it, and then around its hole."""
-    foot, slope = SIDE - PILLAR, HEIGHT / (SIDE - PILLAR)
-    at = lambda z: foot - z / slope           # the inside of the leg
-    outer = [(0, 0), (0, HEIGHT), (PILLAR, HEIGHT), (SIDE, 0), (foot, 0), (at(BAR[0]), BAR[0]), (PILLAR, BAR[0]), (PILLAR, 0)]
-    return outer, [(PILLAR, BAR[1]), (at(BAR[1]), BAR[1]), (PILLAR, (foot - PILLAR) * slope)]
+    """An A in a full square, as (across, up). Corners go around it, and then around its hole."""
+    left = lambda z: FOOT + (SIDE / 2 - FOOT) * z / TIP       # the inside of the left leg
+    right = lambda z: SIDE - left(z)
+    low, high = BAR
+    outer = [(0, 0), (0, HEIGHT), (SIDE, HEIGHT), (SIDE, 0), (right(0), 0), (right(low), low), (left(low), low), (left(0), 0)]
+    return outer, [(left(high), high), (right(high), high), (SIDE / 2, TIP)]
 
 
 def faces():
     """Every flat side of the solid, as its color's number, its corners, and those of its hole."""
-    far = SIDE - PILLAR
-    # The four letters: where a point of the letter is, at the front or back of its thickness.
-    sides = [(3, lambda a, z, t: (a, t, z)), (2, lambda a, z, t: (t, a, z)),
-             (3, lambda a, z, t: (SIDE - a, far + t, z)), (2, lambda a, z, t: (far + t, SIDE - a, z))]
+    # The four walls: where a point of the letter is, this deep into the wall.
+    walls = [(3, lambda a, z, t: (a, t, z)), (2, lambda a, z, t: (t, a, z)),
+             (3, lambda a, z, t: (a, SIDE - t, z)), (2, lambda a, z, t: (SIDE - t, a, z))]
     outer, hole = letter()
-    for color, at in sides:
-        for t in (0, PILLAR):
+    for color, at in walls:
+        for t in (0, WALL):
             yield color, [at(*p, t) for p in outer], [at(*p, t) for p in hole]
         for loop in (outer, hole):
             for (a, z), (b, y) in zip(loop, loop[1:] + loop[:1]):
                 kind = 4 if z == y else 5 - color if a == b else 5
-                yield kind, [at(a, z, 0), at(b, y, 0), at(b, y, PILLAR), at(a, z, PILLAR)], []
+                yield kind, [at(a, z, 0), at(b, y, 0), at(b, y, WALL), at(a, z, WALL)], []
 
 
 def solid():
@@ -170,7 +171,7 @@ def clean(form):
     return unary_union([g for g in getattr(form, "geoms", [form]) if g.area > .5])
 
 
-SYMBOL, GUTTER, RAISED, RISE = 240, 30, .8, 27
+SYMBOL, GUTTER, RAISED, RISE = 220, 34, .8, 27
 
 
 def build(theme):
