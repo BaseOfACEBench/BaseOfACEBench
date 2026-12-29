@@ -1,7 +1,7 @@
-"""Nintendo 64 costume: heavy blue capitals with small red ones raised after them, and a solid cube in four colors.
+"""Nintendo 64 costume: heavy blue capitals with small red ones raised after them, and a solid in four colors.
 
-The cube is hollow, and has an A cut into each of its four sides. What faces left is green, what faces right blue,
-level tops are yellow, and slopes are red.
+The solid is four A's around a square, which meet at their feet. What faces left is green, what faces right blue, level
+tops are yellow, and slopes are red.
 """
 import math
 
@@ -93,9 +93,9 @@ def word(*items):
 # ---- the solid --------------------------------------------------------------
 # A point is (to the right and back, to the left and back, up). The corner in front is at (0, 0, 0).
 
-SIDE, HEIGHT, WALL = 100, 112, 26            # WALL is how thick the sides are
-FOOT, TIP = 26, 98                           # width of the A's feet, and where the cuts for it would meet
-BAR = (26, 46)                               # its crossbar, from the floor
+SIDE, HEIGHT, WALL = 100, 112, 26            # WALL is how thick the letters are
+FOOT, TOP = 27, 34                           # width of an A's feet, and of its tip
+BAR = (24, 41)                               # its crossbar, from the floor
 LOOK = math.radians(22.5)                    # how far down we look
 
 
@@ -108,12 +108,14 @@ def depth(u, v, z):
 
 
 def letter():
-    """An A in a full square, as (across, up). Corners go around it, and then around its hole."""
-    left = lambda z: FOOT + (SIDE / 2 - FOOT) * z / TIP       # the inside of the left leg
+    """An A, as (across, up). Corners go around it, and then around its hole."""
+    edge = (SIDE - TOP) / 2
+    lean = edge / HEIGHT
+    left = lambda z: FOOT + lean * z          # the inside of the left leg
     right = lambda z: SIDE - left(z)
     low, high = BAR
-    outer = [(0, 0), (0, HEIGHT), (SIDE, HEIGHT), (SIDE, 0), (right(0), 0), (right(low), low), (left(low), low), (left(0), 0)]
-    return outer, [(left(high), high), (right(high), high), (SIDE / 2, TIP)]
+    outer = [(0, 0), (edge, HEIGHT), (SIDE - edge, HEIGHT), (SIDE, 0), (right(0), 0), (right(low), low), (left(low), low), (left(0), 0)]
+    return outer, [(left(high), high), (right(high), high), (SIDE / 2, (SIDE / 2 - FOOT) / lean)]
 
 
 def faces():
