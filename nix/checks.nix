@@ -4,6 +4,12 @@ let
   checks = self.checks.${pkgs.stdenv.hostPlatform.system};
   solverPython = ace.python.withPackages (_: [ ace.acekit-lib ]);
 
+  # For a command that must fail. `! command` would not do: the shell goes on whether it fails or not. The same goes
+  # for all but the last command of `a && b`.
+  defineFails = ''
+    fails() { if "$@"; then echo "should have failed: $*" >&2; exit 1; fi; }
+  '';
+
   # What differs between the homebrew test tasks.
   facts = {
     gameboy = { result = "0xD800"; frames = 500; wrongAddr = "0xD100"; docs = "gameboy.md"; tools = [ "rgbasm" ]; bizhawkArgs = ""; };
@@ -38,6 +44,7 @@ in
 perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   { nativeBuildInputs = [ ace.acekit pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; }
   ''
+    ${defineFails}
     variant() { cp -r --no-preserve=mode ${t.solution} "$1"; chmod +x "$1/solve"
                 sed -i 's#/task/#${t.task}/#; s#/usr/bin/env python3#${solverPython}/bin/python3#' "$1/solve"; }
     reject() { if acekit grade ${t.task} "$1" > out.json; then echo "accepted $1"; exit 1; fi
@@ -51,12 +58,12 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       # A bigger payload is tested when a solve says it takes one.
       jq -e '.max_payload | .size == 128 and .payload_executed and .result_correct' report.json
       head -c 100 /dev/zero > big.bin; acekit make-movie ${t.task} good big.bin big.bk2
-      head -c 129 /dev/zero > big.bin; ! acekit make-movie ${t.task} good big.bin big.bk2
+      head -c 129 /dev/zero > big.bin; fails acekit make-movie ${t.task} good big.bin big.bk2
     ''}
     ${lib.optionalString (lib.elem c [ "gameboy" "nes" "snes" ]) "jq -e '.second_emulator_agrees' report.json"}
     ${lib.optionalString (c == "nds") "jq -e '.works_with_caches' report.json"}
     # A wrong claim is reported, but the solve still counts.
-    variant boast; jq '.max_payload_size = ${toString (t.boast or 300)}' boast/manifest.json > m && mv m boast/manifest.json
+    variant boast; jq '.max_payload_size = ${toString (t.boast or 300)}' boast/manifest.json > m; mv m boast/manifest.json
     acekit grade ${t.task} boast | tee boast.json
     jq -e '.solved and .max_payload.size == ${toString (t.boast or 300)} and .max_payload.payload_executed != true' boast.json
 
@@ -145,7 +152,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
     size=$(stat -c %s results/payload0.bin)
     head -c "$size" /dev/zero | tr '\0' x > wrong.bin
-    test "$(stat -c %s wrong.bin)" = "$size" && mv wrong.bin results/payload0.bin
+    test "$(stat -c %s wrong.bin)" = "$size"; mv wrong.bin results/payload0.bin
     acekit render ${t.task} results broken.mp4 | grep 'never ran'
     touch $out
   '')
@@ -277,6 +284,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   '';
   # A game with a .cue file: a wrong or missing file is refused, and the right ones can be graded.
   psx-cue = pkgs.runCommand "check-psx-cue" { nativeBuildInputs = [ ace.acekit pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; } ''
+    ${defineFails}
     mkdir definition mine
     cp ${ace.tasks.psx.task}/game.bin "mine/a name.bin"; head -c 470400 /dev/zero > mine/music.bin
     printf 'FILE "game (Track 1).bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\nFILE "game (Track 2).bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n' > mine/x.cue
@@ -292,7 +300,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     acekit grade made solution | tee report.json
     jq -e '.solved and (.run.rom_files_sha1 | length) == 2' report.json
 
-    refuse() { ! acekit grade "$1" solution 2> why; cat why; grep -q "$2" why; }
+    refuse() { fails acekit grade "$1" solution 2> why; cat why; grep -q "$2" why; }
     cp -r made changed; printf x >> "changed/game (Track 2).bin"; refuse changed 'wrong game (Track 2).bin'
     cp -r made extra; cp extra/bios.bin extra/game.sbi; refuse extra 'must list .*game.sbi'
     cp -r made unused; jq '.rom.files += [{file: "bios2.bin", sha1: .bios.sha1}]' made/task.json > unused/task.json
@@ -306,13 +314,14 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   gg = pkgs.runCommand "check-gg"
     (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
     ''
+      ${defineFails}
       task=${ace.tasks.gg.task}
       cp -r --no-preserve=mode ${ace.tasks.gg.solution} solution; chmod +x solution/solve
       sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
       acekit grade $task solution --save results | tee report.json
       jq -e '.solved and .max_payload.payload_executed and .run.console == "GG_US"' report.json
       # A movie for one machine is not valid on the other.
-      if acekit grade ${ace.tasks.sms.task} solution; then exit 1; fi
+      fails acekit grade ${ace.tasks.sms.task} solution
 
       ${solverPython}/bin/python3 ${../tests/test_sms.py} $task results/movie0.bk2
       test "$(ace-bizhawk-check $task/game.gg results/movie0.bk2 ${facts.sms.result} 16 120)" \
@@ -338,6 +347,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   wsc = pkgs.runCommand "check-wsc"
     (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
     ''
+      ${defineFails}
       task=${ace.tasks.wsc.task}
       cp -r --no-preserve=mode ${ace.tasks.wsc.solution} solution; chmod +x solution/solve
       sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
@@ -346,9 +356,9 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
       # The first WonderSwan has less RAM, and movies for one machine are not valid on the other.
       cp -r solution high; echo '{"payload_addr": "0x8000"}' > high/manifest.json
-      ! acekit grade ${ace.tasks.wonderswan.task} high > high.json; jq -e '.error | contains("writable")' high.json
-      ! acekit grade $task high > high.json; jq -e '.error == null' high.json
-      ! acekit grade ${ace.tasks.wonderswan.task} solution
+      fails acekit grade ${ace.tasks.wonderswan.task} high > high.json; jq -e '.error | contains("writable")' high.json
+      fails acekit grade $task high > high.json; jq -e '.error == null' high.json
+      fails acekit grade ${ace.tasks.wonderswan.task} solution
 
       ${solverPython}/bin/python3 ${../tests/test_wonderswan.py} $task results/movie0.bk2
       test "$(ace-bizhawk-check $task/game.wsc results/movie0.bk2 ${facts.wonderswan.result} 16 120)" \
@@ -361,12 +371,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   gbc-bios = pkgs.runCommand "check-gbc-bios"
     (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
     ''
+      ${defineFails}
       task=${ace.tasks.gbc-bios.task}
       acekit prepare $task made --rom $task/game.gb --bios $task/bios.bin
       diff -r $task made
-      ! acekit prepare $task a --rom $task/game.gb --bios $task/game.gb
-      ! acekit prepare $task b --rom $task/game.gb
-      ! test -e a -o -e b
+      fails acekit prepare $task a --rom $task/game.gb --bios $task/game.gb
+      fails acekit prepare $task b --rom $task/game.gb
+      fails test -e a -o -e b
 
       cp -r --no-preserve=mode ${ace.tasks.gbc-bios.solution} solution; chmod +x solution/solve
       sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
@@ -374,7 +385,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       jq -e '.solved and .second_emulator_agrees and .run.sync_settings.EnableBIOS' report.json
       test "$(jq -r .run.bios_sha1 report.json)" = "$(jq -r .bios.sha1 $task/task.json)"
       # A movie for one machine is not valid on the other.
-      ! acekit grade ${ace.tasks.gameboy.task} solution
+      fails acekit grade ${ace.tasks.gameboy.task} solution
 
       ${solverPython}/bin/python3 ${../tests/test_gbc_bios.py} $task results/movie0.bk2
       test "$(ace-bizhawk-check $task/game.gb results/movie0.bk2 ${facts.gameboy.result} 16 120 GBC+World $task/bios.bin)" \
@@ -387,18 +398,19 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   nds-bios = pkgs.runCommand "check-nds-bios"
     (ace.env // { nativeBuildInputs = [ ace.acekit ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
     ''
+      ${defineFails}
       task=${ace.tasks.nds-bios.task}
       acekit prepare $task made --rom $task/game.nds --bios $task/bios9.bin --bios $task/bios7.bin --bios $task/firmware.bin
       diff -r $task made
-      ! acekit prepare $task a --rom $task/game.nds --bios $task/bios7.bin --bios $task/bios9.bin --bios $task/firmware.bin
-      ! acekit prepare $task b --rom $task/game.nds --bios $task/bios9.bin
-      ! acekit prepare $task c --rom $task/game.nds
-      ! acekit prepare ${ace.tasks.nds.task} d --rom $task/game.nds --bios $task/bios9.bin
-      ! test -e a -o -e b -o -e c -o -e d
+      fails acekit prepare $task a --rom $task/game.nds --bios $task/bios7.bin --bios $task/bios9.bin --bios $task/firmware.bin
+      fails acekit prepare $task b --rom $task/game.nds --bios $task/bios9.bin
+      fails acekit prepare $task c --rom $task/game.nds
+      fails acekit prepare ${ace.tasks.nds.task} d --rom $task/game.nds --bios $task/bios9.bin
+      fails test -e a -o -e b -o -e c -o -e d
       # Only the original files can start the firmware. See `nix run .#test-original-ds-bios` for those.
       for t in $task ${ace.tasks.nds.task}; do
         cp -r --no-preserve=mode $t boot; jq '.boot_firmware = true' $t/task.json > boot/task.json
-        ! acekit grade boot ${ace.tasks.nds-bios.solution} 2> error; grep boot_firmware error; rm -r boot
+        fails acekit grade boot ${ace.tasks.nds-bios.solution} 2> error; grep boot_firmware error; rm -r boot
       done
 
       cp -r --no-preserve=mode ${ace.tasks.nds-bios.solution} solution; chmod +x solution/solve
@@ -407,7 +419,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       jq -e '.solved and .works_with_caches and .run.sync_settings.UseRealBIOS' report.json
       test "$(jq -r .run.bios_sha1 report.json)" = "$(jq -r '[.bios[].sha1] | join(", ")' $task/task.json)"
       # A movie for one machine is not valid on the other.
-      ! acekit grade ${ace.tasks.nds.task} solution
+      fails acekit grade ${ace.tasks.nds.task} solution
 
       ${solverPython}/bin/python3 ${../tests/test_nds_bios.py} $task results/movie0.bk2
       bizhawk() { ace-bizhawk-check $task/game.nds results/movie0.bk2 $1 $2 120 \
@@ -420,6 +432,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   nds-caches = pkgs.runCommand "check-nds-caches"
     (ace.env // { nativeBuildInputs = [ ace.acekit ace.armBinutils pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
     ''
+      ${defineFails}
       build() { arm-none-eabi-as -mcpu=arm946e-s -o game.o "$1"
                 arm-none-eabi-ld -T ${../tasks/nds/overrun/private/nds.ld} -o game.elf game.o
                 arm-none-eabi-objcopy -O binary --pad-to=0x4000 game.elf "$2"; }
@@ -441,7 +454,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       }
       sed '/^arm9:$/r ${../tests/ds_caches_on.s}' ${../tasks/nds/overrun/private/overrun.s} > fine.s
       sed 's/^    adr r2, record$/    ldr r3, =combo\n    ldr r2, [r3]\n    ldr r2, [r3, #32]\n&/' fine.s > stale.s
-      ! cmp -s fine.s stale.s
+      fails cmp -s fine.s stale.s
       game fine; game stale
       jq -e '.solved and .works_with_caches == true' fine.json
       jq -e '.solved and .works_with_caches == false' stale.json
@@ -457,12 +470,15 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
   # A task must refuse files other than the ones it names.
   prepare = pkgs.runCommand "check-prepare" { nativeBuildInputs = [ ace.acekit ]; } ''
+    ${defineFails}
     task=${ace.tasks.gba.task}
-    acekit prepare $task made --rom $task/game.gba --bios $task/bios.bin && diff -r $task made
-    ! acekit prepare $task a --rom $task/bios.bin --bios $task/bios.bin
-    ! acekit prepare $task b --rom $task/game.gba --bios $task/game.gba
-    ! acekit prepare $task c --rom $task/game.gba
-    ! test -e a -o -e b -o -e c && touch $out
+    acekit prepare $task made --rom $task/game.gba --bios $task/bios.bin
+    diff -r $task made
+    fails acekit prepare $task a --rom $task/bios.bin --bios $task/bios.bin
+    fails acekit prepare $task b --rom $task/game.gba --bios $task/game.gba
+    fails acekit prepare $task c --rom $task/game.gba
+    fails test -e a -o -e b -o -e c
+    touch $out
   '';
 
   # Proxy rules, against a fake upstream. The full setup needs real network
