@@ -20,7 +20,7 @@ end
 -- What each core calls the memory its main CPU sees.
 local domain = "System Bus"
 for _, name in pairs(memory.getmemorydomainlist()) do
-	if name == "M68K BUS" or name == "ARM9 System Bus" then domain = name end
+	if name == "M68K BUS" or name == "ARM9 System Bus" or name == "Z80 BUS" then domain = name end
 	-- The PlayStation's bus only takes physical addresses.
 	if name == "MainRAM" and emu.getsystemid() == "PSX" then
 		domain = name

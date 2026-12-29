@@ -1,11 +1,14 @@
-//! Genesis: the Genesis Plus GX core that ships with BizHawk.
+//! Genesis, Master System and Game Gear: the Genesis Plus GX core that ships with BizHawk.
 //!
 //! It runs inside BizHawk's Waterbox: see waterbox.rs. The core's interface is in BizHawk's GPGX.cs and
 //! LibGPGX.cs.
 //!
-//! Addresses are the 68000's. The sound processor, a Z80, can't be watched. A write watch also
-//! reports writes that start up to 3 bytes before the address, as the core doesn't say how long a
-//! write is.
+//! Addresses are the main processor's. On the Genesis that is a 68000, and its sound processor, a Z80,
+//! can't be watched. A write watch there also reports writes that start up to 3 bytes before the address,
+//! as the core doesn't say how long a write is.
+//!
+//! On the other two the Z80 is the main processor. BizHawk's build can't report what it does, so they use
+//! ours: see nix/gpgx.nix.
 
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -18,8 +21,11 @@ use anyhow::{Context, Result, ensure};
 use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, setting};
 use super::waterbox::{Host, Layout, Waterbox, active, call, load_host, quietly, read_from, write_to};
 
-const FRAME_CLOCKS: u64 = 3420 * 262; // Of the 53.693175 MHz master clock, for NTSC.
-const KEY_RESET: u32 = 0x100;
+/// Buttons, as the core has them.
+const START: u16 = 0x80;
+const GENESIS_RESET: u32 = 0x100;
+/// The two-button pad, among the core's devices.
+const PAD_2B: u8 = 2;
 
 #[repr(C)]
 #[derive(Default)]
@@ -75,21 +81,113 @@ library!(Core, "gpgx_", {
     write_m68k_bus: unsafe extern "C" fn(u32, u32),
     getregs: unsafe extern "C" fn(*mut Register) -> i32,
     set_mem_callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+    peek_z80_bus: unsafe extern "C" fn(u32) -> u8,
+    write_z80_bus: unsafe extern "C" fn(u32, u32),
     set_draw_mask: unsafe extern "C" fn(i32),
     set_sprite_limit_enabled: unsafe extern "C" fn(i32),
     invalidate_pattern_cache: unsafe extern "C" fn(),
 });
 
-/// The host library, and the core that it runs.
-static WATERBOX: OnceLock<(Waterbox, Vec<u8>)> = OnceLock::new();
+/// The host library, and the core that it runs: BizHawk's build, and ours for the Z80.
+type Loaded = OnceLock<(Waterbox, Vec<u8>)>;
+static WATERBOX: Loaded = Loaded::new();
+static WATERBOX_Z80: Loaded = Loaded::new();
 
-pub static SPECS: Specs = Specs {
+/// A frame has 262 lines of 3420 clocks, or 313 in Europe.
+const NTSC: Specs = Specs {
     width: 320, height: 224, clock: 53_693_175, fps: (53_693_175, 3420 * 262), keys: 0x1FF, power: 0x200,
 };
+static GENESIS: Specs = NTSC;
+/// Nearly every game has 192 lines, but some have 224. The core also has a mode of 240 lines, which is cut.
+const MASTER: Specs = Specs { width: 256, keys: 0x1FFF, power: 0x2000, ..NTSC };
+static MASTER_SYSTEM: Specs = MASTER;
+static MASTER_SYSTEM_PAL: Specs = Specs { clock: 53_203_424, fps: (53_203_424, 3420 * 313), ..MASTER };
+const GEAR: Specs = Specs { width: 160, height: 144, keys: 0x7F, power: 0x80, ..NTSC };
+static GAME_GEAR: Specs = GEAR;
+/// For Master System games on a Game Gear cartridge. The console shrinks their picture to its screen.
+static GAME_GEAR_WIDE: Specs = Specs { width: 256, height: 192, ..GEAR };
 
-/// Registers are d0-d7, a0-a6, sp, pc and sr.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Genesis,
+    MasterSystem,
+    GameGear,
+}
+
+/// What a console is to the core. Every setting must match bk2.rs.
+#[derive(Clone, Copy)]
+struct Machine {
+    kind: Kind,
+    region: i32,
+    /// Whether the Master System has its extra sound chip, as only the Japanese one does.
+    fm: u8,
+}
+
+impl Machine {
+    fn new(console: &str) -> Self {
+        let (kind, region, fm) = match console {
+            "SMS_US" => (Kind::MasterSystem, 1, 0),
+            "SMS_EU" => (Kind::MasterSystem, 2, 0),
+            "SMS_JP" => (Kind::MasterSystem, 3, 1),
+            "GG_US" => (Kind::GameGear, 1, 0),
+            "GG_JP" => (Kind::GameGear, 3, 0),
+            _ => (Kind::Genesis, 1, 1), // The Genesis doesn't have the chip, whatever this says.
+        };
+        Self { kind, region, fm }
+    }
+
+    /// Whether the Z80 is the main processor.
+    fn z80(self) -> bool {
+        self.kind != Kind::Genesis
+    }
+
+    fn extension(self) -> &'static CStr {
+        match self.kind {
+            Kind::Genesis => c"GEN",
+            Kind::MasterSystem => c"SMS",
+            Kind::GameGear => c".GG",
+        }
+    }
+
+    fn library(self) -> Result<&'static (Waterbox, Vec<u8>)> {
+        let (loaded, name) = if self.z80() { (&WATERBOX_Z80, "ACEKIT_GPGX_Z80") } else { (&WATERBOX, "ACEKIT_GPGX") };
+        if loaded.get().is_none() {
+            let folder = setting(name)?;
+            let _ = loaded.set((load_host(&folder)?, std::fs::read(format!("{folder}/gpgx.wbx"))?));
+        }
+        loaded.get().context("not loaded")
+    }
+
+    /// The pads of both ports, from an input mask. The low bits are in the core's own order.
+    fn pads(self, buttons: u32) -> [u16; 2] {
+        let start = |bit: u32| if buttons >> bit & 1 != 0 { START } else { 0 };
+        match self.kind {
+            Kind::Genesis => [(buttons & 0xFF) as u16, 0],
+            // The core takes the console's Pause button from the first pad.
+            Kind::MasterSystem => [(buttons & 0x3F) as u16 | start(12), (buttons >> 6 & 0x3F) as u16],
+            Kind::GameGear => [(buttons & 0x3F) as u16 | start(6), 0],
+        }
+    }
+
+    /// Work RAM is repeated: 64 KiB from $E00000 to $FFFFFF, which we name as $FFxxxx, or on the
+    /// consoles with a Z80, 8 KiB from $C000 to $FFFF, which we name as $C000-$DFFF.
+    fn canonical(self, addr: u32) -> u32 {
+        if self.z80() {
+            let addr = addr & 0xFFFF;
+            return if addr >= 0xE000 { addr - 0x2000 } else { addr };
+        }
+        let addr = addr & 0xFF_FFFF;
+        if addr >= 0xE0_0000 { addr | 0xFF_0000 } else { addr }
+    }
+}
+
+/// Registers are d0-d7, a0-a6, sp, pc and sr. With a Z80: pc, sp, af, bc, de, hl, ix, iy, and the other
+/// af, bc, de and hl.
 pub struct Genesis {
+    machine: Machine,
+    specs: &'static Specs,
     wbx: &'static Waterbox,
+    file: &'static [u8],
     rom: Vec<u8>,
     /// Taken only while the console is rebuilt.
     inner: Option<Box<Inner>>,
@@ -102,6 +200,7 @@ pub struct Genesis {
 }
 
 struct Inner {
+    machine: Machine,
     host: Host,
     core: Core,
     exec: *mut c_void,
@@ -116,16 +215,17 @@ thread_local! {
     static ROM: Current<Vec<u8>> = const { Current::none() };
 }
 
-/// Work RAM is 64 KiB, repeated from $E00000 to $FFFFFF. Name it as $FFxxxx.
-fn canonical(addr: u32) -> u32 {
-    let addr = addr & 0xFF_FFFF;
-    if addr >= 0xE0_0000 { addr | 0xFF_0000 } else { addr }
-}
-
-fn registers(core: &Core) -> [u32; MAX_REGISTERS] {
+fn registers(core: &Core, machine: Machine) -> [u32; MAX_REGISTERS] {
     let (mut raw, mut out) = ([Register { value: 0, name: null() }; 64], [0; MAX_REGISTERS]);
     // SAFETY: the host is active, and the core has fewer than 64 registers.
     unsafe { (core.getregs)(raw.as_mut_ptr()) }; // a0-a7, d0-d7, pc, sr, ...
+    if machine.z80() {
+        // The ninth one is internal.
+        for (register, from) in out.iter_mut().zip((0..13).filter(|i| *i != 8)) {
+            *register = raw[from].value & 0xFFFF;
+        }
+        return out;
+    }
     for i in 0..8 {
         (out[i], out[8 + i]) = (raw[8 + i].value, raw[i].value);
     }
@@ -133,23 +233,31 @@ fn registers(core: &Core) -> [u32; MAX_REGISTERS] {
     out
 }
 
-/// Before each instruction of the 68000.
+/// Before each instruction of the main processor.
 extern "C" fn on_exec(addr: u32, value: u32) -> u32 {
     // SAFETY: `frame` set this to a live console, and nothing else uses its `seen` meanwhile.
-    if let Some(Inner { core, ram, seen, .. }) = CURRENT.with(|c| unsafe { c.0.get().as_mut() }) {
-        let read = |a: u32| Some(unsafe { *ram.add((a as usize & 0xFFFF) ^ 1) });
-        seen.on_exec(canonical(addr), || registers(core), read, || true);
+    if let Some(Inner { machine, core, ram, seen, .. }) = CURRENT.with(|c| unsafe { c.0.get().as_mut() }) {
+        let read = |a: u32| Some(unsafe {
+            if machine.z80() { (core.peek_z80_bus)(a & 0xFFFF) } else { *ram.add((a as usize & 0xFFFF) ^ 1) }
+        });
+        seen.on_exec(machine.canonical(addr), || registers(core, *machine), read, || true);
     }
     value
 }
 
-/// Before each write by the 68000.
+/// Before each write by the main processor.
 extern "C" fn on_write(addr: u32, value: u32) -> u32 {
     // SAFETY: as above.
-    if let Some(Inner { core, seen, .. }) = CURRENT.with(|c| unsafe { c.0.get().as_mut() }) {
-        let addr = canonical(addr);
-        if seen.write_watches.iter().any(|w| w.wrapping_sub(addr) < 4) {
-            seen.record(addr, true, registers(core));
+    if let Some(Inner { machine, core, seen, .. }) = CURRENT.with(|c| unsafe { c.0.get().as_mut() }) {
+        let addr = machine.canonical(addr);
+        // The Z80 writes one byte at a time.
+        let reach = if machine.z80() { 1 } else { 4 };
+        if seen.write_watches.iter().any(|w| w.wrapping_sub(addr) < reach) {
+            let mut registers = registers(core, *machine);
+            if machine.z80() {
+                registers[0] = seen.last_executed(); // The core has already moved on.
+            }
+            seen.record(addr, true, registers);
         }
     }
     value
@@ -172,27 +280,31 @@ impl Inner {
     /// Following every instruction is slow, so do it only when something needs it.
     fn set_callbacks(&self) {
         let write = if self.seen.write_watches.is_empty() { null_mut() } else { self.write };
-        let exec = if self.seen.follows() { self.exec } else { null_mut() };
+        // With a Z80, a write's hit names the last instruction.
+        let follows = self.seen.follows() || self.machine.z80() && !write.is_null();
+        let exec = if follows { self.exec } else { null_mut() };
         // SAFETY: the host is active, and both are addresses that it gave us.
         unsafe { (self.core.set_mem_callback)(null_mut(), write, exec) };
     }
 
     /// Start the core as BizHawk does. Every setting here must match bk2.rs.
-    fn start(wbx: &'static Waterbox, file: &[u8], rom: &mut Vec<u8>, seen: Observer, input: &mut Input) -> Result<Box<Self>> {
+    fn start(machine: Machine, wbx: &'static Waterbox, file: &[u8], rom: &mut Vec<u8>, seen: Observer, input: &mut Input) -> Result<Box<Self>> {
         let layout = Layout { sbrk: 512 << 10, sealed: 4096 << 10, invisible: 4096 << 10, plain: 4096 << 10, mmap: 1024 << 10 };
         let mut rest = file;
         // SAFETY: `rest` outlives the call, which reads the whole file.
         let host = call(|r| unsafe {
             (wbx.create_host)(&layout, c"gpgx.wbx".as_ptr(), read_from, (&raw mut rest).cast(), r)
         })? as Host;
-        let started = active(wbx, host, || Self::start_core(wbx, host, rom, seen, input));
+        let started = active(wbx, host, || Self::start_core(machine, wbx, host, rom, seen, input));
         if started.is_err() {
             let _ = call(|r| unsafe { (wbx.destroy_host)(host, r) });
         }
         started
     }
 
-    fn start_core(wbx: &'static Waterbox, host: Host, rom: &mut Vec<u8>, seen: Observer, input: &mut Input) -> Result<Box<Self>> {
+    fn start_core(
+        machine: Machine, wbx: &'static Waterbox, host: Host, rom: &mut Vec<u8>, seen: Observer, input: &mut Input,
+    ) -> Result<Box<Self>> {
         // SAFETY: the host is active. The types match the core's interface.
         unsafe {
             let find = |name: &CStr| call(|r| (wbx.get_proc_addr)(host, name.as_ptr(), r)).unwrap_or(0) as *mut c_void;
@@ -203,22 +315,25 @@ impl Inner {
                 thunks[i] = call(|r| (wbx.get_callback_addr)(host, function, i, r))? as *mut c_void;
             }
             let mut settings = Settings {
-                backdrop: 0xFFFF_00FF, region: 1 /* USA */, low_pass_range: 0x6666, low_freq: 880, high_freq: 5000,
+                backdrop: 0xFFFF_00FF, region: machine.region, low_pass_range: 0x6666, low_freq: 880, high_freq: 5000,
                 low_gain: 100, mid_gain: 100, high_gain: 100, filter: 1 /* low pass */, port_a: 1 /* gamepad */,
-                port_b: 0 /* nothing */, sms_fm: 1, ..Settings::default()
+                port_b: (machine.kind == Kind::MasterSystem).into(), sms_fm: machine.fm, ..Settings::default()
             };
             ROM.with(|r| r.0.set(rom));
-            let ok = (core.init)(c"GEN".as_ptr(), thunks[0], &mut settings);
+            let ok = (core.init)(machine.extension().as_ptr(), thunks[0], &mut settings);
             ROM.with(|r| r.0.set(null_mut()));
             ensure!(ok != 0, "the core did not start");
             call(|r| (wbx.seal)(host, r))?;
             let (mut ram, mut size) = (null_mut(), 0);
             let name = (core.get_memdom)(0, &mut ram, &mut size);
-            ensure!(!name.is_null() && CStr::from_ptr(name) == c"68K RAM" && size == 0x10000, "no work RAM");
+            let expected = if machine.z80() { (c"Main RAM", 0x2000) } else { (c"68K RAM", 0x10000) };
+            ensure!(!name.is_null() && (CStr::from_ptr(name), size) == expected, "no work RAM");
             ensure!((core.get_control)(input, size_of::<Input>() as i32) != 0, "no controllers");
+            // The core knows which games are for a light gun or a paddle, and connects that instead.
+            ensure!(!machine.z80() || input.dev[0] == PAD_2B, "this game is for another controller than the normal pad");
             (core.set_draw_mask)(15);
             (core.set_sprite_limit_enabled)(1);
-            let inner = Box::new(Self { host, core, exec: thunks[1], write: thunks[2], ram: ram.cast(), seen });
+            let inner = Box::new(Self { machine, host, core, exec: thunks[1], write: thunks[2], ram: ram.cast(), seen });
             inner.set_callbacks();
             Ok(inner)
         }
@@ -241,18 +356,26 @@ impl Inner {
 }
 
 impl Genesis {
-    pub fn new(rom: &[u8]) -> Result<Self> {
-        if WATERBOX.get().is_none() {
-            let folder = setting("ACEKIT_GPGX")?;
-            let _ = WATERBOX.set((load_host(&folder)?, std::fs::read(format!("{folder}/gpgx.wbx"))?));
-        }
-        let (wbx, file) = WATERBOX.get().context("not loaded")?;
+    pub fn new(rom: &[u8], console: &str) -> Result<Self> {
+        let machine = Machine::new(console);
+        // The core divides by the number of whole KiB in these.
+        ensure!(!machine.z80() || rom.len() >= 1 << 10, "a Master System or Game Gear ROM has at least 1 KiB");
+        let (wbx, file) = machine.library()?;
         let (mut rom, mut input) = (rom.to_vec(), Input::default());
-        let inner = quietly(|| Inner::start(wbx, file, &mut rom, Observer::default(), &mut input))
+        let inner = quietly(|| Inner::start(machine, wbx, file, &mut rom, Observer::default(), &mut input))
             .context("the emulator rejected this ROM or BIOS")?;
+        let mut width = 0;
+        active(wbx, inner.host, || unsafe { (inner.core.get_video)(&mut width, null_mut(), null_mut(), null_mut()) });
+        let specs = match (machine.kind, machine.region) {
+            (Kind::Genesis, _) => &GENESIS,
+            (Kind::MasterSystem, 2) => &MASTER_SYSTEM_PAL,
+            (Kind::MasterSystem, _) => &MASTER_SYSTEM,
+            (Kind::GameGear, _) if width > 160 => &GAME_GEAR_WIDE,
+            (Kind::GameGear, _) => &GAME_GEAR,
+        };
         Ok(Self {
-            wbx, rom, inner: Some(inner), input, saved: vec![], frames: 0,
-            pixels: vec![0; SPECS.width * SPECS.height], audio: vec![],
+            machine, specs, wbx, file, rom, inner: Some(inner), input, saved: vec![], frames: 0,
+            pixels: vec![0; specs.width * specs.height], audio: vec![],
         })
     }
 
@@ -264,36 +387,37 @@ impl Genesis {
 // SAFETY, for all of the below: `host` is live, and active while the core is called.
 impl Emulator for Genesis {
     fn specs(&self) -> &'static Specs {
-        &SPECS
+        self.specs
     }
     fn frame(&mut self, buttons: u64) {
         let buttons = buttons as u32; // No higher bits here.
         let inner: *mut Inner = &mut **self.inner.as_mut().expect("the console is gone");
-        let (wbx, host) = (self.wbx, unsafe { (*inner).host });
+        let (wbx, host, specs) = (self.wbx, unsafe { (*inner).host }, self.specs);
         CURRENT.with(|c| c.0.set(inner));
         active(wbx, host, || unsafe {
             let core = &raw const (*inner).core;
-            if buttons & KEY_RESET != 0 {
+            if self.machine.kind == Kind::Genesis && buttons & GENESIS_RESET != 0 {
                 ((*core).reset)(0);
             }
-            if buttons & SPECS.power != 0 {
+            if buttons & specs.power != 0 {
                 ((*core).reset)(1);
             }
-            self.input.pad[0] = (buttons & 0xFF) as u16; // Our bits are in the core's own order.
+            [self.input.pad[0], self.input.pad[4]] = self.machine.pads(buttons); // The second port's comes fifth.
             ((*core).put_control)(&mut self.input, size_of::<Input>() as i32);
             ((*core).advance)();
 
             let (mut w, mut h, mut pitch, mut count, mut data) = (0, 0, 0, 0, null_mut());
             ((*core).get_video)(&mut w, &mut h, &mut pitch, &mut data);
-            // Games use 256 or 320 columns. Center the narrow mode, and skip every other line of
-            // interlaced pictures.
+            // Games use 256 or 320 columns, and different numbers of lines. Center what is smaller, cut what is
+            // taller, and skip every other line of interlaced pictures.
             self.pixels.fill(0);
             let skip = if h > 240 { 2 } else { 1 };
-            let rows = (h as usize / skip).min(SPECS.height);
-            let columns = (w as usize).min(SPECS.width);
+            let lines = h as usize / skip;
+            let (rows, columns) = (lines.min(specs.height), (w as usize).min(specs.width));
+            let cut = if self.machine.z80() { (lines - rows) / 2 } else { 0 };
             for y in 0..rows {
-                let start = (y + (SPECS.height - rows) / 2) * SPECS.width + (SPECS.width - columns) / 2;
-                let row = data.cast::<u8>().add(y * skip * pitch as usize).cast::<u32>();
+                let start = (y + (specs.height - rows) / 2) * specs.width + (specs.width - columns) / 2;
+                let row = data.cast::<u8>().add((y + cut) * skip * pitch as usize).cast::<u32>();
                 self.pixels[start..start + columns].copy_from_slice(std::slice::from_raw_parts(row, columns));
             }
             ((*core).get_audio)(&mut count, &mut data);
@@ -306,7 +430,7 @@ impl Emulator for Genesis {
     }
     /// In master clocks. BizHawk also counts whole frames.
     fn cycles(&self) -> u64 {
-        self.frames * FRAME_CLOCKS
+        self.frames * u64::from(self.specs.fps.1)
     }
     fn seen(&mut self) -> &mut Observer {
         &mut self.inner.as_mut().expect("the console is gone").seen
@@ -315,25 +439,35 @@ impl Emulator for Genesis {
         active(self.wbx, self.inner().host, || self.inner().set_callbacks());
     }
     fn canonical(&self, addr: u32) -> u32 {
-        canonical(addr)
+        self.machine.canonical(addr)
     }
-    /// Hardware registers read as $FF.
+    /// The Genesis's hardware registers read as $FF.
     fn read(&mut self, addr: u32, out: &mut [u8]) {
         active(self.wbx, self.inner().host, || {
             for (byte, i) in out.iter_mut().zip(0..) {
-                *byte = unsafe { (self.inner().core.peek_m68k_bus)(addr.wrapping_add(i)) };
+                *byte = unsafe {
+                    let (core, addr) = (&self.inner().core, addr.wrapping_add(i));
+                    if self.machine.z80() { (core.peek_z80_bus)(addr & 0xFFFF) } else { (core.peek_m68k_bus)(addr) }
+                };
             }
         });
     }
     fn write(&mut self, addr: u32, data: &[u8]) {
         active(self.wbx, self.inner().host, || {
             for (&byte, i) in data.iter().zip(0..) {
-                unsafe { (self.inner().core.write_m68k_bus)(addr.wrapping_add(i), byte.into()) };
+                unsafe {
+                    let (core, addr) = (&self.inner().core, addr.wrapping_add(i));
+                    if self.machine.z80() {
+                        (core.write_z80_bus)(addr & 0xFFFF, byte.into());
+                    } else {
+                        (core.write_m68k_bus)(addr, byte.into());
+                    }
+                };
             }
         });
     }
     fn registers(&mut self) -> [u32; MAX_REGISTERS] {
-        active(self.wbx, self.inner().host, || registers(&self.inner().core))
+        active(self.wbx, self.inner().host, || registers(&self.inner().core, self.machine))
     }
     fn save_state(&mut self) -> Result<Vec<u8>> {
         let mut state: Vec<u8> = vec![];
@@ -342,7 +476,7 @@ impl Emulator for Genesis {
     }
     fn load_state(&mut self, state: &State) -> Result<()> {
         self.inner().load(self.wbx, &state.data).context("could not load state")?;
-        self.frames = state.cycles / FRAME_CLOCKS;
+        self.frames = state.cycles / u64::from(self.specs.fps.1);
         self.seen().frame = state.frames;
         Ok(())
     }
@@ -362,8 +496,7 @@ impl Emulator for Genesis {
     fn in_child(&mut self) -> Result<()> {
         let old = self.inner.take().context("the console is gone")?;
         call(|r| unsafe { (self.wbx.destroy_host)(old.host, r) })?;
-        let (_, file) = WATERBOX.get().context("not loaded")?;
-        let inner = quietly(|| Inner::start(self.wbx, file, &mut self.rom, old.seen, &mut self.input))?;
+        let inner = quietly(|| Inner::start(self.machine, self.wbx, self.file, &mut self.rom, old.seen, &mut self.input))?;
         inner.load(self.wbx, &self.saved)?;
         self.inner = Some(inner);
         Ok(())

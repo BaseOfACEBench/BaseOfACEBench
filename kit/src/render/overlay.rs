@@ -54,6 +54,14 @@ const GENESIS: [Button; 4] = [
     ("a", Round, [236, 68, 52, 52], "A", "A"), ("b", Round, [300, 52, 52, 52], "B", "B"),
     ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
 ];
+const MASTER_SYSTEM: [Button; 3] = [
+    ("b1", Round, [268, 48, 56, 56], "1", "1"), ("b2", Round, [344, 48, 56, 56], "2", "2"),
+    ("pause", Pill, [168, 104, 64, 20], "PAUSE", "P"),
+];
+const GAME_GEAR: [Button; 3] = [
+    ("b1", Round, [272, 72, 52, 52], "1", "1"), ("b2", Round, [344, 48, 52, 52], "2", "2"),
+    ("start", Pill, [324, 10, 72, 20], "START", "S"),
+];
 const SNES: [Button; 8] = [
     ("a", Round, [366, 48, 40, 40], "A", "A"), ("b", Round, [326, 84, 40, 40], "B", "B"),
     ("x", Round, [326, 12, 40, 40], "X", "X"), ("y", Round, [286, 48, 40, 40], "Y", "Y"),
@@ -133,6 +141,17 @@ const SNES_PAIR: [Button; 24] = [
     ("p2 start", Pill, [352, 104, 40, 16], "STA", "S"),
     ("p2 l", Pill, [308, 8, 40, 14], "L", "L"),
     ("p2 r", Pill, [352, 8, 40, 14], "R", "R"),
+];
+
+/// Pause is on the console, so there is only one.
+const MASTER_SYSTEM_PAIR: [Button; 13] = [
+    ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
+    ("up", Rect, [26, 24, 26, 26], "▲", "▲"), ("down", Rect, [26, 76, 26, 26], "▼", "▼"),
+    ("b1", Round, [108, 46, 36, 36], "1", "1"), ("b2", Round, [152, 46, 36, 36], "2", "2"),
+    ("p2 right", Rect, [276, 50, 26, 26], "▶", "▶"), ("p2 left", Rect, [224, 50, 26, 26], "◀", "◀"),
+    ("p2 up", Rect, [250, 24, 26, 26], "▲", "▲"), ("p2 down", Rect, [250, 76, 26, 26], "▼", "▼"),
+    ("p2 b1", Round, [332, 46, 36, 36], "1", "1"), ("p2 b2", Round, [376, 46, 36, 36], "2", "2"),
+    ("pause", Pill, [174, 112, 64, 18], "PAUSE", "P"),
 ];
 
 /// Both pads are on the left of the console, one above the other.
@@ -227,12 +246,15 @@ impl<'a> Overlay<'a> {
             "genesis" => &GENESIS[..],
             "nds" => &DS,
             "psx" => &PLAYSTATION,
+            "sms" => &MASTER_SYSTEM,
+            "gg" => &GAME_GEAR,
             "snes" => &SNES,
             _ => &NINTENDO,
         });
         let all: Vec<&Button> = match (two, game.system) {
             (false, "wonderswan" | "wsc") => WONDERSWAN.iter().collect(),
             (true, "wonderswan" | "wsc") => WONDERSWAN_UPRIGHT.iter().collect(),
+            (true, "sms") => MASTER_SYSTEM_PAIR.iter().collect(),
             (true, "snes") => SNES_PAIR.iter().collect(),
             (true, _) => NES_PAIR.iter().collect(),
             _ => one.collect(),

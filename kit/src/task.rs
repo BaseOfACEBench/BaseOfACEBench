@@ -220,10 +220,11 @@ impl Task {
         systems::open(self.console.name, &self.rom, self.bios())
     }
 
-    /// What videos call the console. The Game Boy Color and WonderSwan Color are systems of their own there.
+    /// What videos call the console. The Game Boy Color, Game Gear and WonderSwan Color are systems of their own there.
     pub fn platform(&self) -> &'static str {
         match self.console.name {
             "CGB_E" => "gbc",
+            "GG_US" | "GG_JP" => "gg",
             "WSC" => "wsc",
             _ => self.system.name,
         }

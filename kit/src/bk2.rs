@@ -123,6 +123,39 @@ const WONDERSWAN: Console = Console {
     names: &[],
 };
 
+/// A North American Master System without a BIOS, and two standard pads.
+const MASTER_SYSTEM: Console = Console {
+    name: "SMS_US",
+    platform: "SMS",
+    core: "Genplus-gx",
+    // The first 12 are in the order that the console reads them. BizHawk also has a Reset button, which isn't
+    // here, so it can't be used: the core restarts the processor, but a real one only tells the game.
+    buttons: &["up", "down", "left", "right", "b1", "b2", "p2 up", "p2 down", "p2 left", "p2 right", "p2 b1", "p2 b2",
+        "pause", "power"],
+    groups: &[&[("power", 'P'), ("reset", 'r'), ("pause", 'p')],
+        &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("b1", '1'), ("b2", '2')],
+        &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 b1", '1'), ("p2 b2", '2')]],
+    sync_type: GENPLUS_SETTINGS,
+    axes: &[],
+    ignored: &[],
+    required: &["Region", "SMSFMSoundChip"],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+/// The Game Gear sold outside Japan. It has no Reset button at all.
+const GAME_GEAR: Console = Console {
+    name: "GG_US",
+    platform: "GG",
+    buttons: &["up", "down", "left", "right", "b1", "b2", "start", "power"],
+    groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("b1", '1'),
+        ("b2", '2'), ("start", 'S')]],
+    required: &["ControlTypeRight", "Region", "SMSFMSoundChip"],
+    ..MASTER_SYSTEM
+};
+const GENPLUS_SETTINGS: &str = "BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, BizHawk.Emulation.Cores";
+
 /// With a DualShock and a blank memory card.
 const PLAYSTATION: Console = Console {
     name: "PSX_US",
@@ -149,7 +182,7 @@ const PLAYSTATION: Console = Console {
         ("r3", "Right Stick, Button")],
 };
 
-pub static CONSOLES: [Console; 12] = [
+pub static CONSOLES: [Console; 17] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -178,7 +211,7 @@ pub static CONSOLES: [Console; 12] = [
         buttons: &["up", "down", "left", "right", "b", "c", "a", "start", "reset", "power"],
         groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'),
             ("a", 'A'), ("b", 'B'), ("c", 'C'), ("start", 'S')]],
-        sync_type: "BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, BizHawk.Emulation.Cores",
+        sync_type: GENPLUS_SETTINGS,
         axes: &[],
         ignored: &[],
         required: &["ControlTypeRight", "Region"],
@@ -256,6 +289,11 @@ pub static CONSOLES: [Console; 12] = [
         needs_bios: false,
         names: &[],
     },
+    MASTER_SYSTEM,
+    Console { name: "SMS_JP", ..MASTER_SYSTEM },
+    Console { name: "SMS_EU", ..MASTER_SYSTEM },
+    GAME_GEAR,
+    Console { name: "GG_JP", ..GAME_GEAR },
     Console { name: "WS", ..WONDERSWAN },
     WONDERSWAN,
 ];
@@ -336,9 +374,12 @@ impl Console {
                 "SubframeInput": false, "OverrideSaveType": -1, "OverrideRtc": 0, "OverrideRumble": 0,
                 "OverrideLightSensor": 0, "OverrideGyro": 0, "OverrideTilt": 0, "OverrideGbPlayerDetect": false,
                 "OverrideVbaBugCompat": false, "OverridePokemonRomhackDetect": true}),
-            "MD1_US" => json!({
-                "UseSixButton": false, "ControlTypeLeft": 1, "ControlTypeRight": 0, "Region": 1, "ForceVDP": 0,
-                "LoadBIOS": false, "Overscan": 0, "GGExtra": false, "SMSFMSoundChip": 1, "GenesisFMSoundChip": 0,
+            "MD1_US" | "SMS_US" | "SMS_JP" | "SMS_EU" | "GG_US" | "GG_JP" => json!({
+                "UseSixButton": false, "ControlTypeLeft": 1, "ControlTypeRight": u8::from(self.platform == "SMS"),
+                "Region": if self.name.ends_with("JP") { 3 } else if self.name.ends_with("EU") { 2 } else { 1 }, "ForceVDP": 0,
+                "LoadBIOS": false, "Overscan": 0, "GGExtra": false, 
+                // Only a Japanese Master System has this chip. The Genesis doesn't, whatever this says.
+                "SMSFMSoundChip": u8::from(matches!(self.name, "MD1_US" | "SMS_JP")), "GenesisFMSoundChip": 0,
                 "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
                 "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
             "NTR" => json!({

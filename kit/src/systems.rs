@@ -18,7 +18,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 8] = [
+pub static SYSTEMS: [System; 9] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -47,6 +47,11 @@ pub static SYSTEMS: [System; 8] = [
         name: "psx", consoles: &["PSX_US", "PSX_JP", "PSX_EU"], payload: payloads::mips, expect: payloads::expect_mips,
         ram: &[(0x8000_0000, 0x8020_0000)], align: 4, payload_size: 256,
     },
+    // The Master System, and the Game Gear, which is nearly the same. Cartridge RAM, if there is any, and work RAM.
+    System {
+        name: "sms", consoles: &["SMS_US", "SMS_JP", "SMS_EU", "GG_US", "GG_JP"], payload: payloads::z80,
+        expect: payloads::expect_z80, ram: &[(0x8000, 0xC000), (0xC000, 0xE000)], align: 1, payload_size: 64,
+    },
     System {
         name: "snes", consoles: &["SNES_US"], payload: payloads::wdc65816, expect: payloads::expect_wdc65816,
         ram: &[(0x7E_0000, 0x80_0000), (0x00_3000, 0x00_3800), (0x40_0000, 0x44_0000)], align: 1, payload_size: 64,
@@ -67,7 +72,7 @@ impl System {
 pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emulator>> {
     Ok(match console {
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?.files)?),
-        "MD1_US" => Box::new(Genesis::new(rom)?),
+        "MD1_US" | "SMS_US" | "SMS_JP" | "SMS_EU" | "GG_US" | "GG_JP" => Box::new(Genesis::new(rom, console)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),

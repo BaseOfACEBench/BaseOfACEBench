@@ -1,0 +1,11 @@
+{
+  "id": "sms/overrun",
+  "title": "Overrun",
+  "system": "sms",
+  "core": "Genplus-gx",
+  "console": "SMS_US",
+  "rom": {"file": "game.sms", "sha1": ""},
+  "bios": null,
+  "result_addr": "0xD800",
+  "max_frames": 36000
+}

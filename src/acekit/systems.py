@@ -9,6 +9,7 @@ from .mgba import GameBoyAdvance
 from .nds import NintendoDS
 from .nes import Nes
 from .psx import PlayStation
+from .sms import MasterSystem
 from .snes import Snes
 from .sameboy import GameBoy
 from .wonderswan import WonderSwan
@@ -32,6 +33,7 @@ _TYPES = {
     "nds": (NintendoDS, lambda rom, bios, console, **more: NintendoDS(rom, bios, **more), payloads.arm),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
     "psx": (PlayStation, lambda rom, bios, console: PlayStation(rom, bios, console=console), payloads.mips),
+    "sms": (MasterSystem, lambda rom, bios, console: MasterSystem(rom, console), payloads.z80),
     "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
     "wonderswan": (WonderSwan, lambda rom, bios, console: WonderSwan(rom, console), payloads.v30mz),
 }

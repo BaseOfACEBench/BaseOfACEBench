@@ -29,6 +29,15 @@ let
     }}/lib/shock.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
   '';
 
+  # BizHawk's Genesis Plus GX, able to report what the Z80 does, for the Master System and Game Gear.
+  gpgx-z80 = pkgs.runCommand "bizhawk-gpgx-z80" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./gpgx.nix {
+      inherit pkgs;
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/gpgx.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
   dsCaches = import ./ds-caches.nix { inherit pkgs; };
 
   kit = import ./kit.nix { inherit pkgs python; };
@@ -41,6 +50,7 @@ let
     ACEKIT_GAMBATTE = gambatte;
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
+    ACEKIT_GPGX_Z80 = "${gpgx-z80}/lib";
     ACEKIT_MELONDS = "${bizhawk.melonds}/lib";
     ACEKIT_DS_CACHES = lib.getExe dsCaches;
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
@@ -290,6 +300,38 @@ let
     chmod +x $out/solve
   '';
 
+  overrun-sms = pkgs.runCommand "task-sms-overrun"
+    { nativeBuildInputs = [ pkgs.sjasmplus ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      sjasmplus --raw=$out/game.sms --sym=$private/game.sym ${../tasks/sms/overrun/private/overrun.asm}
+      ${addHash} ${../tasks/sms/overrun/public/task.json} $out/game.sms > $out/task.json
+    '';
+
+  overrun-sms-solution = pkgs.runCommand "solution-sms-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/sms/overrun/private/solution} $out
+    addr=$(awk '$1 == "wait_input:" { print $3 }' ${overrun-sms.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_input@ "$addr"
+    chmod +x $out/solve
+  '';
+
+  # The same game for the Game Gear.
+  overrun-gg = pkgs.runCommand "task-gg-overrun"
+    { nativeBuildInputs = [ pkgs.sjasmplus pkgs.jq ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      sjasmplus -DGG --raw=$out/game.gg --sym=$private/game.sym ${../tasks/sms/overrun/private/overrun.asm}
+      jq --arg sha1 "$(sha1sum < $out/game.gg | cut -c1-40)" \
+        '.console = "GG_US" | .rom = {file: "game.gg", sha1: $sha1}' ${overrun-sms}/task.json > $out/task.json
+    '';
+
+  overrun-gg-solution = pkgs.runCommand "solution-gg-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/sms/overrun/private/solution} $out
+    addr=$(awk '$1 == "wait_input:" { print $3 }' ${overrun-gg.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_input@ "$addr" --replace-fail game.sms game.gg --replace-fail '"SMS_US"' '"GG_US"'
+    chmod +x $out/solve
+  '';
+
   overrun-wonderswan = pkgs.runCommand "task-wonderswan-overrun" { nativeBuildInputs = [ pkgs.nasm ]; } ''
     mkdir $out
     nasm -f bin -o $out/game.ws ${../tasks/wonderswan/overrun/private/overrun.asm}
@@ -327,6 +369,8 @@ in
     nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
     psx = { task = overrun-psx; solution = overrun-psx-solution; };
+    sms = { task = overrun-sms; solution = overrun-sms-solution; };
+    gg = { task = overrun-gg; solution = overrun-gg-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };
     wonderswan = { task = overrun-wonderswan; solution = overrun-wonderswan-solution; };
     wsc = { task = overrun-wsc; solution = overrun-wsc-solution; };

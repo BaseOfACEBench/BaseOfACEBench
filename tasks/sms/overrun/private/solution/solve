@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import sys
+
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
+
+ROM, CONSOLE = "/task/game.sms", "SMS_US"
+GAME_GEAR = CONSOLE.startswith("GG")
+PAYLOAD_ADDR, COMBO, WAIT_INPUT = 0xC800, 0xC100, @wait_input@
+START, FINISH = (0x10, 0x20) if GAME_GEAR else (0x400, 0x800)
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+
+
+def word(value):
+    return [value & 0xFF, value >> 8]
+
+
+# Bootstrapper: read one byte per step from the controller, then jump to it.
+loader = bytes([
+    0x21, *word(PAYLOAD_ADDR),  # ld hl, PAYLOAD_ADDR
+    0x06, len(payload),         # ld b, len(payload)
+    0xE5,                       # loop: push hl
+    0xC5,                       # push bc
+    0xCD, *word(WAIT_INPUT),    # call wait_input
+    0xC1,                       # pop bc
+    0xE1,                       # pop hl
+    0x77,                       # ld (hl), a
+    0x23,                       # inc hl
+    0x10, 0xF5,                 # djnz loop
+    0xC3, *word(PAYLOAD_ADDR),  # jp PAYLOAD_ADDR
+])
+overflow = loader.ljust(32, b"\0") + bytes(word(COMBO))
+
+
+def steps(data):
+    """A byte per frame, or on the Game Gear, 4 bits."""
+    return [half for byte in data for half in (byte & 15, byte >> 4)] if GAME_GEAR else list(data)
+
+
+with open(ROM, "rb") as f:
+    rom = f.read()
+before = [0] * 400 + [START] + steps(overflow) + [FINISH] * (2 if GAME_GEAR else 1)
+entered = b"" + payload
+inputs = before + steps(entered)
+write_movie(sys.argv[2], inputs, rom, CONSOLE, subtitles=[
+    (400, len(before) - 401, ACE_START),
+    (len(before), len(steps(payload)), PAYLOAD_ENTRY),
+])

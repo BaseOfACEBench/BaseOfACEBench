@@ -163,6 +163,20 @@ for console, c in CONSOLES.items():
         }
         with zipfile.ZipFile(io.BytesIO(good)) as movie:
             assert "\n|P.|...........|...........|\n" in movie.read("Input Log.txt").decode()
+    elif c.platform in ("SMS", "GG"):
+        with_fm = console == "SMS_JP"
+        bad |= {
+            "BIOS": sync(LoadBIOS=True),
+            "other region": sync(Region=4),
+            "region not stated": edit(good, "SyncSettings.json", lambda t: re.sub('"Region": [0-9], ', "", t)),
+            "other sound chip": sync(SMSFMSoundChip=0 if with_fm else 1),
+            "sound chip not stated": edit(good, "SyncSettings.json", lambda t: re.sub('"SMSFMSoundChip": [0-9], ', "", t)),
+            "other second pad": sync(ControlTypeRight=0 if c.platform == "SMS" else 1),
+            "Reset": log("|..", "|.r"),
+        }
+        with zipfile.ZipFile(io.BytesIO(good)) as movie:
+            line = "|P..|......|......|" if c.platform == "SMS" else "|P.|.......|"
+            assert f"\n{line}\n" in movie.read("Input Log.txt").decode()
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),

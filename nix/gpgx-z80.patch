@@ -1,0 +1,56 @@
+--- a/waterbox/gpgx/cinterface/cinterface.c
++++ b/waterbox/gpgx/cinterface/cinterface.c
+@@ -806,6 +806,23 @@
+ 			break;
+ 		}
+ 
++		// Only where the Z80 is the main processor.
++		case HOOK_Z80_E:
++		{
++			if (biz_execcb && (system_hw & SYSTEM_PBC) != SYSTEM_MD)
++				biz_execcb(address, value);
++
++			break;
++		}
++
++		case HOOK_Z80_W:
++		{
++			if (biz_writecb && (system_hw & SYSTEM_PBC) != SYSTEM_MD)
++				biz_writecb(address, value);
++
++			break;
++		}
++
+ 		default: break;
+ 	}
+ 	return value;
+--- a/waterbox/gpgx/Genesis-Plus-GX/core/z80/z80.c
++++ b/waterbox/gpgx/Genesis-Plus-GX/core/z80/z80.c
+@@ -632,7 +632,14 @@
+ /***************************************************************
+  * Write a byte to given memory location
+  ***************************************************************/
+-#define WM(addr,value) z80_writemem(addr,value)
++INLINE void WM( UINT32 addr, UINT8 value )
++{
++#ifdef HOOK_CPU
++  if (UNLIKELY(cpu_hook))
++    cpu_hook(HOOK_Z80_W, 1, addr & 0xffff, value);
++#endif
++  z80_writemem(addr,value);
++}
+ 
+ /***************************************************************
+  * Read a word from given memory location
+@@ -3430,6 +3437,11 @@
+ 
+     Z80.after_ei = FALSE;
+     R++;
++#ifdef HOOK_CPU
++    /* a halted processor repeats the same instruction */
++    if (UNLIKELY(cpu_hook) && !HALT)
++      cpu_hook(HOOK_Z80_E, 1, PCD, 0);
++#endif
+     EXEC_INLINE(op,ROP());
+   }
+ } 

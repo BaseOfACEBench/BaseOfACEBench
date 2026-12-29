@@ -26,6 +26,7 @@ let
       result = "0x80021000"; frames = 826; wrongAddr = "0x80030100"; docs = "psx.md"; tools = [ "mipsel-unknown-linux-gnu-as" ];
       bizhawkArgs = "PSX+U ${ace.tasks.psx.task}/bios.bin";
     };
+    sms = { result = "0xD800"; frames = 500; wrongAddr = "0xC900"; docs = "sms.md"; tools = [ "sjasmplus" ]; bizhawkArgs = ""; };
     snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
     # The solution takes 300 bytes too, but 4096 reach the stack.
     wonderswan = { boast = 4096; result = "0x3000"; frames = 502; wrongAddr = "0x1900"; docs = "wonderswan.md"; tools = [ "nasm" ]; bizhawkArgs = ""; };
@@ -239,12 +240,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${lib.concatMapStrings (t: ''
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
-    '') [ "gbc-bios" "nds-bios" "wsc" ]}
+    '') [ "gbc-bios" "nds-bios" "gg" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
     # Local runs check the same files.
     PYTHONPATH=${../host} python3 ${../tests/test_local_vm.py} ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
+    grep -q 'Sega Game Gear' gg/steps/solve/instruction.md
     grep -q 'WonderSwan Color' wsc/steps/solve/instruction.md
     touch $out
   '';
@@ -296,6 +298,38 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     cp -r made unused; jq '.rom.files += [{file: "bios2.bin", sha1: .bios.sha1}]' made/task.json > unused/task.json
     cp made/bios.bin unused/bios2.bin; refuse unused 'no .cue file uses .*bios2.bin'
     mv made $out
+  '';
+  sms-library = pkgs.runCommand "check-sms-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_sms.py} ${ace.tasks.sms.task} ${checks.sms-overrun}/movie0.bk2 && touch $out
+  '';
+  # The Game Gear, which shares its system with the Master System.
+  gg = pkgs.runCommand "check-gg"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      task=${ace.tasks.gg.task}
+      cp -r --no-preserve=mode ${ace.tasks.gg.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .max_payload.payload_executed and .run.console == "GG_US"' report.json
+      # A movie for one machine is not valid on the other.
+      if acekit grade ${ace.tasks.sms.task} solution; then exit 1; fi
+
+      ${solverPython}/bin/python3 ${../tests/test_sms.py} $task results/movie0.bk2
+      test "$(ace-bizhawk-check $task/game.gg results/movie0.bk2 ${facts.sms.result} 16 120)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} sms results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "gg" and .result_correct' solve.json
+      touch $out
+    '';
+  # Random input on every region's console, with Pause and Power. All of work RAM must end up the same as in BizHawk.
+  sms-regions = pkgs.runCommand "check-sms-regions" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    for c in SMS_US SMS_JP SMS_EU GG_US GG_JP; do
+      case $c in GG*) rom=${ace.tasks.gg.task}/game.gg;; *) rom=${ace.tasks.sms.task}/game.sms;; esac
+      ${solverPython}/bin/python3 ${../tests/sms_regions.py} $rom $c movie.bk2 ours.txt
+      ace-bizhawk-check $rom movie.bk2 0xC000 0x2000 120 > bizhawk.txt
+      cmp ours.txt bizhawk.txt
+    done
+    touch $out
   '';
   wonderswan-library = pkgs.runCommand "check-wonderswan-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_wonderswan.py} ${ace.tasks.wonderswan.task} ${checks.wonderswan-overrun}/movie0.bk2 && touch $out

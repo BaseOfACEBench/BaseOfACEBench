@@ -27,8 +27,8 @@ without any. Finished solves are in [their own repo](https://github.com/BaseOfAC
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
 
-`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `nds`, `nes`, `psx`, `snes` or `wonderswan` (also for
-WonderSwan Color).
+`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `nds`, `nes`, `psx`, `sms` (Master System, and also
+for Game Gear), `snes` or `wonderswan` (also for WonderSwan Color).
 
 ```sh
 nix flake check -L
@@ -47,7 +47,7 @@ nix run .#grader -- grade <task directory> <submission>
 - [Rendering videos](docs/rendering.md)
 - [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy and Game Boy Color](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
-  [Genesis](docs/systems/genesis.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [PlayStation](docs/systems/psx.md), [SNES](docs/systems/snes.md),
+  [Genesis](docs/systems/genesis.md), [Master System and Game Gear](docs/systems/sms.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md), [PlayStation](docs/systems/psx.md), [SNES](docs/systems/snes.md),
   [WonderSwan and WonderSwan Color](docs/systems/wonderswan.md),
   [adding a console](docs/systems/README.md)
 
@@ -59,6 +59,9 @@ nix run .#grader -- grade <task directory> <submission>
 - `nix/bsnes-sa1.patch`, a change to bsnes
 - `nix/melonds-caches.patch`, a change to melonDS
 - `host/ds_caches`, a program built on melonDS
+
+`nix/gpgx-z80.patch` changes Genesis Plus GX, so it is under
+[that project's license](LICENSES/Genesis-Plus-GX.txt), which doesn't allow commercial use.
 
 The emulators and other tools that Nix downloads have their own licenses.
 

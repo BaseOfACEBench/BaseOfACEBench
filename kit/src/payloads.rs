@@ -151,6 +151,35 @@ pub fn expect_wdc65816(code: &[u8]) -> Option<Vec<u8>> {
     mixed_bytes(*code.get(15)?, code.get(38..38 + RESULT_LEN)?)
 }
 
+/// The same for the Master System and Game Gear.
+pub fn z80(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [key_low, key_high, ..] = payload_addr.wrapping_add(21).to_le_bytes();
+    let [result_low, result_high, ..] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0xF3,                           // di
+        0x21, key_low, key_high,        // ld hl, key
+        0x11, result_low, result_high,  // ld de, result
+        0x06, RESULT_LEN as u8,         // ld b, RESULT_LEN
+        0x3E, seed,                     // ld a, seed
+        0xAE,                           // loop: xor (hl)
+        0x07,                           // rlca
+        0x86,                           // add a, (hl)
+        0x23,                           // inc hl
+        0x12,                           // ld (de), a
+        0x13,                           // inc de
+        0x10, 0xF8,                     // djnz loop
+        0x18, 0xFE,                     // jr $
+    ];
+    finish(code, &key, size, expect_z80, rng)
+}
+
+pub fn expect_z80(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(10)?, code.get(21..21 + RESULT_LEN)?)
+}
+
 /// The same for the WonderSwan. It works whatever the segment registers are, and uses no stack.
 pub fn v30mz(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
     let key = rng.bytes(RESULT_LEN);

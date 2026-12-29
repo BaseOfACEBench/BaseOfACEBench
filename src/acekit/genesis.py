@@ -1,4 +1,4 @@
-"""Genesis emulator: the Genesis Plus GX core that ships with BizHawk."""
+"""Genesis emulator: the Genesis Plus GX core that ships with BizHawk. See sms.py for the Master System and Game Gear."""
 
 from fractions import Fraction
 

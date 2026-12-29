@@ -12,9 +12,10 @@ import subprocess
 import sys
 
 PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis",
-             "nds": "Nintendo DS", "nes": "NES", "psx": "PlayStation", "snes": "SNES", "wonderswan": "WonderSwan"}
+             "nds": "Nintendo DS", "nes": "NES", "psx": "PlayStation", "sms": "Sega Master System",
+             "snes": "SNES", "wonderswan": "WonderSwan"}
 # Consoles that share a system with another.
-COLOR = {"CGB_E": "Game Boy Color", "WSC": "WonderSwan Color"}
+SHARED = {"CGB_E": "Game Boy Color", "WSC": "WonderSwan Color", "GG_US": "Sega Game Gear", "GG_JP": "Sega Game Gear"}
 
 
 def load(engine, stream):
@@ -47,7 +48,7 @@ def main():
         streams = json.load(f)
     agent, verifier, proxy = (load(args.engine, streams[k]) for k in (system, "verifier", "proxy"))
     values = {
-        "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": COLOR.get(spec["console"], PLATFORMS[system]), "SYSTEM": system,
+        "GAME": spec["rom"].get("name") or spec["title"], "PLATFORM": SHARED.get(spec["console"], PLATFORMS[system]), "SYSTEM": system,
         "NAME": re.sub(r"[^a-z0-9]+", "-", spec["id"].lower()).strip("-"),
         "AGENT_IMAGE": agent, "VERIFIER_IMAGE": verifier, "PROXY_IMAGE": proxy,
         "AGENT_TIMEOUT": args.agent_hours * 3600, "HOURS": f"{args.agent_hours:g}",

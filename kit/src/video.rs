@@ -9,6 +9,8 @@ pub fn platform(system: &str) -> (&'static str, &'static str) {
         "psx" => ("PS1", "PlayStation"),
         "snes" => ("SNES", "Super Nintendo Entertainment System"),
         "nds" => ("DS", "Nintendo DS"),
+        "sms" => ("Master System", "Sega Master System"),
+        "gg" => ("Game Gear", "Sega Game Gear"),
         "nes" => ("NES", "Nintendo Entertainment System"),
         "wonderswan" => ("WonderSwan", "WonderSwan"),
         "wsc" => ("WSC", "WonderSwan Color"),
