@@ -22,16 +22,19 @@ import genesis
 import gg
 import nds
 import nes
+import pce
 import psx
+import sgx
 import sms
 import snes
+import tg16
 import wonderswan
 import wsc
 from logokit import document, strip
 
 HERE = Path(__file__).resolve().parent
 CONSOLES = {"gba": gba, "gameboy": gameboy, "gbc": gbc, "snes": snes, "genesis": genesis, "sms": sms, "gg": gg,
-            "nds": nds, "nes": nes, "psx": psx, "wonderswan": wonderswan, "wsc": wsc}
+            "nds": nds, "nes": nes, "psx": psx, "pce": pce, "tg16": tg16, "sgx": sgx, "wonderswan": wonderswan, "wsc": wsc}
 
 
 def main():

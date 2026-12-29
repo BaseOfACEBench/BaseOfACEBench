@@ -128,6 +128,30 @@ def poly(*vertices, k=K):
     return out
 
 
+def line(weight, *vertices, closed=False, n=10):
+    """An even stroke with square ends, as a shapely shape. Its bends are rounded where vertices have a radius."""
+    from shapely.geometry import LineString, Polygon
+    if closed:
+        ring = Polygon(flatten(poly(*vertices), n))
+        return ring.buffer(weight / 2, join_style="mitre").difference(ring.buffer(-weight / 2, join_style="mitre"))
+    first, *middle, last = vertices
+    points = [first[:2]]
+    for i, v in enumerate(middle, 1):
+        if len(v) == 2:
+            points.append(v)
+            continue
+        near = [math.dist(v[:2], vertices[j][:2]) for j in (i - 1, i + 1)]
+        a, b = (tuple(v[k] + (vertices[j][k] - v[k]) * v[2] / l for k in (0, 1)) for j, l in zip((i - 1, i + 1), near))
+        points += flatten([a, corner(*a, *v[:2], *b)], n)
+    return LineString([*points, last[:2]]).buffer(weight / 2, cap_style="flat", join_style="mitre")
+
+
+def rings(shape):
+    """The contours of a shapely shape."""
+    parts = [g for g in getattr(shape, "geoms", [shape]) if not g.is_empty]
+    return [[tuple(p[:2]) for p in ring.coords[:-1]] for g in parts for ring in (g.exterior, *g.interiors)]
+
+
 def place(contours, f):
     """Map every point of the contours through f(x, y)."""
     return [[tuple(v for i in range(0, len(s), 2) for v in f(s[i], s[i + 1])) for s in c] for c in contours]
