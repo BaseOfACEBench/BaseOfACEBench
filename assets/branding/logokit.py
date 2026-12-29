@@ -78,6 +78,31 @@ def ribbon(spine, half, n=5):
     return [a0, *a, pts[-1], *rev]
 
 
+def pen(*knots, n=8):
+    """Stroke that changes weight. Knots are (x, y, direction x, direction y, weight)."""
+    pts = []
+    for (x0, y0, u0, v0, w0), (x1, y1, u1, v1, w1) in zip(knots, knots[1:]):
+        (u0, v0), (u1, v1) = ((u / math.hypot(u, v), v / math.hypot(u, v)) for u, v in ((u0, v0), (u1, v1)))
+        # Handles as in a quarter of an ellipse.
+        a, b = (K * abs((x1 - x0) * u + (y1 - y0) * v) for u, v in ((u0, v0), (u1, v1)))
+        P = [(x0, y0), (x0 + a * u0, y0 + a * v0), (x1 - b * u1, y1 - b * v1), (x1, y1)]
+        for j in range(1 if pts else 0, n + 1):
+            t, u = j / n, 1 - j / n
+            q = [3 * (u*u*(P[1][i]-P[0][i]) + 2*u*t*(P[2][i]-P[1][i]) + t*t*(P[3][i]-P[2][i])) for i in (0, 1)]
+            m, half = math.hypot(*q), (w0 + (w1 - w0) * t * t * (3 - 2 * t)) / 2
+            x, y = bez(P[0], (*P[1], *P[2], *P[3]), t)
+            pts.append(((x + half * q[1] / m, y - half * q[0] / m), (x - half * q[1] / m, y + half * q[0] / m)))
+
+    def smooth(line):
+        """Cubics through the points, which are close together."""
+        ends = [line[0], *line, line[-1]]
+        return [(b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6, c[0] - (e[0] - b[0]) / 6, c[1] - (e[1] - b[1]) / 6, *c)
+                for a, b, c, e in zip(ends, ends[1:], ends[2:], ends[3:])]
+
+    left, right = [p[0] for p in pts], [p[1] for p in reversed(pts)]
+    return [left[0], *smooth(left), right[0], *smooth(right)]
+
+
 def poly(*vertices, k=K):
     """Polygon with rounded corners: vertices are (x, y) or (x, y, radius)."""
     n, out = len(vertices), []

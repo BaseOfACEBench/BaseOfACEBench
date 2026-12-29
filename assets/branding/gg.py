@@ -1,83 +1,67 @@
-"""Game Gear costume: wide rounded letters that lean, beside a piece of a color screen.
-
-The screen's red, green and blue parts are 0xACE as in the avatar: three frames of four buttons.
-"""
+"""Game Gear costume: heavy leaning capitals after three slanted ovals, in the colors of a screen."""
 import math
 
-from logokit import bounds, path, place, poly, set_line
+from logokit import bounds, ellipse, path, pen, place, poly, set_line
 
-SLANT = math.tan(math.radians(12))
-T, H = 21, 19              # stem and bar weight
-W = 88
-R, RI = 30, 11             # outer and inner corners
-M0, M1 = 41, 59            # middle bar
+SLANT = .163
+T, H = 19.5, 20            # stem and bar weight
+M0, M1 = 40, 59            # middle bar
 
-THEMES = {
-    # letters, then the parts of the screen: lit, and dark
-    "light": ("#23242b", ("#ea1c2c", "#12a64a", "#1b57e0"), ("#f6cdd0", "#c9e9d5", "#cbd8f8")),
-    "dark": ("#eceef4", ("#ff3442", "#22c862", "#3d78ff"), ("#43191f", "#123a24", "#182a55")),
-}
+THEMES = {"light": "#0b0b0d", "dark": "#f4f4f6"}
+OVALS = "#ff1414", "#00cc99", "#0099ff"
+LONG, SHORT, TILT, PITCH = 57, 19.5, math.radians(47.8), 77
 
 
 def B():
-    i = W - T
-    return [poly((0, 0, 6), (W - 3, 0, R - 4), (W - 3, 45, 14), (W - 12, 50), (W, 55, 14), (W, 100, R - 4), (0, 100, 6))], \
-        [poly((T, H), (i - 3, H, RI), (i - 3, M0, RI), (T, M0)), poly((T, M1), (i, M1, RI), (i, 100 - H, RI), (T, 100 - H))], W
+    w, r = 65, 25
+    i = w - T
+    return [poly((0, 0), (w - 2, 0, r), (w - 2, 47, 14), (w - 8, 49), (w, 52, 14), (w, 100, r + 1), (0, 100))], \
+        [poly((T, H - 2), (i - 2, H - 2, 10), (i - 2, M0, 10), (T, M0)), poly((T, M1 - 2), (i, M1 - 2, 11), (i, 102 - H, 11), (T, 102 - H))], w
 
 
 def A():
-    i, bar = W - T, 57
-    return [poly((0, 100), (0, 0, R), (W, 0, R), (W, 100), (i, 100), (i, bar + H), (T, bar + H), (T, 100))], \
-        [poly((T, bar), (T, H, RI), (i, H, RI), (i, bar))], W
+    w, a, leg = 74, 26, T
+    k = a / 100
+    inner = lambda y: leg + k * (100 - y)
+    peak = 100 - (w / 2 - leg) / k
+    y0, y1 = 63, 80
+    return [[(0, 100), (a, 0), (w - a, 0), (w, 100), (w - leg, 100), (w - inner(y1), y1), (inner(y1), y1), (leg, 100)]], \
+        [[(w / 2, peak), (w - inner(y0), y0), (inner(y0), y0)]], w
 
 
 def S():
-    i = W - T
-    return [poly((0, 0, R - 2), (W - 2, 0), (W - 2, H), (T, H, 9), (T, M0, 9), (W, M0, R - 4), (W, 100, R - 2), (2, 100),
-                 (2, 100 - H), (i, 100 - H, 9), (i, M1, 9), (0, M1, R - 4))], [], W
+    a, b = T / 2, 62 - T / 2
+    return [pen((b - 1, 33, 0, -1, T), (31, 8.5, -1, 0, H), (a + 1, 29, 0, 1, T), (31, 50, 1, .34, H + 1), (b, 72, 0, 1, T),
+                (31, 91.5, -1, 0, H), (a, 67, 0, -1, T))], [], 62
 
 
-def E():
-    w = 82
-    return [poly((0, 0, R), (w, 0), (w, H), (T, H, RI), (T, M0), (w - 7, M0), (w - 7, M1), (T, M1), (T, 100 - H, RI),
-                 (w, 100 - H), (w, 100), (0, 100, R))], [], w
+def E(bottom=True):
+    w = 54
+    end = [(T, 100 - H), (w, 100 - H), (w, 100), (0, 100)] if bottom else [(T, 100), (0, 100)]
+    return [[(0, 0), (w, 0), (w, H), (T, H), (T, M0), (w - 3, M0), (w - 3, M1), (T, M1), *end]], [], w
 
 
 def F():
-    w = 80
-    return [poly((0, 0, R), (w, 0), (w, H), (T, H, RI), (T, M0), (w - 7, M0), (w - 7, M1), (T, M1), (T, 100), (0, 100))], [], w
+    return E(bottom=False)
 
 
 def O():
-    return [poly((0, 0, R), (W, 0, R), (W, 100, R), (0, 100, R))], \
-        [poly((T, H, RI), (W - T, H, RI), (W - T, 100 - H, RI), (T, 100 - H, RI))], W
+    return [ellipse(35, 50, 35, 51.8, .63)], [ellipse(35, 50, 35 - T - .5, 51.8 - H, .63)], 70
 
 
 def C():
-    w = 84
-    return [poly((0, 0, R), (w, 0), (w, H), (T, H, RI), (T, 100 - H, RI), (w, 100 - H), (w, 100), (0, 100, R))], [], w
+    return [pen((57, 37, 0, -1, T + .5), (35, 8.2, -1, 0, H), (T / 2, 50, 0, 1, T + 1), (35, 91.8, 1, 0, H), (57, 63, 0, -1, T + .5))], [], 67
 
 
-LINE = [(B, 0), (A, 11), (S, 11), (E, 11), (O, 34), (F, 12), (A, 34), (C, 11), (E, 11)]
-
-COLUMN, ROW = 34, 35       # Distances between the screen's parts, and their size.
-PART = 27, 28
-
-
-def screen(lit, dark):
-    body = ""
-    for digit, column, on, off in zip((0xA, 0xC, 0xE), range(3), lit, dark):
-        for row in range(4):
-            x, y = column * COLUMN, row * ROW
-            shape = poly((x, y, 5), (x + PART[0], y, 5), (x + PART[0], y + PART[1], 5), (x, y + PART[1], 5))
-            body += path([shape], on if digit >> (3 - row) & 1 else off)
-    return body, 2 * COLUMN + PART[0], 3 * ROW + PART[1]
+LINE = [(B, 0), (A, 1), (S, 2), (E, 5), (O, 23), (F, 5), (A, 16), (C, 2), (E, 5)]
 
 
 def build(theme):
-    ink, lit, dark = THEMES[theme]
-    body, width, height = screen(lit, dark)
+    c, s = math.cos(TILT), math.sin(TILT)
+    ovals = [place([ellipse(0, 0, LONG, SHORT)], lambda x, y, i=i: (i * PITCH + x * c + y * s, 50 - x * s + y * c)) for i in range(3)]
     outers, holes, _ = set_line(LINE, SLANT)
-    dx, dy = width + 30, (height - 100) / 2
-    body += path(place(outers + holes, lambda x, y: (x + dx, y + dy)), ink, fill_rule="evenodd")
-    return (0, 0, dx + bounds(outers)[2], height), body
+    dx = bounds(ovals[2])[2] + 20
+    letters = place(outers + holes, lambda x, y: (x + dx, y))
+    x0, y0, x1, y1 = bounds(sum(ovals, letters))
+    body = "".join(path(oval, color) for oval, color in zip(ovals, OVALS))
+    return (x0, y0, x1 - x0, y1 - y0), body + path(letters, THEMES[theme], fill_rule="evenodd")

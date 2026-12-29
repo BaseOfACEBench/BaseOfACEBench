@@ -1,96 +1,112 @@
-"""Master System costume: heavy red capitals on white graph paper, like the console's boxes.
+"""Master System costume: red serif letters, thick and thin, set so tight that they nearly touch."""
+from logokit import bounds, corner, ellipse, path, pen, place
 
-The filled squares are 0xACE as in the avatar: three frames of four buttons. The letters are four squares high.
-"""
-from logokit import bounds, num, path, place, poly, set_line
+T, THIN, SLAB = 14, 5, 4.6 # stem, hairline and serif weight
+X = 29                     # top of the small letters
+MID = (X + 100) / 2
 
-CELL = 25                  # The paper's squares.
-T, H = 27, 21              # stem and bar weight
-M0, M1 = 39.5, 59.5        # middle bar
-R, RI = 24, 6              # outer and inner corners
-W = 84
+THEMES = {"light": "#f00a14", "dark": "#ff2a2a"}
 
-THEMES = {
-    # paper, lines, edge, letters, squares
-    "light": ("#ffffff", "#b9cbe0", "#17171c", "#e2101f", "#17171c"),
-    "dark": ("#f4f5f8", "#b4c6dc", "#f4f5f8", "#e2101f", "#17171c"),
-}
+# A glyph is a list of parts and its width. Parts may overlap: each is a list of contours, where the later are holes.
+
+
+def stem(x, top=0, foot=(13, 13), head=(0, 0)):
+    """An upright stroke. Feet and heads are how far the serifs reach to the left and right."""
+    r = x + T
+    out = [(x, 50)]
+    for y, s, (left, right) in ((top, 1, head), (100, -1, foot)):
+        a = [(x, y + s * 14), corner(x, y + s * 14, x, y + s * SLAB, x - left, y + s * SLAB), (x - left, y)] if left else [(x, y)]
+        b = [(r + right, y), (r + right, y + s * SLAB), corner(r + right, y + s * SLAB, r, y + s * SLAB, r, y + s * 14)] \
+            if right else [(r, y)]
+        if s == 1:
+            out += a + b
+        else:
+            # The foot is drawn from right to left.
+            out += ([(r, y - 14), corner(r, y - 14, r, y - SLAB, r + right, y - SLAB), (r + right, y)] if right else [(r, y)])
+            out += ([(x - left, y), (x - left, y - SLAB), corner(x - left, y - SLAB, x, y - SLAB, x, y - 14)] if left else [(x, y)])
+    return [out]
+
+
+def bowl(x0, x1, y0, y1, turn, inside):
+    """Half of a round shape on the right of a stem, with its hole."""
+    m = (y0 + y1) / 2
+    i0, i1 = y0 + SLAB, y1 - SLAB
+    return [[(x0, y0), (turn, y0), corner(turn, y0, x1, y0, x1, m, .58), corner(x1, m, x1, y1, turn, y1, .58), (x0, y1)],
+            [(inside, i0), (turn - 2, i0), corner(turn - 2, i0, x1 - T - 1, i0, x1 - T - 1, m, .6),
+             corner(x1 - T - 1, m, x1 - T - 1, i1, turn - 2, i1, .6), (inside, i1)]]
 
 
 def B():
-    i = W - T
-    return [poly((0, 0), (W - 3, 0, R), (W - 3, 46, 9), (W - 10, 50), (W, 54, 9), (W, 100, R), (0, 100))], \
-        [poly((T, H), (i - 3, H, RI), (i - 3, M0, RI), (T, M0)), poly((T, M1), (i, M1, RI), (i, 100 - H, RI), (T, 100 - H))], W
+    s = 12
+    return [stem(s, foot=(12, 0), head=(12, 0)), bowl(s + 6, 65, 0, 50.6, 40, s + T), bowl(s + 6, 73, 46, 100, 42, s + T)], 73
+
+
+def a():
+    s = 38
+    return [[pen((8.5, 45, .1, -1, 8), (27, X + 1.5, 1, 0, THIN), (s + T / 2, 52, 0, 1, T), (s + T / 2, 84, 0, 1, T),
+                 (57, 96.8, 1, .1, 6.5), (64, 96.6, 1, -.1, 5))],
+            [ellipse(11.5, 46.5, 7.6, 7.6)],
+            [pen((s + 3, 57, -1, .35, THIN), (7.5, 81, 0, 1, T), (22, 96.5, 1, 0, 9), (s + 3, 86, .7, -.7, THIN))]], 64
+
+
+def s():
+    return [[pen((42.6, 48, -.25, -1, 3), (23, X + 1.2, -1, 0, THIN), (8, 45, 0, 1, 11), (25, 63.5, 1, .42, 15.5),
+                 (42, 82, 0, 1, 11), (24, 98.8, -1, 0, THIN), (3.4, 81, -.25, -1, 3))],
+            [[(43.5, X - 1), (45, 52), (40.5, 52), (37, X + 5), (40, X - 1)]],
+            [[(1, 101), (0, 76), (4.5, 76), (9, 95), (5, 101)]]], 48
+
+
+def e():
+    return [[pen((51.5, 62, 0, -1, 14), (51.5, 58, 0, -1, 14), (31, X + 1, -1, 0, THIN), (7.5, 66, 0, 1, 15), (35, 96.5, 1, 0, 10),
+                 (59, 82, .55, -.83, 5))],
+            [[(8, 57.4), (55, 57.4), (58.5, 57.4), (58.5, 62), (8, 62)]]], 60
+
+
+def o():
+    return [[ellipse(33, MID, 33, 37), ellipse(33, MID, 33 - T - .5, 37 - SLAB)]], 66
+
+
+def f():
+    s = 13
+    return [stem(s, top=28, foot=(12, 14)), [pen((s + T / 2, 45, 0, -1, T), (s + T / 2, 28, 0, -1, T), (37, 1.5, 1, 0, 6), (43, 6.5, .5, 1, 5))],
+            [ellipse(41.5, 11, 7.2, 7.2)], [[(1, X), (42, X), (42, X + 5), (1, X + 5)]]], 43
 
 
 def A():
-    w, top, leg = 102, 32, 30
-    k = (w - top) / 2 / 100       # The run of a side for each unit down.
-    y0, y1 = 60, 80               # bar
-    inner = lambda y: (leg + k * (100 - y), w - leg - k * (100 - y))
-    peak = 60 - (inner(60)[1] - inner(60)[0]) / (2 * k)
-    return [poly((0, 100), (k * 100, 0), (w - k * 100, 0), (w, 100), (w - leg, 100), (inner(y1)[1] , y1),
-                 (inner(y1)[0], y1), (leg, 100))], \
-        [poly((inner(y0)[0], y0), (w / 2, peak), (inner(y0)[1], y0))], w
-
-
-def S():
-    i = W - T
-    return [poly((0, 0, R), (W - 4, 0), (W - 4, H), (T, H, RI), (T, M0, RI), (W, M0, R), (W, 100, R), (3, 100), (3, 100 - H),
-                 (i, 100 - H, RI), (i, M1, RI), (0, M1, R))], [], W
-
-
-def E(bottom=True):
-    w = 74
-    end = [(T, 100 - H), (w, 100 - H), (w, 100), (0, 100)] if bottom else [(T, 100), (0, 100)]
-    return [poly((0, 0), (w, 0), (w, H), (T, H), (T, M0), (w - 6, M0), (w - 6, M1), (T, M1), *end)], [], w
-
-
-def F():
-    return E(bottom=False)
-
-
-def O():
-    w = 92
-    return [poly((0, 0, 32), (w, 0, 32), (w, 100, 32), (0, 100, 32))], \
-        [poly((T, H, 12), (w - T, H, 12), (w - T, 100 - H, 12), (T, 100 - H, 12))], w
+    w, k0 = 94, .32        # How far the thin leg runs for each unit down.
+    top = 39
+    thin = [(top - 1, 0), (top + 5.5, 0), (top + 5.5 - k0 * 100, 100), (top - 1 - k0 * 100, 100)]
+    x = top - 1
+    thick = [(x, 0), (x + 9, 0), (x + 9 + 37, 100), (x + 9 + 37 - T - 3, 100)]
+    foot = lambda l, il, ir, r, sl, sr: [(l, 100), (l, 100 - SLAB), corner(l, 100 - SLAB, il, 100 - SLAB, il + sl, 86), (ir + sr, 86),
+                                         corner(ir + sr, 86, ir, 100 - SLAB, r, 100 - SLAB), (r, 100)]
+    return [[thin], [thick], [[(22, 63), (62, 63), (62, 63 + SLAB), (22, 63 + SLAB)]],
+            [foot(-3, 7.5, 14, 25, 3, 2.5)], [foot(54, 64.5, 82.5, w, -.6, -4.2)]], w
 
 
 def C():
-    w = 84
-    return [poly((0, 0, 32), (w, 0), (w, H), (T, H, 12), (T, 100 - H, 12), (w, 100 - H), (w, 100), (0, 100, 32))], [], w
+    return [[pen((72, 33, -.3, -1, 4), (44, 1, -1, 0, THIN), (8.5, 50, 0, 1, T + 3), (46, 98.6, 1, 0, 6.5), (77, 73, .4, -1, 4))],
+            [[(74, -1), (75.5, 35), (70.5, 35), (63, 8), (70, -1)]]], 78
 
 
-LINE = [(B, 0), (A, 3), (S, 5), (E, 10), (O, 34), (F, 10), (A, 30), (C, 6), (E, 10)]
+def E():
+    s, end = 12, 70
+    bar = lambda y, z, r: [(s + 5, y), (r, y), (r + 2.5, z), (r - 1.5, z), corner(r - 1.5, z, r - 7, y + (z - y) * .18, r - 24, y + (z - y) * .18),
+                           (s + 5, y + (z - y) * .18)]
+    return [stem(s, foot=(12, 0), head=(12, 0)), [bar(0, 27, end - 5)], [bar(100, 70, end)],
+            [[(s + 5, 47), (42, 47), corner(42, 47, 48, 47, 49, 35), (53, 35), (53, 64), (49, 64), corner(49, 64, 48, 47 + SLAB, 42, 47 + SLAB),
+              (s + 5, 47 + SLAB)]]], end + 2
 
 
-def square(column, row):
-    """One of the paper's squares, filled up to its lines."""
-    x0, y0, x1, y1 = column * CELL + 2, row * CELL + 2, (column + 1) * CELL - 2, (row + 1) * CELL - 2
-    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+LINE = [(B, 0), (a, 2), (s, 3), (e, 2), (o, 22), (f, 2), (A, 21), (C, 0), (E, 3)]
 
 
 def build(theme):
-    paper, lines, edge, ink, dark = THEMES[theme]
-    outers, holes, _ = set_line(LINE)
-    x0, _, x1, _ = bounds(outers)
-    left = 5 * CELL                       # One empty square, the pattern, and another one.
-    # Whole squares, with the letters in the middle of what is left.
-    width = -(-(left + x1 - x0 + CELL) // CELL) * CELL
-    dx = left + (width - CELL - left - (x1 - x0)) / 2 - x0
-    height = 6 * CELL
-    body = path([[(0, 0), (width, 0), (width, height), (0, height)]], paper)
-    grid = "".join(f"M{num(x)} 0V{height}" for x in range(CELL, int(width), CELL))
-    grid += "".join(f"M0 {y}H{num(width)}" for y in range(CELL, height, CELL))
-    body += f'<path fill="none" stroke="{lines}" stroke-width="2" d="{grid}"/>\n'
-    for color, on in ((dark, 1), (lines, 0)):
-        body += path([square(column, 4 - bit) for column, digit in enumerate((0xA, 0xC, 0xE), 1) for bit in range(4)
-                      if digit >> bit & 1 == on], color)
-    letters = place(outers + holes, lambda x, y: (x + dx, y + CELL))
-    # A rim of paper keeps the lines away from the letters.
-    body += path(letters, paper, fill_rule="evenodd", stroke=paper, stroke_width=9, stroke_linejoin="round")
-    body += path(letters, ink, fill_rule="evenodd")
-    m = 4
-    body += (f'<rect x="{-m / 2}" y="{-m / 2}" width="{num(width + m)}" height="{height + m}" fill="none" '
-             f'stroke="{edge}" stroke-width="{m}"/>\n')
-    return (-m, -m, width + 2 * m, height + 2 * m), body
+    parts, x = [], 0
+    for glyph, gap in LINE:
+        shapes, width = glyph()
+        x += gap
+        parts += [place(part, lambda px, py, x=x: (x + px, py)) for part in shapes]
+        x += width
+    x0, y0, x1, y1 = bounds(sum(parts, []))
+    return (x0, y0, x1 - x0, y1 - y0), "".join(path(part, THEMES[theme], fill_rule="evenodd") for part in parts)
