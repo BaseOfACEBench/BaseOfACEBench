@@ -324,7 +324,7 @@ impl Emulator for Snes {
                 if buttons & RESET != 0 {
                     ((*core).reset)();
                 }
-                if buttons & SPECS.power != 0 {
+                if buttons & SPECS.power as u32 != 0 {
                     ((*core).power)();
                 }
                 ((*core).run)(false);

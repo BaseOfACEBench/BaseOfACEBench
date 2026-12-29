@@ -179,11 +179,11 @@ impl Emulator for GameBoyAdvance {
         let mut cycles = 0;
         unsafe {
             let core = (*inner).core;
-            if buttons & SPECS.power != 0 {
+            if buttons & SPECS.power as u32 != 0 {
                 (self.lib.Reset)(core);
             }
             (self.lib.Advance)(
-                core, (buttons & SPECS.keys) as u16, self.pixels.as_mut_ptr(), &mut self.audio_frames,
+                core, (buttons & SPECS.keys as u32) as u16, self.pixels.as_mut_ptr(), &mut self.audio_frames,
                 self.audio.as_mut_ptr(), RTC_START + (self.cycles >> 24) as i64, 0, 0, 0, 255, &mut cycles);
         }
         CURRENT.with(|c| c.0.set(null_mut()));

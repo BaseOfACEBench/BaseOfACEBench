@@ -156,6 +156,40 @@ const GAME_GEAR: Console = Console {
 };
 const GENPLUS_SETTINGS: &str = "BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, BizHawk.Emulation.Cores";
 
+/// The buttons of a pad, in the order that the console reads them. "p2 " and so on comes before the names.
+macro_rules! pc_engine_buttons {
+    ($($player:literal)*) => { &[$(
+        concat!($player, "I"), concat!($player, "II"), concat!($player, "select"), concat!($player, "run"),
+        concat!($player, "up"), concat!($player, "right"), concat!($player, "down"), concat!($player, "left"),
+    )* "power"] };
+}
+macro_rules! pc_engine_groups {
+    ($two:literal $one:literal $($player:literal)*) => { &[&[("power", 'P'), ("reset", 'r')], $(&[
+        (concat!($player, "up"), 'U'), (concat!($player, "down"), 'D'), (concat!($player, "left"), 'L'),
+        (concat!($player, "right"), 'R'), (concat!($player, "select"), 's'), (concat!($player, "run"), 'R'),
+        (concat!($player, "mode: Set 2-button"), 'm'), (concat!($player, "mode: Set 6-button"), 'M'),
+        (concat!($player, "IV"), '4'), (concat!($player, "V"), '5'), (concat!($player, "VI"), '6'),
+        (concat!($player, "III"), '3'), (concat!($player, "II"), $two), (concat!($player, "I"), $one),
+    ]),*] };
+}
+/// With a multitap and five standard pads, which is BizHawk's default. The pads with more buttons can't be used, and
+/// neither can Reset: these consoles have no such button, and the core takes it for Power.
+const PC_ENGINE: Console = Console {
+    name: "PCE",
+    platform: "PCE",
+    core: "TurboNyma",
+    buttons: pc_engine_buttons!("" "p2 " "p3 " "p4 " "p5 "),
+    groups: pc_engine_groups!('2' '1' "" "p2 " "p3 " "p4 " "p5 "),
+    sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
+    axes: &[],
+    ignored: &[],
+    required: &[],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+
 /// With a DualShock and a blank memory card.
 const PLAYSTATION: Console = Console {
     name: "PSX_US",
@@ -182,7 +216,7 @@ const PLAYSTATION: Console = Console {
         ("r3", "Right Stick, Button")],
 };
 
-pub static CONSOLES: [Console; 17] = [
+pub static CONSOLES: [Console; 20] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -242,6 +276,11 @@ pub static CONSOLES: [Console; 17] = [
         needs_bios: false,
         names: &[],
     },
+    // The North American console only differs from the Japanese one in a bit that the core doesn't have.
+    Console { name: "TG16", ..PC_ENGINE },
+    PC_ENGINE,
+    // BizHawk has no letters for its buttons, so it writes the name if that is one letter, and ! if not.
+    Console { name: "SGX", platform: "SGX", groups: pc_engine_groups!('!' 'I' "" "p2 " "p3 " "p4 " "p5 "), ..PC_ENGINE },
     PLAYSTATION,
     Console { name: "PSX_JP", bios: &["PSX_Firmware_J"], ..PLAYSTATION },
     Console { name: "PSX_EU", bios: &["PSX_Firmware_E"], ..PLAYSTATION },
@@ -395,8 +434,8 @@ impl Console {
                 "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
-            // Nothing here differs from BizHawk's defaults, which psx.rs has too.
-            "PSX_US" | "PSX_JP" | "PSX_EU" => json!({"MednafenValues": {}, "PortDevices": {}}),
+            // Nothing here differs from BizHawk's defaults, which psx.rs and pce.rs have too.
+            "PSX_US" | "PSX_JP" | "PSX_EU" | "TG16" | "PCE" | "SGX" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             "WS" | "WSC" => json!({
                 "InitialTime": "2010-01-01T00:00:00", "BirthDate": "1968-05-13T00:00:00", "Color": self.name == "WSC",

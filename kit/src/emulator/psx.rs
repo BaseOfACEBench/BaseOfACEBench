@@ -24,17 +24,17 @@ const RAM_SIZE: u32 = 0x20_0000;
 const SCRATCHPAD: u32 = 0x1F80_0000;
 const SCRATCHPAD_SIZE: u32 = 0x400;
 /// 2010-01-01, when BizHawk's clock starts.
-const START_TIME: i64 = 1_262_304_000;
+pub(super) const START_TIME: i64 = 1_262_304_000;
 const KEY_RESET: u64 = 1 << 17;
 const KEY_OPEN: u64 = 1 << 19;
 const KEY_CLOSE: u64 = 1 << 20;
 const FLAG_OPEN: i32 = 8;
 const FLAG_CLOSE: i32 = 16;
 const COMMAND_RESET: i32 = 1;
-const COMMAND_POWER: i32 = 2;
+pub(super) const COMMAND_POWER: i32 = 2;
 /// The biggest picture that the core makes, and one frame's sound at most.
 const MAX_PIXELS: usize = 2800 * 576;
-const MAX_SAMPLES: usize = 22050;
+pub(super) const MAX_SAMPLES: usize = 22050;
 
 /// The settings that the core asks for, with BizHawk's defaults. See Nymashock.cs and Mednafen's psx.cpp.
 const SETTINGS: &[(&CStr, &CStr)] = &[
@@ -77,28 +77,29 @@ const SETTINGS: &[(&CStr, &CStr)] = &[
     (c"psx.spu.resamp_quality", c"5"),
 ];
 
+/// Mednafen's cores all have these two.
 #[repr(C)]
-struct Frame {
-    video: *mut u32,
-    sound: *mut i16,
-    cycles: i64,
-    width: i32,
-    height: i32,
-    samples: i32,
-    lagged: i32,
-    flags: i32,
-    command: i32,
-    input: *mut u8,
-    time: i64,
-    disc: i32,
+pub(super) struct Frame {
+    pub video: *mut u32,
+    pub sound: *mut i16,
+    pub cycles: i64,
+    pub width: i32,
+    pub height: i32,
+    pub samples: i32,
+    pub lagged: i32,
+    pub flags: i32,
+    pub command: i32,
+    pub input: *mut u8,
+    pub time: i64,
+    pub disc: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Area {
-    data: *mut c_void,
-    name: *const c_char,
-    size: i64,
-    flags: i64,
+pub(super) struct Area {
+    pub data: *mut c_void,
+    pub name: *const c_char,
+    pub size: i64,
+    pub flags: i64,
 }
 
 library!(Core, "", {
@@ -443,7 +444,7 @@ impl Emulator for PlayStation {
             input[4 + axis * 2] = buttons.to_le_bytes()[4 + axis] ^ 0x80;
         }
         let command = match buttons {
-            _ if buttons & u64::from(NTSC.power) != 0 => COMMAND_POWER,
+            _ if buttons & NTSC.power != 0 => COMMAND_POWER,
             _ if buttons & KEY_RESET != 0 => COMMAND_RESET,
             _ => 0,
         };

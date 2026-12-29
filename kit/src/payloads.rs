@@ -118,6 +118,35 @@ pub fn expect_mos6502(code: &[u8]) -> Option<Vec<u8>> {
     mixed_bytes(*code.get(9)?, code.get(29..29 + RESULT_LEN)?)
 }
 
+/// The same for the PC Engine. It needs no NMIs turned off, as there are none.
+pub fn huc6280(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [key_low, key_high, ..] = payload_addr.wrapping_add(25).to_le_bytes();
+    let [result_low, result_high, ..] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0x78,                           // sei
+        0xD8,                           // cld
+        0xA2, 0x00,                     // ldx #0
+        0xA9, seed,                     // lda #seed
+        0x5D, key_low, key_high,        // loop: eor key,x
+        0x0A,                           // asl a
+        0x69, 0x00,                     // adc #0 (with asl: rotate left; clears the carry)
+        0x7D, key_low, key_high,        // adc key,x
+        0x9D, result_low, result_high,  // sta result,x
+        0xE8,                           // inx
+        0xE0, RESULT_LEN as u8,         // cpx #RESULT_LEN
+        0xD0, 0xEF,                     // bne loop
+        0x80, 0xFE,                     // bra *
+    ];
+    finish(code, &key, size, expect_huc6280, rng)
+}
+
+pub fn expect_huc6280(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(5)?, code.get(25..25 + RESULT_LEN)?)
+}
+
 /// The same for the SNES. It works on the main processor and on the SA-1.
 pub fn wdc65816(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
     let key = rng.bytes(RESULT_LEN);

@@ -64,6 +64,13 @@ in
     zstd -dq ${release}/dll/melonDS.wbx.zst -o $out/lib/melonDS.wbx
   '';
 
+  # The MD5s of the PC Engine games that get save memory. BizHawk gives other games none.
+  pceGames = pkgs.runCommand "bizhawk-pce-games-${version}" { } ''
+    mkdir $out
+    awk -F '\t' '$1 ~ /^[0-9A-F]+$/ && $6 ~ /BRAM/ { print $1 }' ${release}/gamedb/gamedb_pce_hucards.txt > $out/save-memory.txt
+    test "$(wc -l < $out/save-memory.txt)" -gt 200
+  '';
+
   # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]...
   # Plays a short movie in the desktop application and prints memory as hex. This
   # tests that our movies and library settings match BizHawk's. It is not part of

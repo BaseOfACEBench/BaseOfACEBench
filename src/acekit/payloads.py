@@ -32,6 +32,11 @@ def mos6502(size, payload_addr, result_addr):
     return Payload(*_native.payload("nes", size, payload_addr, result_addr))
 
 
+def huc6280(size, payload_addr, result_addr):
+    """The same for the PC Engine. Its code only works at `payload_addr`."""
+    return Payload(*_native.payload("pce", size, payload_addr, result_addr))
+
+
 def wdc65816(size, payload_addr, result_addr):
     """The same for the SNES, for either processor. Its code only works at `payload_addr`."""
     return Payload(*_native.payload("snes", size, payload_addr, result_addr))
@@ -57,6 +62,6 @@ def z80(size, payload_addr, result_addr):
 
 def trials(make, size, payload_addr, result_addr):
     """Payloads as the grader makes them: together they use every byte value, if they can."""
-    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", mips: "psx", wdc65816: "snes",
+    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", huc6280: "pce", mips: "psx", wdc65816: "snes",
               v30mz: "wonderswan", z80: "sms"}[make]
     return [Payload(*made) for made in _native.trials(system, size, payload_addr, result_addr)]

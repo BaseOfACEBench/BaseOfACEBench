@@ -12,10 +12,11 @@ import subprocess
 import sys
 
 PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis",
-             "nds": "Nintendo DS", "nes": "NES", "psx": "PlayStation", "sms": "Sega Master System",
+             "nds": "Nintendo DS", "nes": "NES", "pce": "PC Engine", "psx": "PlayStation", "sms": "Sega Master System",
              "snes": "SNES", "wonderswan": "WonderSwan"}
 # Consoles that share a system with another.
-SHARED = {"CGB_E": "Game Boy Color", "WSC": "WonderSwan Color", "GG_US": "Sega Game Gear", "GG_JP": "Sega Game Gear"}
+SHARED = {"CGB_E": "Game Boy Color", "WSC": "WonderSwan Color", "GG_US": "Sega Game Gear", "GG_JP": "Sega Game Gear",
+          "TG16": "TurboGrafx-16", "SGX": "PC Engine SuperGrafx"}
 
 
 def load(engine, stream):

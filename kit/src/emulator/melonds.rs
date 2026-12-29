@@ -424,7 +424,7 @@ impl Emulator for NintendoDs {
         // The callbacks change `inner` while the core runs, so this only uses raw pointers.
         active(wbx, host, || unsafe {
             let core = &raw const (*inner).core;
-            if buttons & SPECS.power != 0 {
+            if buttons & SPECS.power as u32 != 0 {
                 ((*core).ResetConsole)(frame.console, self.skip_firmware, 0);
             }
             ((*core).FrameAdvance)(&mut frame);

@@ -1,0 +1,11 @@
+{
+  "id": "pce/overrun",
+  "title": "Overrun",
+  "system": "pce",
+  "core": "TurboNyma",
+  "console": "PCE",
+  "rom": {"file": "game.pce", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x3800",
+  "max_frames": 36000
+}

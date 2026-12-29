@@ -137,11 +137,11 @@ impl Emulator for GameBoy {
         let inner: *mut Inner = &mut *self.inner;
         CURRENT.with(|c| c.0.set(inner));
         unsafe {
-            if buttons & SPECS.power != 0 {
+            if buttons & SPECS.power as u32 != 0 {
                 (self.lib.reset)((*inner).core);
             }
             (self.lib.frameadvance)(
-                (*inner).core, buttons & SPECS.keys, 0, 0, (*inner).audio.as_mut_ptr(), &raw mut (*inner).audio_frames,
+                (*inner).core, buttons & SPECS.keys as u32, 0, 0, (*inner).audio.as_mut_ptr(), &raw mut (*inner).audio_frames,
                 (*inner).pixels.as_mut_ptr(), true, false);
         }
         CURRENT.with(|c| c.0.set(std::ptr::null_mut()));

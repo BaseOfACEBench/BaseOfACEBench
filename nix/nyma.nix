@@ -1,10 +1,11 @@
-# BizHawk's Nymashock core for the PlayStation, built from source with a patch that reports what the CPU does.
-# It has a hook for that, but BizHawk's build can't reach it.
+# Two of BizHawk's cores from Mednafen, built from source with a patch that reports what the CPU does: Nymashock
+# (shock) for the PlayStation and TurboNyma (turbo) for the PC Engine. BizHawk's builds can't report that.
 #
 # It runs inside Waterbox: see bsnes.nix, which has the toolchain.
-{ pkgs, toolchain, llvm-project }:
+{ pkgs, toolchain, llvm-project, core }:
 let
   version = "2.11.1";
+  name = { shock = "nymashock"; turbo = "turbonyma"; }.${core};
   llvm = pkgs.llvmPackages_18;
 
   bizhawk = pkgs.fetchFromGitHub {
@@ -22,7 +23,7 @@ let
   };
 in
 pkgs.stdenvNoCC.mkDerivation {
-  pname = "bizhawk-nymashock";
+  pname = "bizhawk-${name}";
   inherit version;
   src = bizhawk;
 
@@ -31,7 +32,7 @@ pkgs.stdenvNoCC.mkDerivation {
     rmdir waterbox/nyma/mednafen 2> /dev/null || true
     cp -r --no-preserve=mode ${mednafen} waterbox/nyma/mednafen
   '';
-  patches = [ ./nymashock-hooks.patch ];
+  patches = [ { shock = ./nymashock-hooks.patch; turbo = ./turbonyma-hooks.patch; }.${core} ];
   patchFlags = [ "-p1" "--binary" ];
 
   # The core needs a zlib in the toolchain's folders, so this uses a copy of them.
@@ -55,14 +56,14 @@ pkgs.stdenvNoCC.mkDerivation {
     ln -s $(command -v llvm-ranlib) tools/ranlib
     export PATH=$PWD/tools:$PATH
     (cd zlib; ./configure-for-waterbox; make -j$NIX_BUILD_CORES libz.a; ./install-for-waterbox)
-    make -f shock.mak -j$NIX_BUILD_CORES
+    make -f ${core}.mak -j$NIX_BUILD_CORES
     runHook postBuild
   '';
   # The program holds paths as text, for messages. Nothing opens them.
   installPhase = ''
     runHook preInstall
-    install -Dm644 obj/release/shock.wbx $out/lib/shock.wbx
-    ${pkgs.removeReferencesTo}/bin/remove-references-to -t ${toolchain} -t ${llvm-project} $out/lib/shock.wbx
+    install -Dm644 obj/release/${core}.wbx $out/lib/${core}.wbx
+    ${pkgs.removeReferencesTo}/bin/remove-references-to -t ${toolchain} -t ${llvm-project} $out/lib/${core}.wbx
     runHook postInstall
   '';
   dontFixup = true;

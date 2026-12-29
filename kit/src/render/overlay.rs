@@ -54,6 +54,10 @@ const GENESIS: [Button; 4] = [
     ("a", Round, [236, 68, 52, 52], "A", "A"), ("b", Round, [300, 52, 52, 52], "B", "B"),
     ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
 ];
+const PC_ENGINE: [Button; 4] = [
+    ("II", Round, [268, 48, 56, 56], "II", "2"), ("I", Round, [344, 48, 56, 56], "I", "1"),
+    ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("run", Pill, [210, 104, 56, 20], "RUN", "R"),
+];
 const MASTER_SYSTEM: [Button; 3] = [
     ("b1", Round, [268, 48, 56, 56], "1", "1"), ("b2", Round, [344, 48, 56, 56], "2", "2"),
     ("pause", Pill, [168, 104, 64, 20], "PAUSE", "P"),
@@ -142,6 +146,34 @@ const SNES_PAIR: [Button; 24] = [
     ("p2 l", Pill, [308, 8, 40, 14], "L", "L"),
     ("p2 r", Pill, [352, 8, 40, 14], "R", "R"),
 ];
+
+const PC_ENGINE_PAIR: [Button; 16] = [
+    ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
+    ("up", Rect, [26, 24, 26, 26], "▲", "▲"), ("down", Rect, [26, 76, 26, 26], "▼", "▼"),
+    ("II", Round, [108, 46, 36, 36], "II", "2"), ("I", Round, [152, 46, 36, 36], "I", "1"),
+    ("select", Pill, [84, 98, 44, 18], "SEL", "s"), ("run", Pill, [134, 98, 44, 18], "RUN", "R"),
+    ("p2 right", Rect, [276, 50, 26, 26], "▶", "▶"), ("p2 left", Rect, [224, 50, 26, 26], "◀", "◀"),
+    ("p2 up", Rect, [250, 24, 26, 26], "▲", "▲"), ("p2 down", Rect, [250, 76, 26, 26], "▼", "▼"),
+    ("p2 II", Round, [332, 46, 36, 36], "II", "2"), ("p2 I", Round, [376, 46, 36, 36], "I", "1"),
+    ("p2 select", Pill, [308, 98, 44, 18], "SEL", "s"), ("p2 run", Pill, [358, 98, 44, 18], "RUN", "R"),
+];
+/// From one of five pads to the next.
+const PAD_STEP: usize = 88;
+macro_rules! pc_engine_five {
+    ($($player:literal $number:literal $left:expr;)*) => { [$(
+        (concat!($player, "right"), Rect, [$left + 40, 42, 20, 20], "▶", concat!($number, "▶")),
+        (concat!($player, "left"), Rect, [$left, 42, 20, 20], "◀", concat!($number, "◀")),
+        (concat!($player, "up"), Rect, [$left + 20, 22, 20, 20], "▲", concat!($number, "▲")),
+        (concat!($player, "down"), Rect, [$left + 20, 62, 20, 20], "▼", concat!($number, "▼")),
+        (concat!($player, "II"), Round, [$left + 2, 90, 26, 26], "II", concat!($number, "-2")),
+        (concat!($player, "I"), Round, [$left + 34, 90, 26, 26], "I", concat!($number, "-1")),
+        (concat!($player, "select"), Pill, [$left, 124, 28, 16], "SEL", concat!($number, "s")),
+        (concat!($player, "run"), Pill, [$left + 32, 124, 28, 16], "RUN", concat!($number, "R")),
+    )*] };
+}
+const PC_ENGINE_FIVE: [Button; 40] = pc_engine_five! {
+    "" "1" 0; "p2 " "2" PAD_STEP; "p3 " "3" 2 * PAD_STEP; "p4 " "4" 3 * PAD_STEP; "p5 " "5" 4 * PAD_STEP;
+};
 
 /// Pause is on the console, so there is only one.
 const MASTER_SYSTEM_PAIR: [Button; 13] = [
@@ -242,11 +274,14 @@ impl<'a> Overlay<'a> {
         }).transpose()?;
         let second = (0..).zip(game.buttons).filter(|(_, b)| b.starts_with("p2 ")).fold(0, |all, (i, _)| all | 1 << i);
         let two = inputs.iter().any(|mask| mask & second != 0);
+        let more = (0..).zip(game.buttons).filter(|(_, b)| ["p3 ", "p4 ", "p5 "].iter().any(|p| b.starts_with(p))).fold(0, |all, (i, _)| all | 1 << i);
+        let five = inputs.iter().any(|mask| mask & more != 0);
         let one = CROSS.iter().chain(match game.system {
             "genesis" => &GENESIS[..],
             "nds" => &DS,
             "psx" => &PLAYSTATION,
             "sms" => &MASTER_SYSTEM,
+            "pce" | "tg16" | "sgx" => &PC_ENGINE,
             "gg" => &GAME_GEAR,
             "snes" => &SNES,
             _ => &NINTENDO,
@@ -254,6 +289,8 @@ impl<'a> Overlay<'a> {
         let all: Vec<&Button> = match (two, game.system) {
             (false, "wonderswan" | "wsc") => WONDERSWAN.iter().collect(),
             (true, "wonderswan" | "wsc") => WONDERSWAN_UPRIGHT.iter().collect(),
+            (_, "pce" | "tg16" | "sgx") if five => PC_ENGINE_FIVE.iter().collect(),
+            (true, "pce" | "tg16" | "sgx") => PC_ENGINE_PAIR.iter().collect(),
             (true, "sms") => MASTER_SYSTEM_PAIR.iter().collect(),
             (true, "snes") => SNES_PAIR.iter().collect(),
             (true, _) => NES_PAIR.iter().collect(),
@@ -421,7 +458,12 @@ impl<'a> Overlay<'a> {
     fn draw_pad(&self, canvas: &mut Canvas, mask: u64) {
         const TOP: usize = 288;
         let second = self.buttons.iter().filter(|(_, button)| button.0.starts_with("p2 ")).count();
-        if second > 0 && second < self.buttons.len() {
+        if self.buttons.len() == PC_ENGINE_FIVE.len() {
+            for player in 0..5 {
+                let name = format!("Player {}", player + 1);
+                canvas.text(&self.fonts, (PAD + player * PAD_STEP, TOP), &name, (Face::Sans, 14), DIM, Anchor::Left);
+            }
+        } else if second > 0 && second < self.buttons.len() {
             for (x, name) in [(0, "Player 1"), (224, "Player 2")] {
                 canvas.text(&self.fonts, (PAD + x, TOP), name, (Face::Sans, 14), DIM, Anchor::Left);
             }
@@ -486,9 +528,10 @@ impl<'a> Overlay<'a> {
             }
             // Longer names don't fit in columns.
             let sticks = self.buttons.iter().any(|(_, button)| button.0 == STICKS[0].0);
+            let listed = sticks || self.buttons.len() == PC_ENGINE_FIVE.len();
             let mut names = vec![];
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
-                if sticks {
+                if listed {
                     names.push(if button.0 == CLOSE { format!("{}{}", button.4, disc(mask)) } else { button.4.into() });
                 } else {
                     canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);

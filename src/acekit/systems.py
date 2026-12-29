@@ -8,6 +8,7 @@ from .genesis import Genesis
 from .mgba import GameBoyAdvance
 from .nds import NintendoDS
 from .nes import Nes
+from .pce import PcEngine
 from .psx import PlayStation
 from .sms import MasterSystem
 from .snes import Snes
@@ -32,6 +33,7 @@ _TYPES = {
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
     "nds": (NintendoDS, lambda rom, bios, console, **more: NintendoDS(rom, bios, **more), payloads.arm),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
+    "pce": (PcEngine, lambda rom, bios, console: PcEngine(rom, console), payloads.huc6280),
     "psx": (PlayStation, lambda rom, bios, console: PlayStation(rom, bios, console=console), payloads.mips),
     "sms": (MasterSystem, lambda rom, bios, console: MasterSystem(rom, console), payloads.z80),
     "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),

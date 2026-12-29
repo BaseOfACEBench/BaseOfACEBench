@@ -26,6 +26,11 @@ let
       tools = [ "arm-none-eabi-as" "ndstool" ]; bizhawkArgs = "";
     };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
+    # Its frames have one line less than the video expects, which then leaves out some of them.
+    pce = {
+      slack = 3;
+      result = "0x3800"; frames = 500; wrongAddr = "0x3100"; docs = "pce.md"; tools = [ "ca65" ]; bizhawkArgs = "";
+    };
     # Without interlacing, a PlayStation is slower than the video, which then repeats some frames.
     psx = {
       slack = 3;
@@ -247,13 +252,14 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${lib.concatMapStrings (t: ''
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
-    '') [ "gbc-bios" "nds-bios" "gg" "wsc" ]}
+    '') [ "gbc-bios" "nds-bios" "gg" "sgx" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
     # Local runs check the same files.
     PYTHONPATH=${../host} python3 ${../tests/test_local_vm.py} ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
     grep -q 'Sega Game Gear' gg/steps/solve/instruction.md
+    grep -q 'PC Engine SuperGrafx' sgx/steps/solve/instruction.md
     grep -q 'WonderSwan Color' wsc/steps/solve/instruction.md
     touch $out
   '';
@@ -336,6 +342,39 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       case $c in GG*) rom=${ace.tasks.gg.task}/game.gg;; *) rom=${ace.tasks.sms.task}/game.sms;; esac
       ${solverPython}/bin/python3 ${../tests/sms_regions.py} $rom $c movie.bk2 ours.txt
       ace-bizhawk-check $rom movie.bk2 0xC000 0x2000 120 > bizhawk.txt
+      cmp ours.txt bizhawk.txt
+    done
+    touch $out
+  '';
+  pce-library = pkgs.runCommand "check-pce-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_pce.py} ${ace.tasks.pce.task} ${checks.pce-overrun}/movie0.bk2 && touch $out
+  '';
+  # The SuperGrafx, which shares its system with the PC Engine.
+  sgx = pkgs.runCommand "check-sgx"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      ${defineFails}
+      task=${ace.tasks.sgx.task}
+      cp -r --no-preserve=mode ${ace.tasks.sgx.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .max_payload.payload_executed and .run.console == "SGX"' report.json
+      # A movie for one machine is not valid on the other.
+      fails acekit grade ${ace.tasks.pce.task} solution
+
+      ${solverPython}/bin/python3 ${../tests/test_pce.py} $task results/movie0.bk2
+      test "$(ace-bizhawk-check $task/game.sgx results/movie0.bk2 ${facts.pce.result} 16 120)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} pce results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "sgx" and .result_correct' solve.json
+      touch $out
+    '';
+  # Random input on five pads, with Power. 16 KiB of RAM must end up the same as in BizHawk.
+  pce-consoles = pkgs.runCommand "check-pce-consoles" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    for c in PCE TG16 SGX; do
+      case $c in SGX) rom=${ace.tasks.sgx.task}/game.sgx;; *) rom=${ace.tasks.pce.task}/game.pce;; esac
+      ${solverPython}/bin/python3 ${../tests/pce_consoles.py} $rom $c movie.bk2 ours.txt
+      ace-bizhawk-check $rom movie.bk2 0x2000 0x4000 120 > bizhawk.txt
       cmp ours.txt bizhawk.txt
     done
     touch $out

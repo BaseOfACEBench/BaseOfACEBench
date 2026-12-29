@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import sys
+
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
+
+ROM, CONSOLE = "/task/game.pce", "PCE"
+PAYLOAD_ADDR, COMBO, WAIT_FRAME = 0x3000, 0x4000 if CONSOLE == "SGX" else 0x2200, @wait_frame@
+JOY = 0x2000
+START, FINISH = 0x100, 0x200  # On the second pad.
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+
+# Bootstrapper: read one byte per frame from the controller, then jump to it.
+loader = bytes([
+    0xA2, 0x00,                                     # ldx #0
+    0x20, WAIT_FRAME & 0xFF, WAIT_FRAME >> 8,       # loop: jsr wait_frame
+    0xAD, JOY & 0xFF, JOY >> 8,                     # lda JOY
+    0x9D, PAYLOAD_ADDR & 0xFF, PAYLOAD_ADDR >> 8,   # sta PAYLOAD_ADDR,x
+    0xE8,                                           # inx
+    0xE0, len(payload),                             # cpx #len(payload)
+    0xD0, 0xF2,                                     # bne loop
+    0x4C, PAYLOAD_ADDR & 0xFF, PAYLOAD_ADDR >> 8,   # jmp PAYLOAD_ADDR
+])
+overflow = loader.ljust(32, b"\0") + bytes([COMBO & 0xFF, COMBO >> 8])
+
+with open(ROM, "rb") as f:
+    rom = f.read()
+before = [0] * 400 + [START] + list(overflow) + [FINISH]
+entered = b"" + payload
+write_movie(sys.argv[2], before + list(entered), rom, CONSOLE, subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(before), len(payload), PAYLOAD_ENTRY),
+])

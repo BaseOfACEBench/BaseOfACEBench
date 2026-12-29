@@ -10,6 +10,7 @@ use flate2::{Compression, Crc, write::ZlibEncoder};
 pub mod genesis;
 pub mod melonds;
 pub mod mgba;
+pub mod pce;
 pub mod psx;
 pub mod quicknes;
 pub mod sameboy;
@@ -32,8 +33,8 @@ pub struct Specs {
     /// Frames per second, as a fraction.
     pub fps: (u32, u32),
     /// Which bits of an input mask are buttons, and which is Power.
-    pub keys: u32,
-    pub power: u32,
+    pub keys: u64,
+    pub power: u64,
 }
 
 /// One watched instruction or write.

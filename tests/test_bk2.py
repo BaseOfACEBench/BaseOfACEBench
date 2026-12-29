@@ -177,6 +177,19 @@ for console, c in CONSOLES.items():
         with zipfile.ZipFile(io.BytesIO(good)) as movie:
             line = "|P..|......|......|" if c.platform == "SMS" else "|P.|.......|"
             assert f"\n{line}\n" in movie.read("Input Log.txt").decode()
+    elif c.core == "TurboNyma":
+        bad |= {
+            "core setting": sync(MednafenValues={"pce.forcesgx": "1"}),
+            "other pad": sync(PortDevices={"0": "mouse"}),
+            "Reset": log("|..", "|.r"),
+            "button III": log("...|", "3..|"),
+            "6-button pad": log("|..|........", "|..|.......M"),
+        }
+        two, one = "!I" if console == "SGX" else "21"
+        with zipfile.ZipFile(io.BytesIO(good)) as movie:
+            lines = movie.read("Input Log.txt").decode().split("\n")
+        idle = "|" + "." * 14
+        assert f"|P.{f'|UDLRsR......{two}{one}' * 5}|" in lines and f"|..|{'.' * 12}{two}.{idle * 4}|" in lines
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),

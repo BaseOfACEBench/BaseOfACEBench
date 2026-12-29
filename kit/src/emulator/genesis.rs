@@ -399,7 +399,7 @@ impl Emulator for Genesis {
             if self.machine.kind == Kind::Genesis && buttons & GENESIS_RESET != 0 {
                 ((*core).reset)(0);
             }
-            if buttons & specs.power != 0 {
+            if buttons & specs.power as u32 != 0 {
                 ((*core).reset)(1);
             }
             [self.input.pad[0], self.input.pad[4]] = self.machine.pads(buttons); // The second port's comes fifth.

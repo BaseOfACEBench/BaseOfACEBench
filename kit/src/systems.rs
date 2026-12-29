@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 
 use crate::bk2::Bios;
-use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes, wonderswan::WonderSwan};
+use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, pce::PcEngine, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes, wonderswan::WonderSwan};
 use crate::payloads::{self, Expect, Maker};
 
 pub struct System {
@@ -18,7 +18,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 9] = [
+pub static SYSTEMS: [System; 10] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -41,6 +41,11 @@ pub static SYSTEMS: [System; 9] = [
     System {
         name: "nes", consoles: &["NES_US"], payload: payloads::mos6502, expect: payloads::expect_mos6502,
         ram: &[(0x0000, 0x0800), (0x6000, 0x8000)], align: 1, payload_size: 64,
+    },
+    // The PC Engine, the TurboGrafx-16 and the SuperGrafx. A game decides where its RAM is: usually from $2000.
+    System {
+        name: "pce", consoles: &["TG16", "PCE", "SGX"], payload: payloads::huc6280, expect: payloads::expect_huc6280,
+        ram: &[(0x0000, 0x1_0000)], align: 1, payload_size: 64,
     },
     // Main RAM, by its usual, cached addresses.
     System {
@@ -76,6 +81,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),
+        "TG16" | "PCE" | "SGX" => Box::new(PcEngine::new(rom, console)?),
         "NES_US" => Box::new(Nes::new(rom)?),
         "WS" | "WSC" => Box::new(WonderSwan::new(rom, console)?),
         _ => Box::new(GameBoy::new(rom, console, bios)?),

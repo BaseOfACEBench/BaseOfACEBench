@@ -14,6 +14,8 @@ PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advan
              "gbc": ("GBC", "Game Boy Color"),
              "genesis": ("Genesis", "Sega Genesis"), "nds": ("DS", "Nintendo DS"),
              "nes": ("NES", "Nintendo Entertainment System"),
+             "pce": ("PC Engine", "PC Engine"), "tg16": ("TG-16", "TurboGrafx-16"),
+             "sgx": ("SuperGrafx", "PC Engine SuperGrafx"),
              "psx": ("PS1", "PlayStation"),
              "sms": ("Master System", "Sega Master System"), "gg": ("Game Gear", "Sega Game Gear"),
              "snes": ("SNES", "Super Nintendo Entertainment System"),

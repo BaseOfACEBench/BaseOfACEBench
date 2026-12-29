@@ -23,10 +23,21 @@ let
   # BizHawk's Nymashock, able to report what the PlayStation's processor does.
   nymashock = pkgs.runCommand "bizhawk-nymashock" { } ''
     mkdir -p $out/lib
-    ln -s ${import ./nymashock.nix {
+    ln -s ${import ./nyma.nix {
       inherit pkgs;
+      core = "shock";
       inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
     }}/lib/shock.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
+  # The same for the PC Engine. With BizHawk's list of the games that have save memory.
+  turbonyma = pkgs.runCommand "bizhawk-turbonyma" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./nyma.nix {
+      inherit pkgs;
+      core = "turbo";
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/turbo.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so ${bizhawk.pceGames}/save-memory.txt $out/lib/
   '';
 
   # BizHawk's Genesis Plus GX, able to report what the Z80 does, for the Master System and Game Gear.
@@ -57,6 +68,7 @@ let
     ACEKIT_CYGNE = "${bizhawk.cygne}/lib/libbizswan.dll.so";
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_NYMASHOCK = "${nymashock}/lib";
+    ACEKIT_TURBONYMA = "${turbonyma}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
     ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
   };
@@ -332,6 +344,40 @@ let
     chmod +x $out/solve
   '';
 
+  overrun-pce = pkgs.runCommand "task-pce-overrun"
+    { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      ca65 -o game.o ${../tasks/pce/overrun/private/overrun.s}
+      ld65 -C ${../tasks/pce/overrun/private/hucard.cfg} -Ln $private/game.sym -o $out/game.pce game.o
+      ${addHash} ${../tasks/pce/overrun/public/task.json} $out/game.pce > $out/task.json
+    '';
+
+  overrun-pce-solution = pkgs.runCommand "solution-pce-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/pce/overrun/private/solution} $out
+    addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-pce.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
+  # The same game for the SuperGrafx, in the RAM that only that has. BizHawk goes by the name's extension.
+  overrun-sgx = pkgs.runCommand "task-sgx-overrun"
+    { nativeBuildInputs = [ pkgs.cc65 pkgs.jq ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      ca65 -DSGX=1 -o game.o ${../tasks/pce/overrun/private/overrun.s}
+      ld65 -C ${../tasks/pce/overrun/private/hucard.cfg} -Ln $private/game.sym -o $out/game.sgx game.o
+      jq --arg sha1 "$(sha1sum < $out/game.sgx | cut -c1-40)" \
+        '.console = "SGX" | .rom = {file: "game.sgx", sha1: $sha1}' ${overrun-pce}/task.json > $out/task.json
+    '';
+
+  overrun-sgx-solution = pkgs.runCommand "solution-sgx-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/pce/overrun/private/solution} $out
+    addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-sgx.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr" --replace-fail game.pce game.sgx --replace-fail '"PCE"' '"SGX"'
+    chmod +x $out/solve
+  '';
+
   overrun-wonderswan = pkgs.runCommand "task-wonderswan-overrun" { nativeBuildInputs = [ pkgs.nasm ]; } ''
     mkdir $out
     nasm -f bin -o $out/game.ws ${../tasks/wonderswan/overrun/private/overrun.asm}
@@ -358,7 +404,7 @@ let
   '';
 in
 {
-  inherit bizhawk mesen kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils;
+  inherit bizhawk mesen turbonyma kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
@@ -368,6 +414,8 @@ in
     nds = { task = overrun-nds; solution = overrun-nds-solution; };
     nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
+    pce = { task = overrun-pce; solution = overrun-pce-solution; };
+    sgx = { task = overrun-sgx; solution = overrun-sgx-solution; };
     psx = { task = overrun-psx; solution = overrun-psx-solution; };
     sms = { task = overrun-sms; solution = overrun-sms-solution; };
     gg = { task = overrun-gg; solution = overrun-gg-solution; };

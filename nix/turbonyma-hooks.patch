@@ -1,0 +1,94 @@
+--- a/waterbox/nyma/mednafen/src/pce/huc6280.cpp
++++ b/waterbox/nyma/mednafen/src/pce/huc6280.cpp
+@@ -96,6 +96,10 @@
+  P |= ZNTable[zort];
+ }
+ 
++// Before each instruction.
++void (*ace_exec)(uint32 pc);
++void (*ace_write)(uint32 address);
++
+ template<bool DebugMode>
+ INLINE void HuC6280::JR(const bool cond, const bool BBRS)
+ {
+@@ -679,6 +683,9 @@
+ 	 }
+          PC &= 0xFFFF;     // Our cpu core can only handle PC going about 8192 bytes over, so make sure it never gets that far...
+ 
++	 if(DebugMode && ace_exec)
++	  ace_exec(PC);
++
+ 	 lastop = RdOp(PC);
+ 
+ 	 PC++;
+@@ -700,7 +707,7 @@
+  else
+   runrunrun = 1;
+ 
+- if(CPUHook || ADDBT)
++ if(CPUHook || ADDBT || ace_exec)
+   RunSub<true>();
+  else
+   RunSub<false>();
+--- a/waterbox/nyma/mednafen/src/pce/huc6280.h
++++ b/waterbox/nyma/mednafen/src/pce/huc6280.h
+@@ -7,6 +7,9 @@
+ 
+ namespace MDFN_IEN_PCE
+ {
++// Before each write by the CPU, with the 16-bit address.
++extern void (*ace_write)(uint32 address);
++
+ class alignas(128) HuC6280
+ {
+ 	public:
+@@ -416,6 +419,9 @@
+ 
+ 	 LastLogicalWriteAddr = address;
+ 
++	 if(MDFN_UNLIKELY(ace_write != NULL))
++	  ace_write(address & 0xFFFF);
++
+ 	 WriteMap[wmpr]((wmpr << 13) | (address & 0x1FFF), V);
+ 	}
+ 
+--- a/waterbox/nyma/pce.cpp
++++ b/waterbox/nyma/pce.cpp
+@@ -52,6 +52,7 @@
+ {
+ 	extern ArcadeCard* arcade_card;
+ 	extern VCE* vce;
++	extern void (*ace_exec)(uint32 pc);
+ 	uint8 ZZINPUT_Read(int32 timestamp, unsigned int A);
+ 	uint8 INPUT_Read(int32 timestamp, unsigned int A)
+ 	{
+@@ -208,3 +209,29 @@
+ 		sdst += 256;
+ 	}
+ }
++
++ECL_EXPORT void ace_set_hooks(void (*exec)(uint32 pc), void (*write)(uint32 address))
++{
++	ace_exec = exec;
++	ace_write = write;
++}
++
++// pc, a, x, y, s, p, then the 8 pages
++ECL_EXPORT void ace_registers(uint32_t* out)
++{
++	static const unsigned ids[6] = { HuC6280::GSREG_PC, HuC6280::GSREG_A, HuC6280::GSREG_X, HuC6280::GSREG_Y, HuC6280::GSREG_SP, HuC6280::GSREG_P };
++	for (int i = 0; i < 6; i++)
++		out[i] = HuCPU.GetRegister(ids[i]);
++	for (int i = 0; i < 8; i++)
++		out[6 + i] = HuCPU.GetRegister(HuC6280::GSREG_MPR0 + i);
++}
++
++// What the CPU would read, without side effects
++ECL_EXPORT uint32_t ace_peek(uint32_t address)
++{
++	const uint32 before = PCE_InDebug;
++	PCE_InDebug = 1;
++	const uint32_t value = HuCPU.PeekLogical(address);
++	PCE_InDebug = before;
++	return value;
++}

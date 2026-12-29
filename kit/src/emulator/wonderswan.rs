@@ -66,7 +66,7 @@ const PAD: u32 = 0x7FF;
 /// Games can change how many lines a frame has, and Power can cut one short. The core doesn't report
 /// time, but it makes sound at a fixed rate, so the samples so far are the clock.
 const LANDSCAPE: Specs = Specs {
-    width: 224, height: 144, clock: AUDIO_RATE as u64, fps: (3_072_000, 159 * 256), keys: 0x3F_FFFF, power: POWER,
+    width: 224, height: 144, clock: AUDIO_RATE as u64, fps: (3_072_000, 159 * 256), keys: 0x3F_FFFF, power: POWER as u64,
 };
 pub static SPECS: Specs = LANDSCAPE;
 /// For games that are played with the console upright.

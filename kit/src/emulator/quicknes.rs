@@ -182,7 +182,7 @@ impl Emulator for Nes {
         let pads = [buttons & 0xFF, buttons >> 8 & 0xFF].map(|pad| pad | 0xFFFFFF00);
         let samples = unsafe {
             let core = (*inner).core;
-            if buttons & SPECS.power != 0 {
+            if buttons & SPECS.power as u32 != 0 {
                 (self.lib.reset)(core, 1);
             }
             if buttons & RESET != 0 {
