@@ -77,9 +77,9 @@ def O():
 
 
 def C():
-    ring = shape(ellipse(48, 50, 48, 51.5, .62), ellipse(50, 50, 16, 28, .62))
-    return unary_union([ring.difference(box(48, 0, 100, 100)), ring.intersection(box(48, -5, 80, 27.5)),
-                        ring.intersection(box(48, 72.5, 80, 105))]), 80
+    """The O, narrower and open on the right."""
+    ring = shape(ellipse(46, 50, 46, 51.5, .62), ellipse(47, 50, 14, 28, .62))
+    return ring.difference(box(47, 37, 100, 63)), 91
 
 
 def word(*items):
