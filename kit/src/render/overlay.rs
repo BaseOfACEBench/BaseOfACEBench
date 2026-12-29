@@ -106,8 +106,72 @@ fn disc(mask: u64) -> String {
     }
 }
 
-/// The button that is part of each stick, its short name, and where its two bytes are in an input mask.
-const STICKS: [(&str, &str, u32, u32); 2] = [("l3", "LS", 48, 56), ("r3", "RS", 32, 40)];
+/// An analog stick, and where its two bytes are in an input mask.
+struct Stick {
+    /// The button that it is part of. On the Nintendo 64 it is none, and has a name of its own.
+    button: &'static str,
+    label: &'static str,
+    across: u32,
+    down: u32,
+    /// Whether it counts from the middle, with up as positive. Others count from the top left.
+    centred: bool,
+}
+const STICKS: [Stick; 4] = [
+    Stick { button: "l3", label: "LS", across: 48, down: 56, centred: false },
+    Stick { button: "r3", label: "RS", across: 32, down: 40, centred: false },
+    Stick { button: "stick", label: "", across: 32, down: 40, centred: true },
+    Stick { button: "p2 stick", label: "2:", across: 48, down: 56, centred: true },
+];
+
+impl Stick {
+    fn of(button: &str) -> Option<&'static Stick> {
+        STICKS.iter().find(|s| s.button == button)
+    }
+    fn moved(&self, mask: u64) -> bool {
+        (mask >> self.across | mask >> self.down) & 0xFF != 0
+    }
+    /// Across and down, from 0 to 255.
+    fn place(&self, mask: u64) -> (usize, usize) {
+        let [across, down] = [self.across, self.down].map(|shift| ((mask >> shift & 0xFF) ^ 0x80) as usize);
+        (across, if self.centred { 255 - down } else { down })
+    }
+    /// As the game counts.
+    fn text(&self, mask: u64) -> String {
+        let [across, down] = [self.across, self.down].map(|shift| (mask >> shift) as i8);
+        let from = if self.centred { 0 } else { 128 };
+        format!("{}{},{}", self.label, i32::from(across) + from, i32::from(down) + from)
+    }
+}
+
+const NINTENDO_64: [Button; 15] = [
+    ("right", Rect, [88, 48, 36, 36], "▶", "▶"), ("left", Rect, [16, 48, 36, 36], "◀", "◀"),
+    ("up", Rect, [52, 12, 36, 36], "▲", "▲"), ("down", Rect, [52, 84, 36, 36], "▼", "▼"),
+    ("a", Round, [318, 102, 40, 40], "A", "A"), ("b", Round, [280, 66, 40, 40], "B", "B"), ("z", Pill, [177, 36, 56, 20], "Z", "Z"),
+    ("start", Pill, [177, 124, 56, 20], "STA", "S"), ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
+    ("c up", Round, [354, 8, 28, 28], "▲", "C▲"), ("c left", Round, [326, 34, 28, 28], "◀", "C◀"),
+    ("c right", Round, [382, 34, 28, 28], "▶", "C▶"), ("c down", Round, [354, 60, 28, 28], "▼", "C▼"),
+    ("stick", Round, [180, 64, 50, 50], "", ""),
+];
+macro_rules! nintendo_64_pair {
+    ($($player:literal $number:literal $left:expr;)*) => { [$(
+        (concat!($player, "right"), Rect, [$left + 44, 42, 22, 22], "▶", concat!($number, "▶")),
+        (concat!($player, "left"), Rect, [$left, 42, 22, 22], "◀", concat!($number, "◀")),
+        (concat!($player, "up"), Rect, [$left + 22, 20, 22, 22], "▲", concat!($number, "▲")),
+        (concat!($player, "down"), Rect, [$left + 22, 64, 22, 22], "▼", concat!($number, "▼")),
+        (concat!($player, "a"), Round, [$left + 154, 98, 30, 30], "A", concat!($number, "A")),
+        (concat!($player, "b"), Round, [$left + 124, 78, 30, 30], "B", concat!($number, "B")),
+        (concat!($player, "z"), Pill, [$left + 34, 98, 30, 16], "Z", concat!($number, "Z")),
+        (concat!($player, "start"), Pill, [$left + 74, 74, 44, 16], "STA", concat!($number, "S")),
+        (concat!($player, "l"), Pill, [$left, 98, 30, 16], "L", concat!($number, "L")),
+        (concat!($player, "r"), Pill, [$left + 68, 98, 30, 16], "R", concat!($number, "R")),
+        (concat!($player, "c up"), Round, [$left + 146, 18, 20, 20], "▲", concat!($number, "C▲")),
+        (concat!($player, "c left"), Round, [$left + 126, 38, 20, 20], "◀", concat!($number, "C◀")),
+        (concat!($player, "c right"), Round, [$left + 166, 38, 20, 20], "▶", concat!($number, "C▶")),
+        (concat!($player, "c down"), Round, [$left + 146, 58, 20, 20], "▼", concat!($number, "C▼")),
+        (concat!($player, "stick"), Round, [$left + 74, 22, 44, 44], "", ""),
+    )*] };
+}
+const NINTENDO_64_PAIR: [Button; 30] = nintendo_64_pair! { "" "" 0; "p2 " "2:" 224; };
 
 /// Two pads, for games where the second player takes part.
 const NES_PAIR: [Button; 16] = [
@@ -273,7 +337,8 @@ impl<'a> Overlay<'a> {
             Picture::load(&if path.exists() { path } else { folder.join("default.png") })
         }).transpose()?;
         let second = (0..).zip(game.buttons).filter(|(_, b)| b.starts_with("p2 ")).fold(0, |all, (i, _)| all | 1 << i);
-        let two = inputs.iter().any(|mask| mask & second != 0);
+        let stick = if game.system == "n64" { 0xFFFF << 48 } else { 0 }; // The second player's.
+        let two = inputs.iter().any(|mask| mask & (second | stick) != 0);
         let more = (0..).zip(game.buttons).filter(|(_, b)| ["p3 ", "p4 ", "p5 "].iter().any(|p| b.starts_with(p))).fold(0, |all, (i, _)| all | 1 << i);
         let five = inputs.iter().any(|mask| mask & more != 0);
         let one = CROSS.iter().chain(match game.system {
@@ -291,12 +356,18 @@ impl<'a> Overlay<'a> {
             (true, "wonderswan" | "wsc") => WONDERSWAN_UPRIGHT.iter().collect(),
             (_, "pce" | "tg16" | "sgx") if five => PC_ENGINE_FIVE.iter().collect(),
             (true, "pce" | "tg16" | "sgx") => PC_ENGINE_PAIR.iter().collect(),
+            (false, "n64") => NINTENDO_64.iter().collect(),
+            (true, "n64") => NINTENDO_64_PAIR.iter().collect(),
             (true, "sms") => MASTER_SYSTEM_PAIR.iter().collect(),
             (true, "snes") => SNES_PAIR.iter().collect(),
             (true, _) => NES_PAIR.iter().collect(),
             _ => one.collect(),
         };
-        let buttons = all.into_iter().filter_map(|b| Some((1 << game.buttons.iter().position(|n| *n == b.0)?, *b))).collect();
+        let buttons = all.into_iter().filter_map(|b| {
+            let bit = game.buttons.iter().position(|n| *n == b.0).map(|i| 1 << i);
+            // A stick that is no button has no bit.
+            Some((bit.or_else(|| Stick::of(b.0).map(|_| 0))?, *b))
+        }).collect();
         let mut overlay = Self {
             fonts: Fonts::load(Path::new(&folder))?, brand, payload, inputs, subtitles, heading: vec![], buttons,
             history: vec![], status_lines: HashMap::new(),
@@ -481,10 +552,11 @@ impl<'a> Overlay<'a> {
                 let (x, y) = (PAD + x + across * (w - 6) / 255, TOP + y + down.min(191) * (h - 6) / 191);
                 canvas.rounded_rectangle((x, y), (x + 7, y + 7), 3, BG);
             }
-            if let Some((_, _, across, down)) = STICKS.iter().find(|s| s.0 == name) {
-                let place = |shift: u32| ((mask >> shift & 0xFF) ^ 0x80) as usize * (w - 12) / 255;
-                let (x, y) = (PAD + x + place(*across), TOP + y + place(*down));
-                canvas.rounded_rectangle((x, y), (x + 13, y + 13), 6, if mask & bit != 0 { BG } else { DIM });
+            if let Some(stick) = Stick::of(name) {
+                let (across, down) = stick.place(mask);
+                let (x, y) = (PAD + x + across * (w - 12) / 255, TOP + y + down * (h - 12) / 255);
+                let color = if mask & bit != 0 { BG } else if bit == 0 && stick.moved(mask) { PRESSED } else { DIM };
+                canvas.rounded_rectangle((x, y), (x + 13, y + 13), 6, color);
             }
             let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
             let label = if name == CLOSE && mask & bit != 0 { format!("DISC {}", disc(mask)) } else { label.into() };
@@ -527,8 +599,8 @@ impl<'a> Overlay<'a> {
                 canvas.text(&self.fonts, (PAD, y), "nothing", font, color, Anchor::Left);
             }
             // Longer names don't fit in columns.
-            let sticks = self.buttons.iter().any(|(_, button)| button.0 == STICKS[0].0);
-            let listed = sticks || self.buttons.len() == PC_ENGINE_FIVE.len();
+            let sticks: Vec<&Stick> = self.buttons.iter().filter_map(|(_, button)| Stick::of(button.0)).collect();
+            let listed = !sticks.is_empty() || self.buttons.len() == PC_ENGINE_FIVE.len();
             let mut names = vec![];
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
                 if listed {
@@ -537,10 +609,7 @@ impl<'a> Overlay<'a> {
                     canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);
                 }
             }
-            for (_, name, across, down) in STICKS.iter().filter(|s| sticks && (mask >> s.2 | mask >> s.3) & 0xFF != 0) {
-                let place = |shift: &u32| (mask >> shift & 0xFF) ^ 0x80;
-                names.push(format!("{name}{},{}", place(across), place(down)));
-            }
+            names.extend(sticks.iter().filter(|s| s.moved(mask)).map(|s| s.text(mask)));
             let mut x = 0;
             for (i, name) in names.iter().enumerate() {
                 let width = name.chars().count() * 10 + 8;

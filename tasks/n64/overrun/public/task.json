@@ -1,0 +1,11 @@
+{
+  "id": "n64/overrun",
+  "title": "Overrun",
+  "system": "n64",
+  "core": "Ares64",
+  "console": "N64_US",
+  "rom": {"file": "game.z64", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x80201000",
+  "max_frames": 36000
+}

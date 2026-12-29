@@ -15,6 +15,11 @@ let
     inherit hash;
   };
 
+  pif = region: hash: pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/TASEmulators/BizHawk/${version}/src/BizHawk.Emulation.Cores/Resources/pif.${region}.rom.zst";
+    inherit hash;
+  };
+
   libs = pkgs.symlinkJoin {
     name = "bizhawk-libs";
     paths = map lib.getLib (with pkgs; [
@@ -62,6 +67,14 @@ in
   melonds = pkgs.runCommand "bizhawk-melonds-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
     install -Dm755 ${release}/dll/libwaterboxhost.so $out/lib/libwaterboxhost.so
     zstd -dq ${release}/dll/melonDS.wbx.zst -o $out/lib/melonDS.wbx
+  '';
+
+  # What the Nintendo 64 runs first, before the game: the program in its PIF chip. BizHawk has these in a .NET
+  # assembly, so they come from its source.
+  pif = pkgs.runCommand "bizhawk-pif-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
+    mkdir $out
+    zstd -dq ${pif "ntsc" "sha256-rq46X8fpCpvKhUgIEjK0LCavuUOZseIJq5swYTQGjEI="} -o $out/pif.ntsc.rom
+    zstd -dq ${pif "pal" "sha256-erMJygiw+RJ0gNRktAVnuvuuMuGh8vor67a/hF17alA="} -o $out/pif.pal.rom
   '';
 
   # The MD5s of the PC Engine games that get save memory. BizHawk gives other games none.

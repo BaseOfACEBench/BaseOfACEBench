@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 
 use crate::bk2::Bios;
-use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, pce::PcEngine, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes, wonderswan::WonderSwan};
+use crate::emulator::{Emulator, genesis::Genesis, melonds::NintendoDs, mgba::GameBoyAdvance, n64::Nintendo64, pce::PcEngine, psx::PlayStation, quicknes::Nes, sameboy::GameBoy, snes::Snes, wonderswan::WonderSwan};
 use crate::payloads::{self, Expect, Maker};
 
 pub struct System {
@@ -18,7 +18,7 @@ pub struct System {
     pub payload_size: usize,
 }
 
-pub static SYSTEMS: [System; 10] = [
+pub static SYSTEMS: [System; 11] = [
     System {
         name: "gameboy", consoles: &["DMG_B", "CGB_E"], payload: payloads::sm83, expect: payloads::expect_sm83,
         ram: &[(0x8000, 0x10000)], align: 1, payload_size: 64,
@@ -30,6 +30,11 @@ pub static SYSTEMS: [System; 10] = [
     System {
         name: "genesis", consoles: &["MD1_US"], payload: payloads::m68k, expect: payloads::expect_m68k,
         ram: &[(0xFF_0000, 0x100_0000)], align: 2, payload_size: 256,
+    },
+    // RAM with the Expansion Pak, by its usual, cached addresses.
+    System {
+        name: "n64", consoles: &["N64_US", "N64_JP", "N64_EU"], payload: payloads::vr4300, expect: payloads::expect_vr4300,
+        ram: &[(0x8000_0000, 0x8080_0000)], align: 4, payload_size: 256,
     },
     // Either processor can run a payload. The ARM9's instruction memory (ITCM), main RAM, and the RAM
     // that the ARM7 usually has for itself.
@@ -78,6 +83,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
     Ok(match console {
         "AGB" => Box::new(GameBoyAdvance::new(rom, bios.context("this console needs a BIOS")?.files)?),
         "MD1_US" | "SMS_US" | "SMS_JP" | "SMS_EU" | "GG_US" | "GG_JP" => Box::new(Genesis::new(rom, console)?),
+        "N64_US" | "N64_JP" | "N64_EU" => Box::new(Nintendo64::new(rom, console)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
         "SNES_US" => Box::new(Snes::new(rom)?),

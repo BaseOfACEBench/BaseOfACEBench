@@ -13,6 +13,7 @@ MIN_CHAPTER, MIN_CHAPTERS = 10, 3  # YouTube ignores all chapters otherwise.
 PLATFORMS = {"gameboy": ("Game Boy", "Game Boy"), "gba": ("GBA", "Game Boy Advance"),
              "gbc": ("GBC", "Game Boy Color"),
              "genesis": ("Genesis", "Sega Genesis"), "nds": ("DS", "Nintendo DS"),
+             "n64": ("N64", "Nintendo 64"),
              "nes": ("NES", "Nintendo Entertainment System"),
              "pce": ("PC Engine", "PC Engine"), "tg16": ("TG-16", "TurboGrafx-16"),
              "sgx": ("SuperGrafx", "PC Engine SuperGrafx"),

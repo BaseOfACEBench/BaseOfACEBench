@@ -40,6 +40,15 @@ let
     }}/lib/turbo.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so ${bizhawk.pceGames}/save-memory.txt $out/lib/
   '';
 
+  # BizHawk's Ares64, able to report what the Nintendo 64's processor does.
+  ares64 = pkgs.runCommand "bizhawk-ares64" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./ares64.nix {
+      inherit pkgs;
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/ares64_interpreter.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so ${bizhawk.pif}/pif.*.rom $out/lib/
+  '';
+
   # BizHawk's Genesis Plus GX, able to report what the Z80 does, for the Master System and Game Gear.
   gpgx-z80 = pkgs.runCommand "bizhawk-gpgx-z80" { } ''
     mkdir -p $out/lib
@@ -69,6 +78,7 @@ let
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_NYMASHOCK = "${nymashock}/lib";
     ACEKIT_TURBONYMA = "${turbonyma}/lib";
+    ACEKIT_ARES64 = "${ares64}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
     ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
   };
@@ -280,6 +290,29 @@ let
     chmod +x $out/solve
   '';
 
+  mipsBigBinutils = pkgs.pkgsCross.mips-linux-gnu.buildPackages.binutils-unwrapped;
+
+  # Every Nintendo 64 cartridge starts with boot code. This is libdragon's open one (public domain).
+  libdragonBoot = pkgs.fetchurl {
+    url = "https://raw.githubusercontent.com/DragonMinded/libdragon/39d0d6096130836a65710da6730290701d060272/boot/bin/ipl3_compat.z64";
+    hash = "sha256-VjLggVrfAH/BWJ86jgUkS17/IdNiS0Zt+j4oE4wRIYg=";
+  };
+
+  overrun-n64 = pkgs.runCommand "task-n64-overrun"
+    { nativeBuildInputs = [ mipsBigBinutils pkgs.python3 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/n64/build.sh} ${../tasks/n64/overrun/private/overrun.s} ${libdragonBoot} $out/game.z64 $private/game.sym
+      ${addHash} ${../tasks/n64/overrun/public/task.json} $out/game.z64 > $out/task.json
+    '';
+
+  overrun-n64-solution = pkgs.runCommand "solution-n64-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/n64/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-n64.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
   overrun-nes = pkgs.runCommand "task-nes-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -404,13 +437,14 @@ let
   '';
 in
 {
-  inherit bizhawk mesen turbonyma kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils;
+  inherit bizhawk mesen turbonyma ares64 kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils mipsBigBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
     gbc-bios = { task = overrun-gbc-bios; solution = overrun-gbc-bios-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
+    n64 = { task = overrun-n64; solution = overrun-n64-solution; };
     nds = { task = overrun-nds; solution = overrun-nds-solution; };
     nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };

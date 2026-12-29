@@ -107,6 +107,7 @@ pub fn compose(video: &Sidecar, options: &Options) -> Result<(String, String)> {
         "gbc" => "GBC",
         "genesis" => "Genesis",
         "gg" => "Game Gear",
+        "n64" => "N64",
         "nds" => "DS",
         "nes" => "NES",
         "pce" => "PC Engine",

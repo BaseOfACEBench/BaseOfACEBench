@@ -35,6 +35,8 @@ enum Axis {
     /// An analog stick: 8 bits of the input mask, from this one. They are the distance from the middle, so
     /// that a mask of 0 leaves the stick alone: 128 is 0, and 255 is 127, and 127 is 255.
     Stick(u32),
+    /// The same, but BizHawk writes the distance: -128 to 127.
+    SignedStick(u32),
     /// The number of the disc that Close Tray puts in, or -1 for none: 8 bits of the input mask, from this one.
     Disc(u32),
     /// 8 bits of the input mask, from this one: its limit, and what BizHawk writes without a touch.
@@ -190,6 +192,42 @@ const PC_ENGINE: Console = Console {
     names: &[],
 };
 
+macro_rules! nintendo_64_group {
+    ($($player:literal)*) => { &[&[("reset", 'r'), ("power", 'P')], $(&[
+        // The first four push the stick all the way. Its axes can do the same, so these can't be used.
+        (concat!($player, "stick up"), 'U'), (concat!($player, "stick down"), 'D'), (concat!($player, "stick left"), 'L'),
+        (concat!($player, "stick right"), 'R'), (concat!($player, "up"), 'U'), (concat!($player, "down"), 'D'),
+        (concat!($player, "left"), 'L'), (concat!($player, "right"), 'R'), (concat!($player, "start"), 'S'),
+        (concat!($player, "z"), 'Z'), (concat!($player, "b"), 'B'), (concat!($player, "a"), 'A'),
+        (concat!($player, "c up"), 'u'), (concat!($player, "c down"), 'd'), (concat!($player, "c left"), 'l'),
+        (concat!($player, "c right"), 'r'), (concat!($player, "l"), 'l'), (concat!($player, "r"), 'r'),
+    ]),*] };
+}
+/// With the Expansion Pak and two pads, the first with an empty Controller Pak.
+const NINTENDO_64: Console = Console {
+    name: "N64_US",
+    platform: "N64",
+    core: "Ares64",
+    // The first 16 are in the order of the number that games get from a pad, where bits 6 and 7 are no buttons.
+    // The second pad's follow without that gap. Bits 32-63 are the sticks.
+    buttons: &["c right", "c left", "c down", "c up", "r", "l", "reset", "power", "right", "left", "down", "up", "start", "z",
+        "b", "a", "p2 c right", "p2 c left", "p2 c down", "p2 c up", "p2 r", "p2 l", "p2 right", "p2 left", "p2 down", "p2 up",
+        "p2 start", "p2 z", "p2 b", "p2 a"],
+    groups: nintendo_64_group!("" "p2 "),
+    sync_type: "BizHawk.Emulation.Cores.Consoles.Nintendo.Ares64.Ares64+Ares64SyncSettings, BizHawk.Emulation.Cores",
+    axes: &[(1, "P1 X Axis", Axis::SignedStick(32)), (1, "P1 Y Axis", Axis::SignedStick(40)),
+        (2, "P2 X Axis", Axis::SignedStick(48)), (2, "P2 Y Axis", Axis::SignedStick(56))],
+    ignored: &[],
+    required: &["CPUEmulation", "P2Controller"],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[("up", "DPad U"), ("down", "DPad D"), ("left", "DPad L"), ("right", "DPad R"), ("stick up", "A Up"),
+        ("stick down", "A Down"), ("stick left", "A Left"), ("stick right", "A Right"), ("p2 up", "P2 DPad U"),
+        ("p2 down", "P2 DPad D"), ("p2 left", "P2 DPad L"), ("p2 right", "P2 DPad R"), ("p2 stick up", "P2 A Up"),
+        ("p2 stick down", "P2 A Down"), ("p2 stick left", "P2 A Left"), ("p2 stick right", "P2 A Right")],
+};
+
 /// With a DualShock and a blank memory card.
 const PLAYSTATION: Console = Console {
     name: "PSX_US",
@@ -216,7 +254,7 @@ const PLAYSTATION: Console = Console {
         ("r3", "Right Stick, Button")],
 };
 
-pub static CONSOLES: [Console; 20] = [
+pub static CONSOLES: [Console; 23] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -276,6 +314,10 @@ pub static CONSOLES: [Console; 20] = [
         needs_bios: false,
         names: &[],
     },
+    // The first two only differ in name.
+    NINTENDO_64,
+    Console { name: "N64_JP", ..NINTENDO_64 },
+    Console { name: "N64_EU", ..NINTENDO_64 },
     // The North American console only differs from the Japanese one in a bit that the core doesn't have.
     Console { name: "TG16", ..PC_ENGINE },
     PC_ENGINE,
@@ -434,6 +476,10 @@ impl Console {
                 "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
+            // The version of the core that emulates the CPU's caches, and a second pad.
+            "N64_US" | "N64_JP" | "N64_EU" => json!({
+                "InitialTime": "2010-01-01T00:00:00", "UseRealTime": false, "CPUEmulation": 0, "IPLVersion": 0,
+                "P1Controller": 2, "P2Controller": 1, "P3Controller": 0, "P4Controller": 0}),
             // Nothing here differs from BizHawk's defaults, which psx.rs and pce.rs have too.
             "PSX_US" | "PSX_JP" | "PSX_EU" | "TG16" | "PCE" | "SGX" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
@@ -488,6 +534,10 @@ impl Console {
                         line += &format!("{:5},", (mask >> shift) as i8);
                         continue;
                     }
+                    Axis::SignedStick(shift) => {
+                        line += &format!("{:5},", (mask >> shift) as i8);
+                        continue;
+                    }
                     Axis::Stick(shift) => (mask >> shift & 0xFF) ^ 0x80,
                     Axis::Touch(shift, _, _) if self.touches(mask) => mask >> shift & 0xFF,
                     Axis::Touch(_, _, value) => value.into(),
@@ -510,6 +560,11 @@ impl Console {
                 let digits = text.trim_start_matches(' ');
                 if let (Axis::Disc(shift), "-1") = (axis, digits) {
                     mask |= 0xFF << shift;
+                    continue;
+                }
+                if let Axis::SignedStick(shift) = axis {
+                    let value: i8 = digits.parse().ok().filter(|v: &i8| v.to_string() == digits)?;
+                    mask |= u64::from(value as u8) << shift;
                     continue;
                 }
                 let value: u64 = digits.parse().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))?;

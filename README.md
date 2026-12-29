@@ -27,7 +27,7 @@ without any. Finished solves are in [their own repo](https://github.com/BaseOfAC
 | `nixosModules.agent` | Base system shared by every console's image |
 | `checks.x86_64-linux.*` | Task self-tests, answer-leak check and VM boot test |
 
-`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `nds`, `nes`, `pce` (PC Engine, and also for
+`<console>` is `gameboy` (also for Game Boy Color), `gba`, `genesis`, `n64`, `nds`, `nes`, `pce` (PC Engine, and also for
 TurboGrafx-16 and SuperGrafx), `psx`, `sms` (Master System, and also
 for Game Gear), `snes` or `wonderswan` (also for WonderSwan Color).
 
@@ -48,7 +48,8 @@ nix run .#grader -- grade <task directory> <submission>
 - [Rendering videos](docs/rendering.md)
 - [Publishing to YouTube](docs/publishing.md)
 - Consoles: [Game Boy and Game Boy Color](docs/systems/gameboy.md), [Game Boy Advance](docs/systems/gba.md),
-  [Genesis](docs/systems/genesis.md), [Master System and Game Gear](docs/systems/sms.md), [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md),
+  [Genesis](docs/systems/genesis.md), [Master System and Game Gear](docs/systems/sms.md), [Nintendo 64](docs/systems/n64.md),
+  [Nintendo DS](docs/systems/nds.md), [NES](docs/systems/nes.md),
   [PC Engine, TurboGrafx-16 and SuperGrafx](docs/systems/pce.md), [PlayStation](docs/systems/psx.md), [SNES](docs/systems/snes.md),
   [WonderSwan and WonderSwan Color](docs/systems/wonderswan.md),
   [adding a console](docs/systems/README.md)
@@ -65,6 +66,8 @@ nix run .#grader -- grade <task directory> <submission>
 
 `nix/gpgx-z80.patch` changes Genesis Plus GX, so it is under
 [that project's license](LICENSES/Genesis-Plus-GX.txt), which doesn't allow commercial use.
+
+`nix/ares64-hooks.patch` changes ares, so it is under [that project's license](LICENSES/ares.txt).
 
 The emulators and other tools that Nix downloads have their own licenses.
 

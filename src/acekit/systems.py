@@ -6,6 +6,7 @@ from typing import Callable
 from . import _native, payloads
 from .genesis import Genesis
 from .mgba import GameBoyAdvance
+from .n64 import Nintendo64
 from .nds import NintendoDS
 from .nes import Nes
 from .pce import PcEngine
@@ -31,6 +32,7 @@ _TYPES = {
     "gameboy": (GameBoy, lambda rom, bios, console: GameBoy(rom, console, bios), payloads.sm83),
     "gba": (GameBoyAdvance, lambda rom, bios, console: GameBoyAdvance(rom, bios), payloads.arm),
     "genesis": (Genesis, lambda rom, bios, console: Genesis(rom), payloads.m68k),
+    "n64": (Nintendo64, lambda rom, bios, console: Nintendo64(rom, console), payloads.vr4300),
     "nds": (NintendoDS, lambda rom, bios, console, **more: NintendoDS(rom, bios, **more), payloads.arm),
     "nes": (Nes, lambda rom, bios, console: Nes(rom), payloads.mos6502),
     "pce": (PcEngine, lambda rom, bios, console: PcEngine(rom, console), payloads.huc6280),

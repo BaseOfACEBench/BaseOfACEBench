@@ -44,7 +44,7 @@ here looks it up for you.
 A PlayStation game is a .cue file, and the other files that belong to it go in `files`. It needs a BIOS of
 512 KiB. See [its page](systems/psx.md#for-task-authors).
 
-Use `null` for `bios` on the Game Gear, Genesis, Master System, NES, PC Engine, SNES and WonderSwan, which start without one.
+Use `null` for `bios` on the Game Gear, Genesis, Master System, NES, Nintendo 64, PC Engine, SNES and WonderSwan, which start without one.
 
 The Game Boy and Game Boy Color can use the replacement built into BizHawk (`null`) or your own boot
 ROM: 256 bytes for `DMG_B`, 2304 for `CGB_E`. Prefer the original if you have it. It takes a different time to start

@@ -4,6 +4,7 @@ import re
 import zipfile
 
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
+from acekit.n64 import pads
 from acekit.nds import touch
 from acekit.psx import OPEN_TRAY, insert, sticks
 
@@ -68,7 +69,7 @@ for console, c in CONSOLES.items():
         return edit(good, "Input Log.txt", lambda t: t.replace(old, new, 1))
 
     swan = c.platform == "WSWAN"
-    up, down = ("P1 X1", "P1 X2") if swan else (c.player + ("D-Pad " if c.platform == "PSX" else "") + name for name in ("Up", "Down"))
+    up, down = ("P1 X1", "P1 X2") if swan else ("P1 DPad U", "P1 DPad D") if c.platform == "N64" else (c.player + ("D-Pad " if c.platform == "PSX" else "") + name for name in ("Up", "Down"))
     bad = {
         "savestate": header("", "StartsFromSavestate True\n"),
         "save RAM": header("", "StartsFromSaveRam true\n"),
@@ -177,6 +178,26 @@ for console, c in CONSOLES.items():
         with zipfile.ZipFile(io.BytesIO(good)) as movie:
             line = "|P..|......|......|" if c.platform == "SMS" else "|P.|.......|"
             assert f"\n{line}\n" in movie.read("Input Log.txt").decode()
+    elif c.platform == "N64":
+        bad |= {
+            "recompiler": sync(CPUEmulation=1),
+            "CPU not stated": edit(good, "SyncSettings.json", lambda t: t.replace('"CPUEmulation": 0, ', "")),
+            "no second pad": sync(P2Controller=0),
+            "digital stick": log("    0,    0,....", "    0,    0,U..."),
+            "stick too far": log("    0,", "  128,"),
+            "stick too far left": log("    0,", " -129,"),
+            "odd number": log("    0,", "   +0,"),
+        }
+        # Every place of every stick is its own input. Buttons are the number that games get.
+        places = [pads(n & 0xFF3F, n, -1 - n, 0, -1 - n, n) for n in range(-128, 128)] + [pads(0x8001, buttons2=0x4002)]
+        assert pads() == 0 and len(set(places)) == 257
+        buf = io.BytesIO()
+        write_movie(buf, places, ROM, console, bios)
+        assert read_movie(buf.getvalue(), ROM, console, 1000, bios) == places
+        with zipfile.ZipFile(buf) as movie:
+            lines = movie.read("Input Log.txt").decode().split("\n")
+        assert f"|..|    0,    0,{'.' * 11}A...r..|    0,    0,{'.' * 10}B...l...|" in lines, lines[-3:]
+        assert any(line.startswith("|..| -128,  127,") for line in lines)
     elif c.core == "TurboNyma":
         bad |= {
             "core setting": sync(MednafenValues={"pce.forcesgx": "1"}),

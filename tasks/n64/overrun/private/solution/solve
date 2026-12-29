@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import struct
+import sys
+
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
+from acekit.n64 import pads
+
+START, Z = 0x1000, 0x2000
+PAYLOAD_ADDR, COMBO, COMBO_LEN, WAIT_FRAME = 0x80280000, 0xA0200100, 64, @wait_frame@
+
+# Bootstrapper: read one byte per frame from the stick, then jump to it. It writes straight to memory,
+# without the data cache, as the CPU gets its instructions from there. There was no code in that place
+# before, so the instruction cache can't have anything old from it.
+loader = struct.pack(
+    ">11I",
+    0x3C100000 | (PAYLOAD_ADDR | 0xA0000000) >> 16,  # lui s0, PAYLOAD_ADDR without the caches
+    0x3C110000 | WAIT_FRAME >> 16,                # lui s1, wait_frame
+    0x36310000 | WAIT_FRAME & 0xFFFF,             # ori s1, s1, wait_frame
+    0x0220F809,                                   # loop: jalr s1
+    0,                                            # nop
+    0xA2020000,                                   # sb v0, 0(s0)
+    0x26100001,                                   # addiu s0, s0, 1
+    0x320800FF,                                   # andi t0, s0, 0xFF
+    0x1500FFFA,                                   # bnez t0, loop
+    0x3C080000 | PAYLOAD_ADDR >> 16,              # lui t0, PAYLOAD_ADDR (runs before the branch)
+    0x01000008)                                   # jr t0
+overflow = loader.ljust(COMBO_LEN, b"\0") + struct.pack(">I", COMBO)
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+with open("/task/game.z64", "rb") as f:
+    rom = f.read()
+# A byte is how far the stick is to the right.
+data = overflow + payload
+inputs = [0] * 200 + [pads(START)] + [pads(x=b - 256 if b > 127 else b) for b in data]
+inputs.insert(201 + len(overflow), pads(Z))
+write_movie(sys.argv[2], inputs, rom, "N64_US", subtitles=[
+    (200, 1 + len(overflow), ACE_START),
+    (len(inputs) - len(payload), len(payload), PAYLOAD_ENTRY),
+])

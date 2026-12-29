@@ -11,6 +11,7 @@ pub fn platform(system: &str) -> (&'static str, &'static str) {
         "sgx" => ("SuperGrafx", "PC Engine SuperGrafx"),
         "psx" => ("PS1", "PlayStation"),
         "snes" => ("SNES", "Super Nintendo Entertainment System"),
+        "n64" => ("N64", "Nintendo 64"),
         "nds" => ("DS", "Nintendo DS"),
         "sms" => ("Master System", "Sega Master System"),
         "gg" => ("Game Gear", "Sega Game Gear"),

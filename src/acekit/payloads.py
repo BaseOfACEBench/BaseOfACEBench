@@ -50,6 +50,14 @@ def mips(size, payload_addr, result_addr):
     return Payload(*_native.payload("psx", size, payload_addr, result_addr))
 
 
+def vr4300(size, payload_addr, result_addr):
+    """The same for the Nintendo 64. Its code only works at `payload_addr`.
+
+    The CPU caches code and data apart from each other, so code that was just written may not be what it runs.
+    """
+    return Payload(*_native.payload("n64", size, payload_addr, result_addr))
+
+
 def v30mz(size, payload_addr, result_addr):
     """The same for the WonderSwan. Its code only works at `payload_addr`, with any segment registers."""
     return Payload(*_native.payload("wonderswan", size, payload_addr, result_addr))
@@ -62,6 +70,6 @@ def z80(size, payload_addr, result_addr):
 
 def trials(make, size, payload_addr, result_addr):
     """Payloads as the grader makes them: together they use every byte value, if they can."""
-    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", huc6280: "pce", mips: "psx", wdc65816: "snes",
+    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", huc6280: "pce", mips: "psx", vr4300: "n64", wdc65816: "snes",
               v30mz: "wonderswan", z80: "sms"}[make]
     return [Payload(*made) for made in _native.trials(system, size, payload_addr, result_addr)]

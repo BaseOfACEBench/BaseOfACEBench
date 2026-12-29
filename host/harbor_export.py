@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 PLATFORMS = {"gameboy": "Game Boy", "gba": "Game Boy Advance", "genesis": "Sega Genesis",
-             "nds": "Nintendo DS", "nes": "NES", "pce": "PC Engine", "psx": "PlayStation", "sms": "Sega Master System",
+             "n64": "Nintendo 64", "nds": "Nintendo DS", "nes": "NES", "pce": "PC Engine", "psx": "PlayStation", "sms": "Sega Master System",
              "snes": "SNES", "wonderswan": "WonderSwan"}
 # Consoles that share a system with another.
 SHARED = {"CGB_E": "Game Boy Color", "WSC": "WonderSwan Color", "GG_US": "Sega Game Gear", "GG_JP": "Sega Game Gear",

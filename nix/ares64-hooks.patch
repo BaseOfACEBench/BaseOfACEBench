@@ -1,0 +1,181 @@
+diff --git a/waterbox/ares64/BizInterface.cpp b/waterbox/ares64/BizInterface.cpp
+index 7e600c9..5a855e7 100644
+--- a/waterbox/ares64/BizInterface.cpp
++++ b/waterbox/ares64/BizInterface.cpp
+@@ -942,3 +942,89 @@ ECL_EXPORT void GetRegisters(u64* buf)
+ 	buf[33] = ares::Nintendo64::cpu.ipu.hi.u64;
+ 	buf[34] = ares::Nintendo64::cpu.ipu.pc;
+ }
++
++namespace ares::Nintendo64
++{
++	extern void (*ace_exec)(u64 pc, u32 instruction);
++	extern void (*ace_write)(u32 address, u32 size);
++	extern u64 ace_clocks;
++}
++
++ECL_EXPORT void ace_set_hooks(void (*exec)(u64 pc, u32 instruction), void (*write)(u32 address, u32 size))
++{
++	ares::Nintendo64::ace_exec = exec;
++	ares::Nintendo64::ace_write = write;
++}
++
++ECL_EXPORT u64 ace_clock()
++{
++	return ares::Nintendo64::ace_clocks;
++}
++
++// Where a virtual address is in physical memory, or -1. Without exceptions, and without a change to the TLB's caches.
++static s64 AceTranslate(u64 vaddr, bool& cached)
++{
++	using Segment = ares::Nintendo64::CPU::Context::Segment;
++	auto& cpu = ares::Nintendo64::cpu;
++	cached = false;
++	switch (cpu.segment(vaddr))
++	{
++		case Segment::Cached: cached = true; return vaddr & 0x1fff'ffff;
++		case Segment::Direct: return vaddr & 0x1fff'ffff;
++		case Segment::Cached32: cached = true; return vaddr & 0xffff'ffff;
++		case Segment::Direct32: return vaddr & 0xffff'ffff;
++		case Segment::Mapped:
++			for (auto& entry : cpu.tlb.entry)
++			{
++				if (!entry.globals && entry.addressSpaceID != cpu.scc.tlb.addressSpaceID) continue;
++				if ((vaddr & entry.addressMaskHi) != entry.virtualAddress) continue;
++				if (vaddr >> 62 != entry.region) continue;
++				bool lo = vaddr & entry.addressSelect;
++				if (!entry.valid[lo]) return -1;
++				cached = entry.cacheAlgorithm[lo] != 2;
++				return u32(entry.physicalAddress[lo] + (vaddr & entry.addressMaskLo)) & cpu.context.physMask;
++			}
++			return -1;
++		default: return -1;
++	}
++}
++
++ECL_EXPORT s64 ace_translate(u64 vaddr)
++{
++	bool cached;
++	return AceTranslate(vaddr, cached);
++}
++
++// A byte of RAM as the CPU would run it (code) or load it (data) from this address, or -1 if there is no RAM.
++// Its caches can hold something else than RAM does.
++ECL_EXPORT s32 ace_peek(u64 vaddr, bool code)
++{
++	bool cached;
++	s64 address = AceTranslate(vaddr, cached);
++	auto& cpu = ares::Nintendo64::cpu;
++	auto& ram = ares::Nintendo64::rdram.ram;
++	if (address < 0 || address >= ram.size) return -1;
++	if (cached && code)
++	{
++		auto& line = cpu.icache.line(vaddr);
++		if (line.hit(address)) return GetByteFromWord(line.read(address), address);
++	}
++	if (cached && !code)
++	{
++		auto& line = cpu.dcache.lines[vaddr >> 4 & 0x1ff];
++		if (line.valid && line.tag == (address & ~0xfffu)) return line.bytes[(address & 15) ^ 3];
++	}
++	return ram.read<ares::Nintendo64::Byte>(address, nullptr);
++}
++
++// Change a byte of RAM, and of the data cache if that has it. The instruction cache keeps what it has.
++ECL_EXPORT void ace_poke(u32 address, u8 value)
++{
++	auto& ram = ares::Nintendo64::rdram.ram;
++	if (address >= ram.size) return;
++	ram.write<ares::Nintendo64::Byte>(address, value, nullptr);
++	for (auto& line : ares::Nintendo64::cpu.dcache.lines)
++	{
++		if (line.valid && line.tag == (address & ~0xfffu) && line.index == (address & 0xff0)) line.bytes[(address & 15) ^ 3] = value;
++	}
++}
+diff --git a/waterbox/ares64/ares/ares/ares/debug/debug.hpp b/waterbox/ares64/ares/ares/ares/debug/debug.hpp
+index b1d35ea..a0d9a00 100644
+--- a/waterbox/ares64/ares/ares/ares/debug/debug.hpp
++++ b/waterbox/ares64/ares/ares/ares/debug/debug.hpp
+@@ -36,4 +36,4 @@ extern Debug _debug;
+ 
+ }
+ 
+-#define debug(function, ...) if constexpr(1) ares::_debug.function(__VA_ARGS__)
++#define debug(function, ...) if constexpr(0) ares::_debug.function(__VA_ARGS__)
+diff --git a/waterbox/ares64/ares/ares/n64/cpu/cpu.cpp b/waterbox/ares64/ares/ares/n64/cpu/cpu.cpp
+index 0994f4a..1ecd0e3 100644
+--- a/waterbox/ares64/ares/ares/n64/cpu/cpu.cpp
++++ b/waterbox/ares64/ares/ares/n64/cpu/cpu.cpp
+@@ -4,6 +4,14 @@
+ namespace ares::Nintendo64 {
+ 
+ CPU cpu;
++
++// Before each instruction, with its virtual address and what the CPU fetched, which can come from its cache.
++void (*ace_exec)(u64 pc, u32 instruction);
++// Before each write that has a place to go, with the physical address and the size in bytes.
++void (*ace_write)(u32 address, u32 size);
++// Clocks since the core started, 187.5 million a second. Resetting doesn't change it.
++u64 ace_clocks;
++
+ #include "context.cpp"
+ #include "dcache.cpp"
+ #include "tlb.cpp"
+@@ -42,6 +50,7 @@ auto CPU::main() -> void {
+ auto CPU::synchronize() -> void {
+   auto clocks = Thread::clock;
+   Thread::clock = 0;
++  ace_clocks += clocks;
+ 
+    vi.clock -= clocks;
+    ai.clock -= clocks;
+@@ -117,6 +126,7 @@ auto CPU::instruction() -> void {
+   if constexpr(Accuracy::CPU::Interpreter) {
+     auto data = fetch(ipu.pc);
+     if (!data) return;
++    if(unlikely(ace_exec != nullptr)) ace_exec(ipu.pc, *data);
+     instructionPrologue(*data);
+     decoderEXECUTE();
+     instructionEpilogue();
+diff --git a/waterbox/ares64/ares/ares/n64/cpu/memory.cpp b/waterbox/ares64/ares/ares/n64/cpu/memory.cpp
+index e319d26..1b5b8ab 100644
+--- a/waterbox/ares64/ares/ares/n64/cpu/memory.cpp
++++ b/waterbox/ares64/ares/ares/n64/cpu/memory.cpp
+@@ -262,6 +262,7 @@ auto CPU::write(u64 vaddr0, u64 data, bool alignedError) -> bool {
+ 
+   GDB::server.reportMemWrite(vaddr0, Size);
+ 
++  auto report = [&](u32 address) { if(unlikely(ace_write != nullptr)) ace_write(address, Size); return address; };
+   switch(segment(vaddr)) {
+   case Context::Segment::Unused:
+     step(1 * 2);
+@@ -270,23 +271,23 @@ auto CPU::write(u64 vaddr0, u64 data, bool alignedError) -> bool {
+     return false;
+   case Context::Segment::Mapped:
+     if(auto match = tlb.store(vaddr)) {
+-      if(match.cache) return dcache.write<Size>(vaddr, match.address & context.physMask, data), true;
++      if(match.cache) return dcache.write<Size>(vaddr, report(match.address & context.physMask), data), true;
+       step(1 * 2);
+-      return busWrite<Size>(match.address & context.physMask, data), true;
++      return busWrite<Size>(report(match.address & context.physMask), data), true;
+     }
+     step(1 * 2);
+     addressException(vaddr0);
+     return false;
+   case Context::Segment::Cached:
+-    return dcache.write<Size>(vaddr, vaddr & 0x1fff'ffff, data), true;
++    return dcache.write<Size>(vaddr, report(vaddr & 0x1fff'ffff), data), true;
+   case Context::Segment::Cached32:
+-    return dcache.write<Size>(vaddr, vaddr & 0xffff'ffff, data), true;
++    return dcache.write<Size>(vaddr, report(vaddr & 0xffff'ffff), data), true;
+   case Context::Segment::Direct:
+     step(1 * 2);
+-    return busWrite<Size>(vaddr & 0x1fff'ffff, data), true;
++    return busWrite<Size>(report(vaddr & 0x1fff'ffff), data), true;
+   case Context::Segment::Direct32:
+     step(1 * 2);
+-    return busWrite<Size>(vaddr & 0xffff'ffff, data), true;
++    return busWrite<Size>(report(vaddr & 0xffff'ffff), data), true;
+   }
+ 
+   unreachable;

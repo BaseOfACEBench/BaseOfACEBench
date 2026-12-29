@@ -10,6 +10,7 @@ use flate2::{Compression, Crc, write::ZlibEncoder};
 pub mod genesis;
 pub mod melonds;
 pub mod mgba;
+pub mod n64;
 pub mod pce;
 pub mod psx;
 pub mod quicknes;

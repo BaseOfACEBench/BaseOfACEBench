@@ -25,6 +25,12 @@ let
       result = "0x02201000"; frames = 726; wrongAddr = "0x02200100"; docs = "nds.md";
       tools = [ "arm-none-eabi-as" "ndstool" ]; bizhawkArgs = "";
     };
+    # While the boot code copies the program, one frame takes 10 longer than others. The video shows it for as long.
+    n64 = {
+      slack = 3;
+      result = "0x80201000"; frames = 526; longer = 10; wrongAddr = "0x80280100"; docs = "n64.md"; tools = [ "mips-unknown-linux-gnu-as" ];
+      bizhawkArgs = "";
+    };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
     # Its frames have one line less than the video expects, which then leaves out some of them.
     pce = {
@@ -110,7 +116,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     # The grader and the video agree on when the payload ran.
     jq -e --slurpfile video solve.json '.trials[0].payload_seconds == $video[0].ace_seconds' results/report.json
     grep -q 'payload ran at' solve.txt
-    near "$(count solve.mp4)" $((${toString t.frames} + 120)) ${toString (t.slack or 1)}
+    near "$(count solve.mp4)" $((${toString t.frames} + 120 + ${toString (t.longer or 0)})) ${toString (t.slack or 1)}
     test "$(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 solve.mp4)" = aac
 
     jq -e '.result_correct and .ace_seconds > 0 and .marks.payload_entry > 0' solve.json
@@ -342,6 +348,21 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
       case $c in GG*) rom=${ace.tasks.gg.task}/game.gg;; *) rom=${ace.tasks.sms.task}/game.sms;; esac
       ${solverPython}/bin/python3 ${../tests/sms_regions.py} $rom $c movie.bk2 ours.txt
       ace-bizhawk-check $rom movie.bk2 0xC000 0x2000 120 > bizhawk.txt
+      cmp ours.txt bizhawk.txt
+    done
+    touch $out
+  '';
+  n64-library = pkgs.runCommand "check-n64-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_n64.py} ${ace.tasks.n64.task} ${checks.n64-overrun}/movie0.bk2 && touch $out
+  '';
+  # Random input on both pads, with Reset and Power. Memory must end up the same as in BizHawk. A console of 60 Hz and
+  # one of 50.
+  n64-consoles = pkgs.runCommand "check-n64-consoles" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    for c in N64_US N64_EU; do
+      cp --no-preserve=mode ${ace.tasks.n64.task}/game.z64 $c.z64
+      case $c in N64_EU) printf P | dd of=$c.z64 bs=1 seek=62 conv=notrunc;; esac
+      ${solverPython}/bin/python3 ${../tests/n64_consoles.py} $c.z64 $c movie.bk2 ours.txt
+      ace-bizhawk-check $c.z64 movie.bk2 0x80200000 0x240 120 > bizhawk.txt
       cmp ours.txt bizhawk.txt
     done
     touch $out

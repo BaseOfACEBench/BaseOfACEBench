@@ -27,6 +27,12 @@ for _, name in pairs(memory.getmemorydomainlist()) do
 		addr = addr % 0x200000
 		break
 	end
+	-- This bus too, and it knows nothing of the CPU's caches.
+	if name == "RDRAM" and emu.getsystemid() == "N64" then
+		domain = name
+		addr = addr % 0x20000000
+		break
+	end
 	-- This core has no bus to look at.
 	if name == "RAM" and emu.getsystemid() == "WSWAN" then
 		domain = name
