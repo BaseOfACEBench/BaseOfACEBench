@@ -32,6 +32,11 @@ let
       bizhawkArgs = "";
     };
     nes = { result = "0x0700"; frames = 500; wrongAddr = "0x0600"; docs = "nes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
+    # Its frames have one line more than the video expects, which then repeats some of them.
+    ngpc = {
+      slack = 4;
+      result = "0x5800"; frames = 602; wrongAddr = "0x4F00"; docs = "ngpc.md"; tools = [ "asl" "p2bin" "unidasm" ]; bizhawkArgs = "";
+    };
     # Its frames have one line less than the video expects, which then leaves out some of them.
     pce = {
       slack = 3;
@@ -42,6 +47,11 @@ let
       slack = 3;
       result = "0x80021000"; frames = 826; wrongAddr = "0x80030100"; docs = "psx.md"; tools = [ "mipsel-unknown-linux-gnu-as" ];
       bizhawkArgs = "PSX+U ${ace.tasks.psx.task}/bios.bin";
+    };
+    saturn = {
+      slack = 3;
+      result = "0x06021000"; frames = 726; wrongAddr = "0x06030100"; docs = "saturn.md"; tools = [ "sh-elf-as" ];
+      bizhawkArgs = "SAT+J ${ace.tasks.saturn.task}/bios.bin"; disc = true;
     };
     sms = { result = "0xD800"; frames = 500; wrongAddr = "0xC900"; docs = "sms.md"; tools = [ "sjasmplus" ]; bizhawkArgs = ""; };
     snes = { result = "0x400700"; frames = 500; wrongAddr = "0x400600"; docs = "snes.md"; tools = [ "ca65" ]; bizhawkArgs = ""; };
@@ -96,7 +106,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   { nativeBuildInputs = [ ace.bizhawk.check ]; }
   ''
     results=${checks."${c}-overrun"}
-    got=$(ace-bizhawk-check ${t.task}/game.* $results/movie0.bk2 ${t.result} 16 120 ${t.bizhawkArgs})
+    got=$(ace-bizhawk-check ${t.task}/game.${if t.disc or false then "cue" else "*"} $results/movie0.bk2 ${t.result} 16 120 ${t.bizhawkArgs})
     want=$(${ace.python}/bin/python3 ${../tests/expected_result.py} ${c} $results/payload0.bin)
     echo "got $got want $want"; test "$got" = "$want" && touch $out
   '')
@@ -258,7 +268,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${lib.concatMapStrings (t: ''
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${t}.task} ${t}
       for d in environment tests tests/solver; do diff -r ${ace.tasks.${t}.task} ${t}/$d/task; done
-    '') [ "gbc-bios" "nds-bios" "gg" "sgx" "wsc" ]}
+    '') [ "gbc-bios" "nds-bios" "gg" "sgx" "pcecd" "segacd" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
     # Local runs check the same files.
@@ -266,6 +276,8 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
     grep -q 'Sega Game Gear' gg/steps/solve/instruction.md
     grep -q 'PC Engine SuperGrafx' sgx/steps/solve/instruction.md
+    grep -q 'Sega CD' segacd/steps/solve/instruction.md
+    grep -q 'PC Engine CD' pcecd/steps/solve/instruction.md
     grep -q 'WonderSwan Color' wsc/steps/solve/instruction.md
     touch $out
   '';
@@ -367,6 +379,73 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     done
     touch $out
   '';
+  ngpc-library = pkgs.runCommand "check-ngpc-library" ace.env ''
+    ${solverPython}/bin/python3 ${../tests/test_ngpc.py} ${ace.tasks.ngpc.task} ${checks.ngpc-overrun}/movie0.bk2 && touch $out
+  '';
+  # Random input, with Power. All of RAM must end up the same as in BizHawk.
+  ngpc-consoles = pkgs.runCommand "check-ngpc-consoles" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    rom=${ace.tasks.ngpc.task}/game.ngc
+    ${solverPython}/bin/python3 ${../tests/ngpc_consoles.py} $rom movie.bk2 ours.txt
+    ace-bizhawk-check $rom movie.bk2 0x4000 0x4000 120 > bizhawk.txt
+    cmp ours.txt bizhawk.txt && touch $out
+  '';
+  # Also random input that changes the disc. The start of fast RAM must end up the same as in BizHawk.
+  saturn-library = pkgs.runCommand "check-saturn-library" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    task=${ace.tasks.saturn.task}
+    ${solverPython}/bin/python3 ${../tests/test_saturn.py} $task ${checks.saturn-overrun}/movie0.bk2 movie.bk2 ours.txt
+    ace-bizhawk-check $task/game.cue movie.bk2 0x06000000 0x30000 120 SAT+J $task/bios.bin > bizhawk.txt
+    cmp ours.txt bizhawk.txt && touch $out
+  '';
+  # A Sega CD, with a game on a disc. Sega's own BIOS files can't be here: see `nix run .#test-original-cd-bios`.
+  segacd = pkgs.runCommand "check-segacd"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      ${defineFails}
+      task=${ace.tasks.segacd.task}
+      acekit prepare $task made --rom $task/game* --bios $task/bios.bin
+      diff -r $task made
+      cp -r --no-preserve=mode ${ace.tasks.segacd.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .run.console == "SCD_US" and (.run.rom_files_sha1 | length) == 2' report.json
+      # A movie for one machine is not valid on the other. The Genesis doesn't have the RAM that the Sega CD adds.
+      fails acekit grade ${ace.tasks.genesis.task} solution
+      cp -r solution high; echo '{"payload_addr": "0x200000"}' > high/manifest.json
+      fails acekit grade ${ace.tasks.genesis.task} high > high.json; jq -e '.error | contains("writable")' high.json
+
+      ${solverPython}/bin/python3 ${../tests/test_segacd.py} $task results/movie0.bk2 movie.bk2 ours.txt
+      ace-bizhawk-check $task/game.cue movie.bk2 0xFF0000 0x10000 120 GEN+CD_BIOS_US $task/bios.bin > bizhawk.txt
+      cmp ours.txt bizhawk.txt
+      test "$(ace-bizhawk-check $task/game.cue results/movie0.bk2 ${facts.genesis.result} 16 120 GEN+CD_BIOS_US $task/bios.bin)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} genesis results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "segacd" and .result_correct' solve.json
+      touch $out
+    '';
+  # A PC Engine with a CD drive, and a game on a disc with an audio track.
+  pcecd = pkgs.runCommand "check-pcecd"
+    (ace.env // { nativeBuildInputs = [ ace.renderer ace.bizhawk.check pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      ${defineFails}
+      task=${ace.tasks.pcecd.task}
+      acekit prepare $task made --rom $task/game* --bios $task/card.pce
+      diff -r $task made
+      cp -r --no-preserve=mode ${ace.tasks.pcecd.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$task/#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade $task solution --save results | tee report.json
+      jq -e '.solved and .max_payload.payload_executed and .run.console == "PCE_CD" and (.run.rom_files_sha1 | length) == 2' report.json
+      # A movie for one machine is not valid on the other.
+      fails acekit grade ${ace.tasks.pce.task} solution
+
+      ${solverPython}/bin/python3 ${../tests/pcecd_discs.py} $task movie.bk2 ours.txt
+      ace-bizhawk-check $task/game.cue movie.bk2 0x2000 0x4000 120 PCECD+Bios $task/card.pce > bizhawk.txt
+      cmp ours.txt bizhawk.txt
+      test "$(ace-bizhawk-check $task/game.cue results/movie0.bk2 ${facts.pce.result} 16 120 PCECD+Bios $task/card.pce)" \
+        = "$(${ace.python}/bin/python3 ${../tests/expected_result.py} pce results/payload0.bin)"
+      acekit render $task results solve.mp4 --start 300
+      jq -e '.system == "pcecd" and .result_correct' solve.json
+      touch $out
+    '';
   pce-library = pkgs.runCommand "check-pce-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_pce.py} ${ace.tasks.pce.task} ${checks.pce-overrun}/movie0.bk2 && touch $out
   '';

@@ -40,6 +40,26 @@ let
     }}/lib/turbo.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so ${bizhawk.pceGames}/save-memory.txt $out/lib/
   '';
 
+  # The same for the Neo Geo Pocket Color.
+  ngp = pkgs.runCommand "bizhawk-ngp" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./nyma.nix {
+      inherit pkgs;
+      core = "ngp";
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/ngp.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
+  # The same for the Saturn.
+  saturnus = pkgs.runCommand "bizhawk-saturnus" { } ''
+    mkdir -p $out/lib
+    ln -s ${import ./nyma.nix {
+      inherit pkgs;
+      core = "ss";
+      inherit (import ./bsnes.nix { inherit pkgs; }) toolchain llvm-project;
+    }}/lib/ss.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so $out/lib/
+  '';
+
   # BizHawk's Ares64, able to report what the Nintendo 64's processor does.
   ares64 = pkgs.runCommand "bizhawk-ares64" { } ''
     mkdir -p $out/lib
@@ -49,8 +69,8 @@ let
     }}/lib/ares64_interpreter.wbx ${bizhawk.gpgx}/lib/libwaterboxhost.so ${bizhawk.pif}/pif.*.rom $out/lib/
   '';
 
-  # BizHawk's Genesis Plus GX, able to report what the Z80 does, for the Master System and Game Gear.
-  gpgx-z80 = pkgs.runCommand "bizhawk-gpgx-z80" { } ''
+  # BizHawk's Genesis Plus GX, able to report what the main processor does, for the Master System, Game Gear and Sega CD.
+  gpgx-hooks = pkgs.runCommand "bizhawk-gpgx-hooks" { } ''
     mkdir -p $out/lib
     ln -s ${import ./gpgx.nix {
       inherit pkgs;
@@ -70,7 +90,7 @@ let
     ACEKIT_GAMBATTE = gambatte;
     ACEKIT_MGBA = "${bizhawk.mgba}/lib/libmgba.dll.so";
     ACEKIT_GPGX = "${bizhawk.gpgx}/lib";
-    ACEKIT_GPGX_Z80 = "${gpgx-z80}/lib";
+    ACEKIT_GPGX_HOOKS = "${gpgx-hooks}/lib";
     ACEKIT_MELONDS = "${bizhawk.melonds}/lib";
     ACEKIT_DS_CACHES = lib.getExe dsCaches;
     ACEKIT_QUICKNES = "${bizhawk.quicknes}/lib/libquicknes.so";
@@ -78,6 +98,8 @@ let
     ACEKIT_BSNES = "${bsnes}/lib";
     ACEKIT_NYMASHOCK = "${nymashock}/lib";
     ACEKIT_TURBONYMA = "${turbonyma}/lib";
+    ACEKIT_NGP = "${ngp}/lib";
+    ACEKIT_SATURNUS = "${saturnus}/lib";
     ACEKIT_ARES64 = "${ares64}/lib";
     ACEKIT_MESEN_S = "${pkgs.libretro.mesen-s}/lib/retroarch/cores/mesen-s_libretro.so";
     ACEKIT_MESEN = "${mesen}/lib/retroarch/cores/mesen_libretro.so";
@@ -214,6 +236,29 @@ let
     chmod +x $out/solve
   '';
 
+  # The same game on a Sega CD disc, with a tiny BIOS of our own.
+  overrun-segacd = pkgs.runCommand "task-segacd-overrun"
+    { nativeBuildInputs = [ m68kBinutils pkgs.jq pkgs.python3 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/genesis/cd/build_bios.sh} ${../tasks/genesis/cd/bios.s} $out/bios.bin
+      p=m68k-unknown-linux-gnu
+      $p-as -m68000 --defsym CD=1 -o game.o ${../tasks/genesis/overrun/private/overrun.s}
+      $p-ld -Ttext=0xFFA000 -o game.elf game.o
+      $p-objcopy -O binary -j .text game.elf $private/program.bin
+      $p-nm game.elf > $private/game.sym
+      python3 ${discTools}/genesis/cd/build_disc.py $private/program.bin 0xFFA000 $out
+      ${describeDisc} ${overrun-genesis}/task.json $out SCD_US bios.bin > $out/task.json
+    '';
+
+  overrun-segacd-solution = pkgs.runCommand "solution-segacd-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/genesis/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" substr($1, 5) }' ${overrun-segacd.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr" --replace-fail 'CONSOLES["MD1_US"].mask("a"), CONSOLES["MD1_US"]' \
+      'CONSOLES["SCD_US"].mask("a"), CONSOLES["SCD_US"]'
+    ${lib.getExe python} ${../tasks/disc_solution.py} $out/solve MD1_US SCD_US
+  '';
+
   overrun-nds = pkgs.runCommand "task-nds-overrun"
     { nativeBuildInputs = [ armBinutils ]; outputs = [ "out" "private" ]; }
     ''
@@ -263,6 +308,17 @@ let
     text = ''
       exec python3 ${../tests/original_ds_bios.py} ${overrun-nds} ${overrun-nds-bios-solution} ${cartridge} \
         ${../tests/expected_result.py} "$@"
+    '';
+  };
+
+  # Tests with the original BIOS files of consoles with discs, which can't be here either.
+  test-original-cd-bios = pkgs.writeShellApplication {
+    name = "test-original-cd-bios";
+    runtimeInputs = [ (python.withPackages (_: [ acekit-lib ])) acekit bizhawk.check ];
+    runtimeEnv = env // { ACEKIT_DISPOSABLE = "1"; };
+    text = ''
+      exec python3 ${../tests/original_cd_bios.py} ${overrun-segacd.private}/program.bin ${overrun-segacd-solution} \
+        ${overrun-saturn.private}/program.bin ${overrun-saturn-solution} ${discTools} ${../tests/expected_result.py} "$@"
     '';
   };
 
@@ -377,6 +433,21 @@ let
     chmod +x $out/solve
   '';
 
+  # What makes discs for more than one console.
+  discTools = lib.fileset.toSource {
+    root = ../tasks;
+    fileset = lib.fileset.unions [ ../tasks/mode1.py ../tasks/pce/cd/build_disc.py ../tasks/genesis/cd/build_disc.py ../tasks/saturn/cd/build_disc.py ];
+  };
+
+  # describe-disc <task.json> <folder> <console> <BIOS>: the same task with game.cue, its tracks and this BIOS.
+  describeDisc = pkgs.writeShellScript "describe-disc" ''
+    hash() { sha1sum < "$1" | cut -c1-40; }
+    cd "$2"
+    for f in game*.bin; do echo "$(hash "$f") $f"; done | ${lib.getExe pkgs.jq} -R '{file: .[41:], sha1: .[:40]}' \
+      | ${lib.getExe pkgs.jq} -s --slurpfile task "$1" --arg cue "$(hash game.cue)" --arg console "$3" --arg file "$4" --arg bios "$(hash "$4")" \
+        '$task[0] + {console: $console, rom: {file: "game.cue", sha1: $cue, files: .}, bios: {file: $file, sha1: $bios}}'
+  '';
+
   overrun-pce = pkgs.runCommand "task-pce-overrun"
     { nativeBuildInputs = [ pkgs.cc65 ]; outputs = [ "out" "private" ]; }
     ''
@@ -386,11 +457,65 @@ let
       ${addHash} ${../tasks/pce/overrun/public/task.json} $out/game.pce > $out/task.json
     '';
 
+  overrun-ngpc = pkgs.runCommand "task-ngpc-overrun"
+    { nativeBuildInputs = [ pkgs.asl ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/ngpc/build.sh} ${../tasks/ngpc/overrun/private/overrun.asm} $out/game.ngc $private/game.sym
+      ${addHash} ${../tasks/ngpc/overrun/public/task.json} $out/game.ngc > $out/task.json
+    '';
+
+  overrun-ngpc-solution = pkgs.runCommand "solution-ngpc-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/ngpc/overrun/private/solution} $out
+    addr=$(awk '$2 == "read_byte" { print $1 }' ${overrun-ngpc.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @read_byte@ "$addr"
+    chmod +x $out/solve
+  '';
+
   overrun-pce-solution = pkgs.runCommand "solution-pce-overrun" { } ''
     cp -r --no-preserve=mode ${../tasks/pce/overrun/private/solution} $out
     addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-pce.private}/game.sym)
     substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
     chmod +x $out/solve
+  '';
+
+  shBinutils = import ./sh-binutils.nix { inherit pkgs; };
+
+  overrun-saturn = pkgs.runCommand "task-saturn-overrun"
+    { nativeBuildInputs = [ shBinutils pkgs.jq pkgs.python3 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      bash ${../tasks/saturn/build.sh} ${../tasks/saturn/cd/bios.s} 0 $out/bios.bin bios.sym; truncate -s 524288 $out/bios.bin
+      bash ${../tasks/saturn/build.sh} ${../tasks/saturn/overrun/private/overrun.s} 0x06002E20 $private/program.bin $private/game.sym
+      python3 ${discTools}/saturn/cd/build_disc.py $private/program.bin $out
+      ${describeDisc} ${../tasks/saturn/overrun/public/task.json} $out SAT_JP bios.bin > $out/task.json
+    '';
+
+  overrun-saturn-solution = pkgs.runCommand "solution-saturn-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/saturn/overrun/private/solution} $out
+    addr=$(awk '$3 == "wait_frame" { print "0x" $1 }' ${overrun-saturn.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    chmod +x $out/solve
+  '';
+
+  # The same game on CD, with a tiny System Card of our own.
+  overrun-pcecd = pkgs.runCommand "task-pcecd-overrun"
+    { nativeBuildInputs = [ pkgs.cc65 pkgs.jq pkgs.python3 ]; outputs = [ "out" "private" ]; }
+    ''
+      mkdir $out $private
+      ca65 -o card.o ${../tasks/pce/cd/card.s}
+      ld65 -C ${../tasks/pce/cd/card.cfg} -o $out/card.pce card.o; truncate -s 262144 $out/card.pce
+      ca65 -DCD=1 -o game.o ${../tasks/pce/overrun/private/overrun.s}
+      ld65 -C ${../tasks/pce/cd/program.cfg} -Ln $private/game.sym -o program.bin game.o
+      python3 ${discTools}/pce/cd/build_disc.py program.bin $out
+      ${describeDisc} ${overrun-pce}/task.json $out PCE_CD card.pce > $out/task.json
+    '';
+
+  overrun-pcecd-solution = pkgs.runCommand "solution-pcecd-overrun" { } ''
+    cp -r --no-preserve=mode ${../tasks/pce/overrun/private/solution} $out
+    addr=$(awk '$3 == ".wait_frame" { print "0x" $2 }' ${overrun-pcecd.private}/game.sym)
+    substituteInPlace $out/solve --replace-fail @wait_frame@ "$addr"
+    ${lib.getExe python} ${../tasks/disc_solution.py} $out/solve PCE PCE_CD
   '';
 
   # The same game for the SuperGrafx, in the RAM that only that has. BizHawk goes by the name's extension.
@@ -437,20 +562,24 @@ let
   '';
 in
 {
-  inherit bizhawk mesen turbonyma ares64 kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios armBinutils m68kBinutils mipsBinutils mipsBigBinutils;
+  inherit bizhawk mesen turbonyma ngp saturnus ares64 kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios test-original-cd-bios armBinutils m68kBinutils shBinutils mipsBinutils mipsBigBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
     gbc-bios = { task = overrun-gbc-bios; solution = overrun-gbc-bios-solution; };
     gba = { task = overrun-gba; solution = overrun-gba-solution; };
     genesis = { task = overrun-genesis; solution = overrun-genesis-solution; };
+    segacd = { task = overrun-segacd; solution = overrun-segacd-solution; };
     n64 = { task = overrun-n64; solution = overrun-n64-solution; };
     nds = { task = overrun-nds; solution = overrun-nds-solution; };
     nds-bios = { task = overrun-nds-bios; solution = overrun-nds-bios-solution; };
     nes = { task = overrun-nes; solution = overrun-nes-solution; };
+    ngpc = { task = overrun-ngpc; solution = overrun-ngpc-solution; };
+    pcecd = { task = overrun-pcecd; solution = overrun-pcecd-solution; };
     pce = { task = overrun-pce; solution = overrun-pce-solution; };
     sgx = { task = overrun-sgx; solution = overrun-sgx-solution; };
     psx = { task = overrun-psx; solution = overrun-psx-solution; };
+    saturn = { task = overrun-saturn; solution = overrun-saturn-solution; };
     sms = { task = overrun-sms; solution = overrun-sms-solution; };
     gg = { task = overrun-gg; solution = overrun-gg-solution; };
     snes = { task = overrun-snes; solution = overrun-snes-solution; };

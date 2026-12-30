@@ -4,7 +4,8 @@
 ; calls the "on done" routine. START and FINISH are buttons I and II of the second pad. Bug: record never checks
 ; the index against COMBO_LEN, so a long recording overwrites on_done, which sits directly after the buffer.
 ;
-; With -DSGX=1, the buffer is in the part of RAM that only the SuperGrafx has.
+; With -DSGX=1, the buffer is in the part of RAM that only the SuperGrafx has. With -DCD=1, this is a program on CD,
+; which the System Card loads to $4000.
 
 .setcpu "HuC6280"
 
@@ -49,8 +50,10 @@ reset:
         tam #%00000001
         lda #$F8
         tam #%00000010
+.ifndef CD
         lda #$F9
         tam #%00000100
+.endif
         ldx #$FF
         txs
         lda #$07                ; No interrupts. The game asks the VDC when a frame is over.
@@ -180,8 +183,10 @@ vdc_setup:
         .byte 14, $03, $00
         .byte $FF
 
+.ifndef CD
 nothing:
         rti
 
 .segment "VECTORS"
         .word nothing, nothing, nothing, nothing, reset
+.endif

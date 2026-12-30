@@ -1,6 +1,6 @@
 --- a/waterbox/nyma/mednafen/src/pce/huc6280.cpp
 +++ b/waterbox/nyma/mednafen/src/pce/huc6280.cpp
-@@ -96,6 +96,10 @@
+@@ -96,6 +96,10 @@ INLINE void HuC6280::X_ZNT(const uint8 zort)
   P |= ZNTable[zort];
  }
  
@@ -11,7 +11,7 @@
  template<bool DebugMode>
  INLINE void HuC6280::JR(const bool cond, const bool BBRS)
  {
-@@ -679,6 +683,9 @@
+@@ -679,6 +683,9 @@ NO_INLINE void HuC6280::RunSub(void)
  	 }
           PC &= 0xFFFF;     // Our cpu core can only handle PC going about 8192 bytes over, so make sure it never gets that far...
  
@@ -21,7 +21,7 @@
  	 lastop = RdOp(PC);
  
  	 PC++;
-@@ -700,7 +707,7 @@
+@@ -700,7 +707,7 @@ void HuC6280::Run(const bool StepMode)
   else
    runrunrun = 1;
  
@@ -32,7 +32,7 @@
    RunSub<false>();
 --- a/waterbox/nyma/mednafen/src/pce/huc6280.h
 +++ b/waterbox/nyma/mednafen/src/pce/huc6280.h
-@@ -7,6 +7,9 @@
+@@ -7,6 +7,9 @@ using namespace Mednafen;
  
  namespace MDFN_IEN_PCE
  {
@@ -42,7 +42,7 @@
  class alignas(128) HuC6280
  {
  	public:
-@@ -416,6 +419,9 @@
+@@ -416,6 +419,9 @@ class alignas(128) HuC6280
  
  	 LastLogicalWriteAddr = address;
  
@@ -54,7 +54,7 @@
  
 --- a/waterbox/nyma/pce.cpp
 +++ b/waterbox/nyma/pce.cpp
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,7 @@ namespace MDFN_IEN_PCE
  {
  	extern ArcadeCard* arcade_card;
  	extern VCE* vce;
@@ -62,7 +62,7 @@
  	uint8 ZZINPUT_Read(int32 timestamp, unsigned int A);
  	uint8 INPUT_Read(int32 timestamp, unsigned int A)
  	{
-@@ -208,3 +209,29 @@
+@@ -208,3 +209,37 @@ ECL_EXPORT void GetVramInfo(VramInfo& v, int vdcIndex)
  		sdst += 256;
  	}
  }
@@ -91,4 +91,12 @@
 +	const uint32_t value = HuCPU.PeekLogical(address);
 +	PCE_InDebug = before;
 +	return value;
++}
++
++ECL_EXPORT void ace_poke(uint32_t address, uint8_t value)
++{
++	const uint32 before = PCE_InDebug;
++	PCE_InDebug = 1;
++	HuCPU.PokeLogical(address, value);
++	PCE_InDebug = before;
 +}

@@ -205,7 +205,7 @@ pub fn render(task: &Task, mut source: Source, output: &Path, options: &Options)
     let scene = Scene {
         game: Game {
             title: if task.title.is_empty() { &task.id } else { &task.title }, system: task.platform(),
-            region: task.region.as_deref(), revision: task.revision.as_deref(), buttons: task.console.buttons,
+            region: task.region.as_deref(), revision: task.revision.as_deref(), buttons: task.console.buttons, disc: task.console.disc_shift(),
             by: options.by.as_deref(),
         },
         payload: source.payload.as_ref(), inputs: &inputs, subtitles: &subtitles,

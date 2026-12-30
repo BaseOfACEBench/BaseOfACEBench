@@ -37,6 +37,11 @@ def huc6280(size, payload_addr, result_addr):
     return Payload(*_native.payload("pce", size, payload_addr, result_addr))
 
 
+def tlcs900h(size, payload_addr, result_addr):
+    """The same for the Neo Geo Pocket Color. Its code only works at `payload_addr`, with any register bank."""
+    return Payload(*_native.payload("ngpc", size, payload_addr, result_addr))
+
+
 def wdc65816(size, payload_addr, result_addr):
     """The same for the SNES, for either processor. Its code only works at `payload_addr`."""
     return Payload(*_native.payload("snes", size, payload_addr, result_addr))
@@ -48,6 +53,11 @@ def mips(size, payload_addr, result_addr):
     The CPU caches code: if it recently ran other code at this address, it can still run parts of that.
     """
     return Payload(*_native.payload("psx", size, payload_addr, result_addr))
+
+
+def sh2(size, payload_addr, result_addr):
+    """The same for the Saturn: position-independent SH-2 code, for an address that is a multiple of 4."""
+    return Payload(*_native.payload("saturn", size, payload_addr, result_addr))
 
 
 def vr4300(size, payload_addr, result_addr):
@@ -70,6 +80,6 @@ def z80(size, payload_addr, result_addr):
 
 def trials(make, size, payload_addr, result_addr):
     """Payloads as the grader makes them: together they use every byte value, if they can."""
-    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", huc6280: "pce", mips: "psx", vr4300: "n64", wdc65816: "snes",
+    system = {sm83: "gameboy", m68k: "genesis", arm: "gba", mos6502: "nes", huc6280: "pce", sh2: "saturn", tlcs900h: "ngpc", mips: "psx", vr4300: "n64", wdc65816: "snes",
               v30mz: "wonderswan", z80: "sms"}[make]
     return [Payload(*made) for made in _native.trials(system, size, payload_addr, result_addr)]

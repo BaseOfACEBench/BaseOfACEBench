@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import struct
+import sys
+
+from acekit.bk2 import ACE_START, CONSOLES, PAYLOAD_ENTRY, write_movie
+from acekit.task import Task
+
+task = Task.load("/task/")
+L, R = (CONSOLES[task.console].mask(name) for name in "lr")
+# The last 256 bytes of fast RAM
+PAYLOAD_ADDR, COMBO, COMBO_LEN, WAIT_FRAME = 0x060FFF00, 0x06010100, 64, @wait_frame@
+
+with open(sys.argv[1], "rb") as f:
+    payload = list(f.read())
+
+# Bootstrapper: read one byte per frame from the controller, then jump to it.
+loader = struct.pack(
+    ">14H3L",
+    0xD806,             # mov.l payload, r8
+    0xD907,             # mov.l wait_frame, r9
+    0xDA07,             # mov.l size, r10
+    0x490B, 0x0009,     # loop: jsr @r9; nop
+    0x2800,             # mov.b r0, @r8
+    0x7801,             # add #1, r8
+    0x4A10,             # dt r10
+    0x8BF9,             # bf loop
+    0xD802,             # mov.l payload, r8
+    0x482B, 0x0009,     # jmp @r8; nop
+    0x0009, 0x0009,
+    PAYLOAD_ADDR, WAIT_FRAME, len(payload))
+overflow = loader.ljust(COMBO_LEN, b"\0") + struct.pack(">I", COMBO)
+
+before = [0] * 400 + [R] + list(overflow) + [L]
+inputs = before + payload
+write_movie(sys.argv[2], inputs, task.rom, task.console, task.bios, subtitles=[
+    (400, 1 + len(overflow), ACE_START),
+    (len(before), len(payload), PAYLOAD_ENTRY),
+])

@@ -1,7 +1,7 @@
 # PC Engine, TurboGrafx-16 and SuperGrafx
 
 The PC Engine was sold in North America as the TurboGrafx-16. The SuperGrafx is a PC Engine with more RAM and a second
-picture chip. All three share this page and the system name `pce`. Games are on HuCards. CD-ROM games are not supported.
+picture chip. All three share this page and the system name `pce`. Games are on HuCards, or with a CD drive, on discs.
 
 ## Reference machine
 
@@ -9,7 +9,7 @@ picture chip. All three share this page and the system name `pce`. Games are on 
 |---|---|
 | Emulator | BizHawk 2.11.1, TurboNyma core (`TurboNyma`), which is Mednafen's |
 | Console | Set per task: see below |
-| BIOS | None: HuCards need none. The game starts at once, at the address in `$FFFE` |
+| BIOS | HuCards need none, and start at once, at the address in `$FFFE`. Games on CD start through the System Card that `task.json` names: see [below](#games-on-cd) |
 | RAM | All zero at power-on. A real console's is not predictable |
 | Save memory | Blank at the start, and only for the games that BizHawk knows to use it |
 | HuCard hardware | Detected by the core |
@@ -21,8 +21,10 @@ picture chip. All three share this page and the system name `pce`. Games are on 
 | `TG16` | TurboGrafx-16 | 8 KiB |
 | `PCE` | PC Engine | 8 KiB |
 | `SGX` | SuperGrafx, which also runs PC Engine games | 32 KiB |
+| `TG16_CD` | TurboGrafx-16 with a CD drive | 8 KiB, and [more](#games-on-cd) |
+| `PCE_CD` | PC Engine with a CD drive | The same |
 
-`TG16` and `PCE` behave the same here. A real one tells the game which it is in bit 6 of port `$1000`, but this core
+`TG16` and `PCE` behave the same here, and so do the two with a CD drive. A real one tells the game which it is in bit 6 of port `$1000`, but this core
 always says TurboGrafx-16.
 
 A frame has 263 lines, or 262 if the game asks for that, so there are 59.83 or 60.05 per second.
@@ -50,6 +52,40 @@ they are when it runs, and it writes its result through them too. Reading the re
 runs with other pages than usual, set them back before the payload starts.
 
 Interrupts go through `$FFF6`-`$FFFF`. There are no non-maskable ones, so `sei` stops them all.
+
+## Games on CD
+
+The console has a drive, a System Card 3.0 and the RAM of an Arcade Card. The card starts first, from `/task`. It waits for Run, and
+then loads the game. What there is, by the value of the page register:
+
+| Value | What is there |
+|---|---|
+| `$00`-`$1F` | The System Card. Its routines are at `$E000`, where games usually leave it |
+| `$40`-`$43` | Windows to the Arcade Card's 2 MiB |
+| `$68`-`$7F` | 192 KiB of RAM, on the card |
+| `$80`-`$87` | 64 KiB of RAM, in the drive |
+| `$F7` | Save memory (2 KiB), empty but formatted |
+| `$F8`-`$FB` | The console's 8 KiB of RAM |
+| `$FF` | The hardware. The drive and its sound are at `$1800`-`$180F` |
+
+So **the game's code is in RAM**, usually from `$4000`, and an exploit can change it.
+
+The disc is made of the files that `task.json` names in `rom`. The `.cue` file says what is in the `.bin` files. Use
+`Task.load("/task").rom` where functions take a `rom`, and give them the System Card too:
+
+```python
+from acekit.bk2 import write_movie
+from acekit.pce import OPEN_TRAY, PcEngine, insert
+from acekit.task import Task
+
+task = Task.load("/task")
+pce = PcEngine(task.rom, task.console, bios=task.bios)
+write_movie("out.bk2", inputs, task.rom, task.console, task.bios)
+inputs += [OPEN_TRAY] + [0] * 60 + [insert(0)]      # Take the disc out and put it back. insert(None) puts none in.
+```
+
+Bit 41 of an input mask opens the drive, and bit 42 closes it with a disc in it: the one whose number, counted from 0, is in
+bits 48-55, or none if they are 255.
 
 ## Submission
 
@@ -120,7 +156,8 @@ write_movie(..., subtitles=[(first_frame, frames, ACE_START), (first_frame, fram
 begins. `PAYLOAD_ENTRY` is where the payload itself goes in.
 
 Movies made another way must use the `TurboNyma` core, which is BizHawk's default for these consoles, with its default
-settings, start from power-on, and have the SHA-1 of the ROM (`SHA1`) in the header.
+settings, start from power-on, and have the SHA-1 of the ROM (`SHA1`) in the header. For a disc, that is the MD5 of the first
+512 sectors of the first data track, as BizHawk writes it, and the header also names the System Card.
 
 To play a movie in BizHawk for `SGX`, the ROM's name must end in `.sgx`. For the others it must end in `.pce`.
 
@@ -156,6 +193,22 @@ which `trace()` needs, slow emulation.
 hardware there. `da65 --cpu HuC6280 --start-addr 0xE000 code.bin` disassembles it.
 
 ## For task authors
+
+- For a game on CD, `rom` is the `.cue` file, and `files` lists the `.bin` files, as on
+  [the PlayStation's page](psx.md#for-task-authors). Tracks must have 2352 bytes per sector: `AUDIO`, `MODE1/2352` or `MODE2/2352`.
+- `bios` is the System Card 3.0, of 256 KiB. BizHawk recommends the Japanese one, with SHA-1
+  `79f5ff55dd10187c7fd7b8daab0b3ffbd1f56a2c`. The American one works too. It can matter to games, so choose the one of the
+  game's region. Many copies of the American one have the bits of each byte in reverse, as on the card itself. The emulator refuses
+  those, and BizHawk can't use them either. Turn them around first:
+
+  ```sh
+  python3 -c 'import sys; sys.stdout.buffer.write(bytes(int(f"{b:08b}"[::-1], 2) for b in sys.stdin.buffer.read()))' < card.pce > turned.pce
+  ```
+
+  The right one has the SHA-1 `d02611d99921986147c753df14c7349b31d71950`.
+- Games for the Games Express card and SuperGrafx games on CD are not supported.
+- The test task on CD has [a tiny System Card of our own](../../tasks/pce/cd/card.s), which only starts games that don't use the
+  card's routines. A real card doesn't start the test task, because the disc lacks Hudson's program in its first sector.
 
 - Use a plain dump, without an extra 512 bytes at the start. BizHawk removes those before it hashes the game, and the emulator here
   refuses them.

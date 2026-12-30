@@ -400,7 +400,7 @@ impl PlayStation {
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
         let mut files = Box::new(Files {
-            model, discs: disc::open(rom)?, bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
+            model, discs: disc::open(rom, disc::Kind::PlayStation)?, bios: bios.to_vec(), host: Cell::new(null_mut()), problem: Cell::new(None),
         });
         let inner = quietly(|| Inner::start(wbx, file, &mut files, Observer::default()))
             .context("the emulator rejected this disc or BIOS")?;

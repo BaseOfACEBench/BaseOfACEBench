@@ -1,11 +1,12 @@
-# Two of BizHawk's cores from Mednafen, built from source with a patch that reports what the CPU does: Nymashock
-# (shock) for the PlayStation and TurboNyma (turbo) for the PC Engine. BizHawk's builds can't report that.
+# Some of BizHawk's cores from Mednafen, built from source with a patch that reports what the CPU does: Nymashock
+# (shock) for the PlayStation, TurboNyma (turbo) for the PC Engine, NeoPop (ngp) for the Neo Geo Pocket and Saturnus (ss) for the Saturn.
+# BizHawk's builds can't report that.
 #
-# It runs inside Waterbox: see bsnes.nix, which has the toolchain.
+# They run inside Waterbox: see bsnes.nix, which has the toolchain.
 { pkgs, toolchain, llvm-project, core }:
 let
   version = "2.11.1";
-  name = { shock = "nymashock"; turbo = "turbonyma"; }.${core};
+  name = { shock = "nymashock"; turbo = "turbonyma"; ngp = "ngp"; ss = "saturnus"; }.${core};
   llvm = pkgs.llvmPackages_18;
 
   bizhawk = pkgs.fetchFromGitHub {
@@ -32,7 +33,12 @@ pkgs.stdenvNoCC.mkDerivation {
     rmdir waterbox/nyma/mednafen 2> /dev/null || true
     cp -r --no-preserve=mode ${mednafen} waterbox/nyma/mednafen
   '';
-  patches = [ { shock = ./nymashock-hooks.patch; turbo = ./turbonyma-hooks.patch; }.${core} ];
+  patches = [ {
+    shock = ./nymashock-hooks.patch;
+    turbo = ./turbonyma-hooks.patch;
+    ngp = ./ngp-hooks.patch;
+    ss = ./saturnus-hooks.patch;
+  }.${core} ];
   patchFlags = [ "-p1" "--binary" ];
 
   # The core needs a zlib in the toolchain's folders, so this uses a copy of them.

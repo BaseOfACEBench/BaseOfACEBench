@@ -41,10 +41,20 @@ Use the No-Intro name exactly. `revision` is its tag, such as `Rev 1`, or null i
 has none. This is for people: only the SHA-1 decides which ROM is accepted. Nothing
 here looks it up for you.
 
-A PlayStation game is a .cue file, and the other files that belong to it go in `files`. It needs a BIOS of
-512 KiB. See [its page](systems/psx.md#for-task-authors).
+A game on CD is a .cue file, and the other files that belong to it go in `files`. It needs a BIOS: 512 KiB for the
+[PlayStation](systems/psx.md#for-task-authors) and the [Saturn](systems/saturn.md#for-task-authors), 128 KiB for the
+[Sega CD](systems/genesis.md#for-task-authors), and for the PC Engine a [System Card](systems/pce.md#for-task-authors) of 256 KiB.
 
-Use `null` for `bios` on the Game Gear, Genesis, Master System, NES, Nintendo 64, PC Engine, SNES and WonderSwan, which start without one.
+To test your BIOS files for the Saturn and Sega CD, which can be of any region, in any order:
+
+```sh
+nix run .#test-original-cd-bios -- bios/saturn_jp.bin bios/segacd_us.bin
+```
+
+It starts a small game of ours with each, here and in BizHawk. To make a disc that the BIOS takes for genuine, it uses Sega's own code from
+your file.
+
+Use `null` for `bios` on the Game Gear, Genesis, Master System, Neo Geo Pocket Color, NES, Nintendo 64, PC Engine without a CD drive, SNES and WonderSwan, which start without one.
 
 The Game Boy and Game Boy Color can use the replacement built into BizHawk (`null`) or your own boot
 ROM: 256 bytes for `DMG_B`, 2304 for `CGB_E`. Prefer the original if you have it. It takes a different time to start

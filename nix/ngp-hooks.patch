@@ -1,0 +1,117 @@
+--- a/waterbox/nyma/mednafen/src/ngp/TLCS-900h/TLCS900h_interpret.cpp
++++ b/waterbox/nyma/mednafen/src/ngp/TLCS-900h/TLCS900h_interpret.cpp
+@@ -956,10 +956,16 @@ static void (*decode[256])() =
+ 
+ //=============================================================================
+ 
++// Before each instruction.
++void (*ace_exec)(uint32 pc);
++
+ int32 TLCS900h_interpret(void)
+ {
+ 	brCode = false;
+ 
++	if (ace_exec)
++		ace_exec(pc & 0xFFFFFF);
++
+ 	first = FETCH8;	//Get the first byte
+ 
+ 	//Is any extra data used by this instruction?
+--- a/waterbox/nyma/mednafen/src/ngp/mem.cpp
++++ b/waterbox/nyma/mednafen/src/ngp/mem.cpp
+@@ -335,10 +335,16 @@ MDFN_FASTCALL uint32 loadL(uint32 address)
+ 
+ //=============================================================================
+ 
++// Before each write by the CPU, its DMA or the built-in BIOS, with the size in bytes.
++void (*ace_write)(uint32 address, uint32 size);
++
+ MDFN_FASTCALL void storeB(uint32 address, uint8 data)
+ {
+         address &= 0xFFFFFF;
+ 
++	if(ace_write)
++	 ace_write(address, 1);
++
+         if(address >= 0x8000 && address <= 0xbfff)
+ 	{
+          NGPGfx->write8(address, data);
+@@ -450,6 +456,9 @@ MDFN_FASTCALL void storeW(uint32 address, uint16 data)
+ 	 return;
+ 	}
+ 
++	if(ace_write)
++	 ace_write(address, 2);
++
+         if(address >= 0x8000 && address <= 0xbfff)
+         {
+          NGPGfx->write16(address, data);
+--- a/waterbox/nyma/ngp.cpp
++++ b/waterbox/nyma/ngp.cpp
+@@ -3,6 +3,8 @@
+ #include <emulibc.h>
+ #include "mednafen/src/ngp/neopop.h"
+ #include <src/ngp/flash.h>
++#include <src/ngp/bios.h>
++#include <src/ngp/gfx.h>
+ #include <waterboxcore.h>
+ 
+ using namespace MDFN_IEN_NGP;
+@@ -61,3 +63,57 @@ ECL_EXPORT void GetMemoryAreas(MemoryArea* m)
+ 	m[2].Size = ngpc_rom.length;
+ 	m[2].Flags = MEMORYAREA_FLAGS_WORDSIZE4;
+ }
++
++namespace TLCS900H
++{
++	extern void (*ace_exec)(uint32 pc);
++}
++namespace MDFN_IEN_NGP
++{
++	extern void (*ace_write)(uint32 address, uint32 size);
++}
++
++ECL_EXPORT void ace_set_hooks(void (*exec)(uint32 pc), void (*write)(uint32 address, uint32 size))
++{
++	TLCS900H::ace_exec = exec;
++	ace_write = write;
++}
++
++// pc, sr, xwa, xbc, xde and xhl of the current bank, xix, xiy, xiz, xsp
++ECL_EXPORT void ace_registers(uint32_t* out)
++{
++	using namespace TLCS900H;
++	out[0] = pc & 0xFFFFFF;
++	out[1] = sr;
++	for (int i = 0; i < 4; i++)
++	{
++		out[2 + i] = gprBank[statusRFP][i];
++		out[6 + i] = gpr[i];
++	}
++}
++
++// Without side effects. The hardware's registers read as 0, except for the picture's.
++ECL_EXPORT uint32_t ace_peek(uint32_t address)
++{
++	address &= 0xFFFFFF;
++	if (address >= 0x4000 && address <= 0x7FFF)
++		return CPUExRAM[address - 0x4000];
++	if (address >= 0x8000 && address <= 0xBFFF)
++		return NGPGfx->read8(address);
++	if (address >= 0x200000 && address <= 0x3FFFFF && address - 0x200000 < ngpc_rom.length)
++		return ngpc_rom.data[address - 0x200000];
++	if (address >= 0x800000 && address <= 0x9FFFFF && address - 0x600000 < ngpc_rom.length)
++		return ngpc_rom.data[address - 0x600000];
++	if (address >= 0xFF0000)
++		return ngpc_bios[address & 0xFFFF];
++	return 0;
++}
++
++ECL_EXPORT void ace_poke(uint32_t address, uint8_t value)
++{
++	address &= 0xFFFFFF;
++	if (address >= 0x4000 && address <= 0x7FFF)
++		CPUExRAM[address - 0x4000] = value;
++	else if (address >= 0x8000 && address <= 0xBFFF)
++		NGPGfx->write8(address, value);
++}

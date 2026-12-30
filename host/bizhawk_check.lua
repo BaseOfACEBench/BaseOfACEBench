@@ -38,6 +38,18 @@ for _, name in pairs(memory.getmemorydomainlist()) do
 		domain = name
 		break
 	end
+	-- This one has no bus either, and its RAM starts here.
+	if name == "RAM" and emu.getsystemid() == "NGP" then
+		domain = name
+		addr = addr - 0x4000
+		break
+	end
+	-- Nor has this one. The same RAM is in several places.
+	if name == "Work Ram High" and emu.getsystemid() == "SAT" then
+		domain = name
+		addr = addr % 0x100000
+		break
+	end
 	-- The bus shows no RAM of a cartridge with an SA-1.
 	if name == "SA1 BWRAM" and addr >= 0x400000 and addr < 0x440000 then
 		domain = name

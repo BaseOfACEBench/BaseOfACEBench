@@ -1,4 +1,4 @@
-//! PlayStation discs, exactly as BizHawk hands them to its core. See BizHawk.Emulation.DiscSystem.
+//! Discs, exactly as BizHawk hands them to its cores. See BizHawk.Emulation.DiscSystem.
 //!
 //! A game is either the contents of one .bin file, which is a disc with one data track, or a list of
 //! .cue files made by `list`, one per disc. A .cue file says which .bin files its disc is made of.
@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use md5::{Digest, Md5};
 
 use crate::bk2::crc32;
 
@@ -24,12 +25,21 @@ const PREGAP: i32 = 150;
 const SECOND: i32 = 75;
 const LONGEST: i32 = 100 * 60 * SECOND;
 const SYNC: [u8; 12] = [0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0];
-/// CD-ROM XA, which is what BizHawk calls every disc with a mode 2 track.
-const SESSION_FORMAT: i32 = 0x20;
+/// CD-ROM XA, which is what BizHawk calls every disc with a mode 2 track. Others have 0.
+const XA: i32 = 0x20;
 const DATA_TRACK: u8 = 4;
 const LEAD_OUT: u8 = 0xAA;
 /// What a list of .cue files starts with. A .bin file starts with SYNC.
 const LIST: &[u8] = b"ACE discs\n";
+
+/// What a disc is for. BizHawk picks the core by this.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    PcEngine,
+    PlayStation,
+    Saturn,
+    SegaCd,
+}
 
 /// What the core asks for as a table of contents.
 #[repr(C)]
@@ -81,6 +91,8 @@ struct Run {
     track: u8,
     index: u8,
     control: u8,
+    /// 1 or 2 for data, and 0 for audio.
+    mode: u8,
     /// Whether the subcode says that this is a gap.
     pause: bool,
 }
@@ -90,6 +102,7 @@ pub struct Disc {
     /// The last one is the lead-out, which never ends.
     runs: Vec<Run>,
     toc: [Track; 101],
+    format: i32,
     last_track: i32,
     /// Changes to the subcode, from an .sbi file.
     patches: HashMap<i32, [u8; 12]>,
@@ -99,6 +112,7 @@ pub struct Disc {
 struct Listed {
     file: usize,
     control: u8,
+    mode: u8,
     pregap: i32,
     postgap: i32,
     /// (number, sector in the file)
@@ -143,12 +157,13 @@ fn parse(text: &str) -> Result<Cue> {
             ("TRACK", [number, kind]) => {
                 let file = cue.files.len().checked_sub(1).with_context(strange)?;
                 ensure!(number.parse() == Ok(cue.tracks.len() + 1) && cue.tracks.len() < 99, strange());
-                let control = match *kind {
-                    "AUDIO" => 0,
-                    "MODE2/2352" => DATA_TRACK,
-                    _ => bail!("only AUDIO and MODE2/2352 tracks work, not {kind}"),
+                let (control, mode) = match *kind {
+                    "AUDIO" => (0, 0),
+                    "MODE1/2352" => (DATA_TRACK, 1),
+                    "MODE2/2352" => (DATA_TRACK, 2),
+                    _ => bail!("only AUDIO, MODE1/2352 and MODE2/2352 tracks work, not {kind}"),
                 };
-                cue.tracks.push(Listed { file, control, pregap: 0, postgap: 0, indexes: vec![] });
+                cue.tracks.push(Listed { file, control, mode, pregap: 0, postgap: 0, indexes: vec![] });
             }
             ("FLAGS" | "PREGAP" | "POSTGAP" | "INDEX", _) => {
                 let track = cue.tracks.last_mut().with_context(strange)?;
@@ -180,7 +195,7 @@ fn parse(text: &str) -> Result<Cue> {
             _ => bail!(strange()),
         }
     }
-    ensure!(cue.tracks.first().is_some_and(|t| t.control & DATA_TRACK != 0), "a PlayStation disc starts with a MODE2/2352 track");
+    ensure!(cue.tracks.iter().any(|t| t.mode != 0), "a game has a data track");
     ensure!(cue.files.len() == cue.tracks[cue.tracks.len() - 1].file + 1, "a .cue file has a FILE without a TRACK");
     for (i, track) in cue.tracks.iter_mut().enumerate() {
         ensure!(track.indexes.iter().any(|(number, _)| *number == 1), "track {} has no INDEX 01", i + 1);
@@ -239,8 +254,19 @@ pub fn parts(cue: &Path) -> Result<Vec<PathBuf>> {
     Ok(files.chain(Some(sbi(cue)).filter(|sbi| sbi.exists())).collect())
 }
 
-/// The discs of a game.
-pub fn open(rom: &[u8]) -> Result<Vec<Disc>> {
+/// The discs of a game for this console.
+pub fn open(rom: &[u8], kind: Kind) -> Result<Vec<Disc>> {
+    let discs = open_any(rom)?;
+    // A game's other discs can be of any kind. BizHawk goes by the first.
+    let found = discs[0].kind();
+    ensure!(found == Some(kind), match found {
+        Some(other) => format!("this disc is for another console: {other:?}"),
+        None => format!("this is not a {kind:?} disc"),
+    });
+    Ok(discs)
+}
+
+fn open_any(rom: &[u8]) -> Result<Vec<Disc>> {
     let Some(list) = rom.strip_prefix(LIST) else {
         return Ok(vec![Disc::from_bin(rom)?]);
     };
@@ -274,6 +300,27 @@ fn edc(data: &[u8]) -> u32 {
     })
 }
 
+/// The error correction code of mode 1 sectors, over everything before it but the sync. See ECMA-130, annex A.
+fn parity(sector: &mut [u8; FULL_SECTOR]) {
+    let double = |n: u8| n << 1 ^ if n & 0x80 != 0 { 0x1D } else { 0 };
+    // For both: how many codes, how long they are, and the steps from one code and one byte to the next.
+    for (start, codes, length, across, down) in [(2076, 86, 24, 2, 86), (2248, 52, 43, 86, 88)] {
+        for code in 0..codes {
+            let mut at = (code >> 1) * across + (code & 1);
+            let (mut a, mut b) = (0, 0);
+            for _ in 0..length {
+                let byte = sector[12 + at];
+                (a, b) = (double(a ^ byte), b ^ byte);
+                at = (at + down) % (codes * length);
+            }
+            // The byte that both sums agree on.
+            let sum = double(a) ^ b;
+            let first = (0..=255).find(|n| n ^ double(*n) == sum).expect("every sum has one");
+            (sector[start + code], sector[start + codes + code]) = (first, first ^ b);
+        }
+    }
+}
+
 fn crc16(data: &[u8]) -> u16 {
     data.iter().fold(0, |crc, &byte| {
         (0..8).fold(crc ^ u16::from(byte) << 8, |crc, _| crc << 1 ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 })
@@ -282,8 +329,8 @@ fn crc16(data: &[u8]) -> u16 {
 
 impl Disc {
     fn from_bin(data: &[u8]) -> Result<Self> {
-        ensure!(data.starts_with(&SYNC) && data[15] == 2, "the disc does not start with a MODE2/2352 track");
-        let cue = parse("FILE \"game.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00")?;
+        ensure!(data.starts_with(&SYNC) && [1, 2].contains(&data[15]), "the disc does not start with a data track of 2352 bytes per sector");
+        let cue = parse(&format!("FILE \"game.bin\" BINARY\nTRACK 01 MODE{}/2352\nINDEX 01 00:00:00", data[15]))?;
         Self::new(cue, vec![Source::Memory(shared(data))])
     }
 
@@ -303,7 +350,8 @@ impl Disc {
 
     /// Lay out the tracks. The sectors before 0 are the first track's pregap.
     fn new(cue: Cue, sources: Vec<Source>) -> Result<Self> {
-        let mut disc = Self { sources, runs: vec![], toc: [Track::default(); 101], last_track: cue.tracks.len() as i32, patches: HashMap::new() };
+        let format = if cue.tracks.iter().any(|t| t.mode == 2) { XA } else { 0 };
+        let mut disc = Self { sources, runs: vec![], toc: [Track::default(); 101], format, last_track: cue.tracks.len() as i32, patches: HashMap::new() };
         let mut lba = -PREGAP;
         for (i, listed) in cue.tracks.iter().enumerate() {
             let track = i as u8 + 1;
@@ -327,7 +375,7 @@ impl Disc {
             ensure!(i > 0 || [0, PREGAP].contains(&listed.pregap), "the first track has a strange PREGAP");
             let pregap = if i == 0 { PREGAP } else { listed.pregap };
             let mut run = Run {
-                lba, from: None, relative: indexes[0].1 - indexes[1].1 - pregap, track, index: 0, control: listed.control, pause: true,
+                lba, from: None, relative: indexes[0].1 - indexes[1].1 - pregap, track, index: 0, control: listed.control, mode: listed.mode, pause: true,
             };
             let start = lba;
             disc.runs.push(run);
@@ -345,14 +393,14 @@ impl Disc {
             }
             // When data follows audio, only the last two seconds of the gap belong to the data.
             if let Some(audio) = previous.filter(|p| p.control & DATA_TRACK == 0 && listed.control & DATA_TRACK != 0) {
-                disc.split(disc.toc[track as usize].lba - PREGAP, start, audio.control);
+                disc.split(disc.toc[track as usize].lba - PREGAP, start, audio);
             }
             disc.runs.push(Run { lba, from: None, relative: run.relative + lba - run.lba, pause: true, ..run });
             lba += listed.postgap;
             ensure!(lba < LONGEST, "the disc is too long");
         }
-        let control = cue.tracks[cue.tracks.len() - 1].control;
-        disc.runs.push(Run { lba, from: None, relative: 0, track: LEAD_OUT, index: 1, control, pause: true });
+        let Listed { control, mode, .. } = cue.tracks[cue.tracks.len() - 1];
+        disc.runs.push(Run { lba, from: None, relative: 0, track: LEAD_OUT, index: 1, control, mode, pause: true });
         disc.toc[100] = Track { adr: 1, control: 0, lba, valid: 1 };
         ensure!(lba >= 26, "the disc is too short");
         // Drop empty runs, such as gaps that aren't there.
@@ -361,8 +409,8 @@ impl Disc {
         Ok(disc)
     }
 
-    /// Give the sectors from `start` up to `end` another control field.
-    fn split(&mut self, end: i32, start: i32, control: u8) {
+    /// Give the sectors from `start` up to `end` the kind of another track.
+    fn split(&mut self, end: i32, start: i32, Listed { control, mode, .. }: &Listed) {
         let mut runs = vec![];
         for (i, run) in self.runs.iter().enumerate() {
             let over = self.runs.get(i + 1).map_or(i32::MAX, |next| next.lba);
@@ -371,7 +419,7 @@ impl Disc {
                 runs.push(*run);
                 continue;
             }
-            runs.push(Run { control, ..*run });
+            runs.push(Run { control: *control, mode: *mode, ..*run });
             let skipped = cut - run.lba;
             let from = run.from.map(|(source, at)| (source, at + skipped as u64 * SECTOR as u64));
             runs.push(Run { lba: cut, from, relative: run.relative + skipped, ..*run });
@@ -393,7 +441,7 @@ impl Disc {
     }
 
     pub fn toc(&self) -> Toc {
-        Toc { first: 1, last: self.last_track, format: SESSION_FORMAT, tracks: self.toc }
+        Toc { first: 1, last: self.last_track, format: self.format, tracks: self.toc }
     }
 
     fn run(&self, lba: i32) -> &Run {
@@ -423,12 +471,19 @@ impl Disc {
         if let Some((source, at)) = run.from {
             let at = at + (lba - run.lba) as u64 * SECTOR as u64;
             self.sources[source].read(at, &mut out[..SECTOR]).expect("a disc's file became unreadable");
-        } else if run.control & DATA_TRACK != 0 {
+        } else if run.mode != 0 {
             out[..12].copy_from_slice(&SYNC);
             out[12..15].copy_from_slice(&time(lba + PREGAP));
-            (out[15], out[18], out[22]) = (2, 0x20, 0x20);
-            let code = edc(&out[16..2348]);
-            out[2348..SECTOR].copy_from_slice(&code.to_le_bytes());
+            out[15] = run.mode;
+            if run.mode == 1 {
+                let code = edc(&out[..2064]);
+                out[2064..2068].copy_from_slice(&code.to_le_bytes());
+                parity(&mut out);
+            } else {
+                (out[18], out[22]) = (0x20, 0x20);
+                let code = edc(&out[16..2348]);
+                out[2348..SECTOR].copy_from_slice(&code.to_le_bytes());
+            }
         }
         // Each byte has one bit of each channel: P, which marks gaps, then Q.
         let q = self.position(lba);
@@ -443,8 +498,71 @@ impl Disc {
         out
     }
 
-    /// What BizHawk writes as "SHA1" in movies: a CRC-32 of the table of contents and the first sectors.
+    /// The 2048 bytes of data in a sector of a data track.
+    fn data(&self, lba: i32) -> [u8; 2048] {
+        let sector = self.read(lba);
+        let start = if sector[15] == 1 { 16 } else { 24 };
+        std::array::from_fn(|i| sector[start + i])
+    }
+
+    fn data_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.toc[1..100].iter().filter(|t| t.valid != 0 && t.control & i32::from(DATA_TRACK) != 0)
+    }
+
+    /// As BizHawk tells them apart, but without the consoles that aren't here. It takes discs that it doesn't know for
+    /// PlayStation ones.
+    pub fn kind(&self) -> Option<Kind> {
+        let contains = |data: &[u8], text: &[u8]| data.windows(text.len()).any(|part| part.eq_ignore_ascii_case(text));
+        if self.data_tracks().any(|t| contains(&self.data(t.lba + 1), b"pc engine")) {
+            return Some(Kind::PcEngine);
+        }
+        let first = self.data(0);
+        if self.toc[1].control & i32::from(DATA_TRACK) == 0 {
+            None
+        } else if first.starts_with(b"SEGA SEGASATURN") {
+            Some(Kind::Saturn)
+        } else if first.starts_with(b"SEGADISCSYSTEM") || first[16..].starts_with(b"SEGADISCSYSTEM") {
+            Some(Kind::SegaCd)
+        } else {
+            (self.run(0).mode == 2).then_some(Kind::PlayStation)
+        }
+    }
+
+    /// Where the tracks start, and where the last one ends.
+    pub fn tracks(&self) -> (Vec<i32>, i32) {
+        (self.toc[1..100].iter().filter(|t| t.valid != 0).map(|t| t.lba).collect(), self.toc[100].lba)
+    }
+
+    /// A sector's subcode, one channel after the other.
+    pub fn channels(&self, lba: i32) -> [u8; FULL_SECTOR - SECTOR] {
+        let mut out = [0; FULL_SECTOR - SECTOR];
+        if lba >= -PREGAP {
+            out[..12].fill(if self.run(lba).pause { 0xFF } else { 0 });
+            out[12..24].copy_from_slice(&self.position(lba));
+        }
+        out
+    }
+
+    /// The mode of a track, counted from 0: 1 or 2 for data, and 0 for audio.
+    pub fn mode(&self, track: usize) -> u8 {
+        self.run(self.toc[track + 1].lba).mode
+    }
+
+    /// What BizHawk writes as "SHA1" in movies: for most discs, an MD5 of up to 512 sectors from the start of the
+    /// first data track.
     pub fn bizhawk_hash(&self) -> String {
+        if self.kind() == Some(Kind::PlayStation) {
+            return self.playstation_hash();
+        }
+        let first = self.data_tracks().next().expect("every disc has one").lba;
+        let end = self.toc[1..].iter().filter(|t| t.valid != 0).map(|t| t.lba).find(|lba| *lba > first).expect("the lead-out");
+        let mut hash = Md5::new();
+        (first..end.min(first + 512)).for_each(|lba| hash.update(&self.read(lba)[..SECTOR]));
+        format!("{:X}", hash.finalize())
+    }
+
+    /// For the PlayStation: a CRC-32 of the table of contents and the first sectors.
+    fn playstation_hash(&self) -> String {
         let toc = self.toc();
         let mut data = vec![];
         let numbers = [toc.format, toc.first, toc.last].into_iter()
@@ -479,9 +597,9 @@ mod tests {
     #[test]
     fn same_as_bizhawk() {
         let data = image(40, 0);
-        let [disc] = &open(&data).unwrap()[..] else { panic!() };
+        let [disc] = &open_any(&data).unwrap()[..] else { panic!() };
         assert_eq!(check(disc), ("5EEAB190".into(), "ff83022833ea100b2e6446db1b12b1761a64c519".into()));
-        assert!(open(&data[1..]).is_err() && open(&data[SECTOR - 1..data.len() - 1]).is_err());
+        assert!(open_any(&data[1..]).is_err() && open_any(&data[SECTOR - 1..data.len() - 1]).is_err());
 
         // Set this to keep the files for BizHawk's library.
         let keep = std::env::var_os("ACEKIT_KEEP_DISCS").map(PathBuf::from);
@@ -490,20 +608,28 @@ mod tests {
         for (name, sectors) in [("a", 60), ("b", 400), ("c", 90), ("d", 700)] {
             std::fs::write(folder.join(format!("{name}.bin")), image(sectors, sectors)).unwrap();
         }
+        // The same, but mode 1, and with a text that BizHawk looks for.
+        for (name, sectors) in [("e", 200), ("f", 600)] {
+            let mut data = image(sectors, sectors);
+            data.as_chunks_mut::<SECTOR>().0.iter_mut().for_each(|sector| sector[15] = 1);
+            let (at, text) = if name == "e" { (SECTOR + 16 + 32, "PC Engine CD-ROM SYSTEM") } else { (16, "SEGADISCSYSTEM") };
+            data[at..][..text.len()].copy_from_slice(text.as_bytes());
+            std::fs::write(folder.join(format!("{name}.bin")), data).unwrap();
+        }
         let sbi = [&b"SBI\0"[..], &[0, 2, 0x10, 1, 0x41, 1, 1, 9, 8, 7, 6, 5, 4, 3], &[0, 2, 0x20, 2, 1, 2, 3],
             &[0, 2, 0x31, 3, 7, 8, 9]].concat();
         std::fs::write(folder.join("protected.sbi"), sbi).unwrap();
         for (name, cue, hash, sectors) in CASES {
             let path = folder.join(format!("{name}.cue"));
             std::fs::write(&path, cue).unwrap();
-            let discs = open(&list(&[path]).unwrap()).unwrap();
+            let discs = open_any(&list(&[path]).unwrap()).unwrap();
             let found = check(&discs[0]);
             println!("{name} {} {}", found.0, found.1);
             assert!(keep.is_some() || found == (hash.to_string(), sectors.to_string()), "{name}");
         }
     }
 
-    const CASES: [(&str, &str, &str, &str); 6] = [
+    const CASES: [(&str, &str, &str, &str); 9] = [
         // As Redump has them: one file per track, each with its gap.
         ("redump", "REM x\nCATALOG 0000000000000\nFILE \"a.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n\
             FILE \"b.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n\
@@ -520,6 +646,19 @@ mod tests {
             FILE \"d.bin\" BINARY\nTRACK 03 MODE2/2352\nINDEX 00 00:00:00\nINDEX 01 00:03:20", "52D61238", "77cde71234c155398106748baaf2af4f668e2258"),
         // The part of a file before index 1 is a gap, even if the sheet doesn't say so.
         ("implied", "FILE \"a.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\nFILE \"b.bin\" BINARY\nTRACK 02 AUDIO\nINDEX 01 00:02:00", "B7375563", "c62c97d093ca5ca2295a2618c1bb33d57ce54728"),
+        // Mode 1, as on the Sega CD and Saturn, with a gap before and after audio.
+        ("mode1", "FILE \"e.bin\" BINARY\nTRACK 01 MODE1/2352\nPREGAP 00:02:00\nINDEX 01 00:00:00\n\
+            FILE \"c.bin\" BINARY\nTRACK 02 AUDIO\nPREGAP 00:02:00\nINDEX 01 00:00:00\nPOSTGAP 00:00:20", "A13EB33FD2D68CF39AA767FE4D249B48",
+            "e0a72d6999e686b6bbce8ad47001765a2b82a131"),
+        // Audio first, as on the PC Engine. The text there is what BizHawk knows such a disc by.
+        ("audio-first", "FILE \"c.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n\
+            FILE \"e.bin\" BINARY\nTRACK 02 MODE1/2352\nPREGAP 00:03:00\nINDEX 01 00:00:00\n\
+            FILE \"a.bin\" BINARY\nTRACK 03 AUDIO\nINDEX 00 00:00:00\nINDEX 01 00:00:30", "EFBCEF05F2D25D915278D68476D9B81D",
+            "32624fc02ae65530845d715a2e5ac382fe8316dd"),
+        // A data track of more than 512 sectors, and one of another mode after it.
+        ("long", "FILE \"f.bin\" BINARY\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n\
+            FILE \"b.bin\" BINARY\nTRACK 02 MODE2/2352\nPREGAP 00:02:00\nINDEX 01 00:00:00", "C578A3E1566D7B69B441FD967777FF29",
+            "1c94e8331dc1dd39c52617b70114c2163f043f4c"),
         ("protected", "FILE \"b.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00", "D5018FDA", "165912f6ff4c0775e0f6e5acc38c8dce9aecaa90"),
     ];
 
@@ -528,8 +667,7 @@ mod tests {
         let good = "FILE \"a.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:20";
         assert!(parse(good).is_ok());
         for (from, to) in [
-            ("a.bin", "../a.bin"), ("a.bin", "a.wav"), ("BINARY", "WAVE"), ("BINARY", "MOTOROLA"), ("01 MODE2/2352", "01 AUDIO"),
-            ("MODE2/2352", "MODE1/2352"), ("TRACK 02", "TRACK 03"), ("INDEX 01 00:00:00", "INDEX 01 00:00:01"),
+            ("a.bin", "../a.bin"), ("a.bin", "a.wav"), ("BINARY", "WAVE"), ("BINARY", "MOTOROLA"), ("MODE2/2352", "MODE1/2048"), ("TRACK 02", "TRACK 03"), ("INDEX 01 00:00:00", "INDEX 01 00:00:01"),
             ("INDEX 01 00:00:20", "INDEX 02 00:00:20"), ("INDEX 01 00:00:20", "INDEX 00 00:00:20"), ("00:00:20", "0:20"),
             ("AUDIO\n", "AUDIO\nFLAGS SCMS\n"), ("AUDIO\n", "AUDIO\nREM session 2\n"), ("AUDIO\n", "AUDIO\nSURPRISE\n"),
             ("TRACK 02", "POSTGAP 00:01:00\nTRACK 02"), ("TRACK 02", "FILE \"b.bin\" BINARY\nFILE \"c.bin\" BINARY\nTRACK 02"),

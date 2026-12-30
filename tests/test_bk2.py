@@ -3,6 +3,7 @@ import json
 import re
 import zipfile
 
+from acekit import pce, saturn
 from acekit.bk2 import CONSOLES, InvalidMovie, read_movie, read_subtitles, write_movie
 from acekit.n64 import pads
 from acekit.nds import touch
@@ -14,6 +15,17 @@ CARTRIDGE = b"rom"
 def disc(fill):
     """An image of a disc with 30 sectors."""
     return b"".join(b"\0" + b"\xff" * 10 + bytes([0, 0, 2, n, 2]) + bytes([fill]) * 2336 for n in range(30))
+
+
+def data_disc(text, sector=0):
+    """An image of a disc with 30 sectors of mode 1, with this at the start of one of them."""
+    return b"".join(b"\0" + b"\xff" * 10 + bytes([0, 0, 2, n, 1]) + (text if n == sector else b"").ljust(2336, b"\1") for n in range(30))
+
+
+# By platform, or for the Sega CD, whose platform is the Genesis, by the start of the console's name.
+DISCS = {"PSX": disc(1), "PCECD": data_disc(b"PC Engine CD-ROM SYSTEM", 1), "SCD": data_disc(b"SEGADISCSYSTEM"),
+         "SAT": data_disc(b"SEGA SEGASATURN ")}
+BIOS = {"PSX": 0x80000, "PCECD": 0x40000, "SCD": 0x20000, "SAT": 0x80000}
 
 
 def edit(good, name, change):
@@ -37,8 +49,9 @@ def rejected(*args):
 
 
 for console, c in CONSOLES.items():
-    ROM = disc(1) if c.platform == "PSX" else CARTRIDGE
-    bios = bytes(0x80000 if c.platform == "PSX" else 4) if c.needs_bios else None
+    kind = "SCD" if console.startswith("SCD_") else c.platform
+    ROM = DISCS.get(kind, CARTRIDGE)
+    bios = bytes(BIOS.get(kind, 4)) if c.needs_bios else None
     masks = [0] + [1 << i for i in range(len(c.buttons))] + [(1 << len(c.buttons)) - 1]
     buf = io.BytesIO()
     write_movie(buf, masks, ROM, console, bios)
@@ -109,6 +122,54 @@ for console, c in CONSOLES.items():
         assert read_movie(buf.getvalue(), ROM, console, 1000, bios) == places
         with zipfile.ZipFile(buf) as movie:
             assert "|    0,....|  255,  128,  128,  255," in movie.read("Input Log.txt").decode()
+    elif c.platform == "PCECD":
+        bad |= {
+            "no BIOS named": header("PCECD_Firmware_Bios", "Something"),
+            "core setting": sync(MednafenValues={"pce.arcadecard": "0"}),
+            "Reset": log("|    0,..", "|    0,.r"),
+            "disc that isn't there": log("|    0,", "|    1,"),
+        }
+        assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:]) and rejected(good, data_disc(b"PC Engine", 1), console, 100, bios)
+        assert rejected(good, disc(1), console, 100, bios)
+        trays = [pce.OPEN_TRAY, pce.insert(0) | 1, pce.OPEN_TRAY, pce.insert(None)]
+        buf = io.BytesIO()
+        write_movie(buf, trays, ROM, console, bios)
+        assert read_movie(buf.getvalue(), ROM, console, 100, bios) == trays
+        with zipfile.ZipFile(buf) as movie:
+            lines = movie.read("Input Log.txt").decode().split("\n")
+        idle = "|" + "." * 14
+        assert f"|    0,..!.{idle * 5}|" in lines and f"|   -1,...!{idle * 5}|" in lines, lines
+        assert f"|    0,...!|{'.' * 13}1{idle * 4}|" in lines, lines
+    elif c.platform == "SAT":
+        bad |= {
+            "no BIOS named": header("SAT_Firmware_", "Something_"),
+            "core setting": sync(MednafenValues={"ss.cart": "extram4"}),
+            "other pad": sync(PortDevices={"0": "3dpad"}),
+            "Reset": log("|    0,..", "|    0,.r"),
+            "arcade button": log("||....|", "||.T..|"),
+            "disc that isn't there": log("|    0,", "|    1,"),
+        }
+        assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:]) and rejected(good, DISCS["SCD"], console, 100, bios)
+        trays = [saturn.OPEN_TRAY, saturn.insert(0) | 1 << 12, saturn.OPEN_TRAY, saturn.insert(None)]
+        buf = io.BytesIO()
+        write_movie(buf, trays, ROM, console, bios)
+        assert read_movie(buf.getvalue(), ROM, console, 100, bios) == trays
+        with zipfile.ZipFile(buf) as movie:
+            lines = movie.read("Input Log.txt").decode().split("\n")
+        rest = "|" + "." * 13 + "|" * 11 + "....|"
+        assert f"|    0,...!|............r{rest}" in lines and f"|   -1,...!|{'.' * 13}{rest}" in lines, lines
+    elif kind == "SCD":
+        region = {"US": 1, "EU": 2, "JP": 3}[console[4:]]
+        bad |= {
+            "no BIOS named": header(f"GEN_Firmware_CD_BIOS_{console[4:]}", "Something"),
+            "other region": sync(Region=region % 3 + 1),
+            "second pad": sync(ControlTypeRight=1),
+            "region not stated": edit(good, "SyncSettings.json", lambda t: re.sub('"Region": [0-9], ', "", t)),
+        }
+        assert rejected(good, ROM, console, 100, bytes([1]) + bios[1:]) and rejected(good, data_disc(b"SEGADISCSYSTEM2"), console, 100, bios)
+        assert rejected(good, DISCS["PCECD"], console, 100, bios)
+        with zipfile.ZipFile(io.BytesIO(good)) as movie:
+            assert "\n|..<.|........|\n|...>|........|\n" in movie.read("Input Log.txt").decode()
     elif c.needs_bios:
         bad |= {
             "no BIOS named": header("FirmwareSHA1", "Something"),
@@ -211,6 +272,13 @@ for console, c in CONSOLES.items():
             lines = movie.read("Input Log.txt").decode().split("\n")
         idle = "|" + "." * 14
         assert f"|P.{f'|UDLRsR......{two}{one}' * 5}|" in lines and f"|..|{'.' * 12}{two}.{idle * 4}|" in lines
+    elif c.platform == "NGP":
+        bad |= {
+            "other language": sync(MednafenValues={"ngp.language": "japanese"}),
+            "Reset": log("|..", "|.r"),
+        }
+        with zipfile.ZipFile(io.BytesIO(good)) as movie:
+            assert "\n|P.|UDLROAB|\n" in movie.read("Input Log.txt").decode()
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),

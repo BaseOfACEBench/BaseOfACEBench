@@ -1,5 +1,6 @@
-# BizHawk's Genesis Plus GX core, built from source with a patch that reports what the Z80 does. It is for the
-# Master System and Game Gear, where that is the main processor. The Genesis uses BizHawk's own build.
+# BizHawk's Genesis Plus GX core, built from source with a patch. For the Master System and Game Gear, it reports what
+# the Z80 does, which is the main processor there. For the Sega CD, it reports only the first of its two 68000s, where
+# BizHawk's build mixes them up. The Genesis uses BizHawk's own build.
 #
 # It runs inside Waterbox: see bsnes.nix, which has the toolchain.
 { pkgs, toolchain, llvm-project }:
@@ -22,7 +23,7 @@ let
   };
 in
 pkgs.stdenvNoCC.mkDerivation {
-  pname = "bizhawk-gpgx-z80";
+  pname = "bizhawk-gpgx-hooks";
   inherit version;
   src = bizhawk;
 
@@ -31,7 +32,7 @@ pkgs.stdenvNoCC.mkDerivation {
     rmdir waterbox/gpgx/Genesis-Plus-GX 2> /dev/null || true
     cp -r --no-preserve=mode ${genesis-plus-gx} waterbox/gpgx/Genesis-Plus-GX
   '';
-  patches = [ ./gpgx-z80.patch ];
+  patches = [ ./gpgx-hooks.patch ];
   patchFlags = [ "-p1" "--binary" ];
   postPatch = ''
     cd waterbox

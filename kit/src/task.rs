@@ -138,7 +138,7 @@ fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Consol
     ensure!(names.windows(2).all(|n| n[0] != n[1]), "two files have the same name");
     ensure!(spec.bios().iter().all(|f| f.files.is_empty()), "bios can't have more files");
     ensure!(is_cue(&spec.rom) || spec.rom.files.is_empty(), "only a game with a .cue file can have more files");
-    ensure!(!is_cue(&spec.rom) || system.name == "psx", "only the PlayStation has discs");
+    ensure!(!is_cue(&spec.rom) || console.discs().is_some(), "{} has no discs", console.name);
     let (size, standard) = (spec.payload_size.unwrap_or(system.payload_size), system.payload_size);
     ensure!(size <= standard, "payload_size can't be over the standard {standard}");
     ensure!(size == standard || spec.payload_size_reason.as_ref().is_some_and(|r| !r.is_empty()),
@@ -225,8 +225,10 @@ impl Task {
         match self.console.name {
             "CGB_E" => "gbc",
             "GG_US" | "GG_JP" => "gg",
+            "SCD_US" | "SCD_JP" | "SCD_EU" => "segacd",
             "WSC" => "wsc",
-            "TG16" => "tg16",
+            "TG16" | "TG16_CD" => "tg16",
+            "PCE_CD" => "pcecd",
             "SGX" => "sgx",
             _ => self.system.name,
         }
@@ -235,7 +237,9 @@ impl Task {
     /// Whether a payload can be here: entirely in one part of writable memory.
     pub fn has_ram(&self, start: i64, end: i64) -> bool {
         // The emulator gives the first WonderSwan the RAM of the Color.
-        let missing = self.console.name == "WS" && start < 0x1_0000 && end > 0x4000;
+        let missing = self.console.name == "WS" && start < 0x1_0000 && end > 0x4000
+            // Only the Sega CD has more than work RAM.
+            || self.console.name == "MD1_US" && start < 0xFF_0000;
         !missing && self.system.ram.iter().any(|&(from, to)| from <= start && end <= to)
     }
 

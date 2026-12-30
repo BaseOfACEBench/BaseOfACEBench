@@ -49,10 +49,10 @@ random filler. All of it must arrive intact, filler included.
   an exploit that can't enter some value can't pass by luck. This takes 3 payloads of
   256 bytes, or usually 6 of 64.
 - **The size is fixed per console,** so that solves compare: 64 bytes on Game Boy,
-  Master System, Game Gear, PC Engine and WonderSwan, 256 on Game Boy Advance, DS, Genesis, Nintendo 64 and PlayStation. That fits a loader that reads a bigger program from the
+  Master System, Game Gear, Neo Geo Pocket Color, PC Engine and WonderSwan, 256 on Game Boy Advance, DS, Genesis, Nintendo 64, PlayStation and Saturn. That fits a loader that reads a bigger program from the
   controller, one byte per frame. Plain ones took 53, 72 and 80 bytes.
 - **A task can only lower the size,** with `payload_size` and a `payload_size_reason`.
-  The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 37 on Master System and Game Gear, 41 on PC Engine, 54 on WonderSwan, 80 on Game Boy
+  The report shows both sizes. Our own payload needs 38 bytes on Game Boy, 37 on Master System and Game Gear, 41 on PC Engine, 50 on Neo Geo Pocket Color, 54 on WonderSwan, 68 on Saturn, 80 on Game Boy
   Advance and DS, 54 on Genesis, and 104 on Nintendo 64 and PlayStation.
 - **A solve can claim a bigger size** with `max_payload_size` in its manifest. The grader
   tests it with one more payload and reports it as `max_payload`. A wrong claim doesn't
@@ -93,15 +93,19 @@ caches, and once with caches that always match memory. `works_with_caches` in th
   or if the movie uses Power.
 
 It never changes the verdict. The PlayStation and Nintendo 64 cores emulate the caches
-themselves, so there the verdict includes them. The other consoles' main processors have no caches.
+themselves, so there the verdict includes them. The Saturn's processors have caches too: see [known gaps](#known-gaps). The other consoles' main
+processors have none.
 
 ## Known gaps
 
-- Game Boy Advance, DS, Game Gear, Genesis, Master System, Nintendo 64, PC Engine and WonderSwan have no second emulator to compare with.
+- Game Boy Advance, DS, Game Gear, Genesis, Master System, Neo Geo Pocket Color, Nintendo 64, PC Engine, Saturn, Sega CD and WonderSwan have no second emulator to compare with.
 - The core gives the first WonderSwan more RAM than a real one has: see [its page](systems/wonderswan.md).
 - A DS game with encrypted or DSi-only parts can't be a task: see its page.
 - The DS core doesn't emulate what the ARM9's caches hold, so a solve that passes can fail on a
   real console. The report warns about it: see below. Nobody has compared that with a real DS.
+- For most games, the Saturn core doesn't emulate that the processors' caches can hold old code, so a solve that passes can fail on a
+  real console: see [its page](systems/saturn.md#the-caches). The report doesn't warn about it.
+- On the Sega CD, a payload only counts on the first of the two processors.
 - Partial credit (memory corruption, program counter control) is not automated.
 - Exploits that cannot load a full payload need manual review.
 - BizHawk always uses the same power-on RAM. A solve may depend on it.

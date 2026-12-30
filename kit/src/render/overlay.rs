@@ -50,13 +50,21 @@ const NINTENDO: [Button; 6] = [
     ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("start", Pill, [210, 104, 56, 20], "STA", "S"),
     ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"),
 ];
-const GENESIS: [Button; 4] = [
+/// The last two are only there with a CD drive.
+const GENESIS: [Button; 6] = [
     ("a", Round, [236, 68, 52, 52], "A", "A"), ("b", Round, [300, 52, 52, 52], "B", "B"),
     ("c", Round, [364, 36, 52, 52], "C", "C"), ("start", Pill, [270, 12, 64, 20], "START", "S"),
+    ("previous disk", Pill, [144, 134, 70, 18], "DISC -", "disc-"), ("next disk", Pill, [224, 134, 70, 18], "DISC +", "disc+"),
 ];
-const PC_ENGINE: [Button; 4] = [
+/// The last two are only there with a CD drive.
+const PC_ENGINE: [Button; 6] = [
     ("II", Round, [268, 48, 56, 56], "II", "2"), ("I", Round, [344, 48, 56, 56], "I", "1"),
     ("select", Pill, [144, 104, 56, 20], "SEL", "s"), ("run", Pill, [210, 104, 56, 20], "RUN", "R"),
+    ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
+];
+const NEO_GEO_POCKET: [Button; 3] = [
+    ("a", Round, [272, 72, 52, 52], "A", "A"), ("b", Round, [344, 48, 52, 52], "B", "B"),
+    ("option", Pill, [316, 10, 80, 20], "OPTION", "O"),
 ];
 const MASTER_SYSTEM: [Button; 3] = [
     ("b1", Round, [268, 48, 56, 56], "1", "1"), ("b2", Round, [344, 48, 56, 56], "2", "2"),
@@ -65,6 +73,25 @@ const MASTER_SYSTEM: [Button; 3] = [
 const GAME_GEAR: [Button; 3] = [
     ("b1", Round, [272, 72, 52, 52], "1", "1"), ("b2", Round, [344, 48, 52, 52], "2", "2"),
     ("start", Pill, [324, 10, 72, 20], "START", "S"),
+];
+const SATURN: [Button; 11] = [
+    ("a", Round, [270, 84, 40, 40], "A", "A"), ("b", Round, [318, 72, 40, 40], "B", "B"), ("c", Round, [366, 60, 40, 40], "C", "C"),
+    ("x", Round, [266, 44, 32, 32], "X", "X"), ("y", Round, [308, 32, 32, 32], "Y", "Y"), ("z", Round, [350, 20, 32, 32], "Z", "Z"),
+    ("l", Pill, [144, 12, 56, 20], "L", "L"), ("r", Pill, [210, 12, 56, 20], "R", "R"), ("start", Pill, [177, 104, 56, 20], "START", "S"),
+    ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
+];
+const SATURN_PAIR: [Button; 28] = [
+    ("right", Rect, [44, 54, 22, 22], "▶", "▶"), ("left", Rect, [0, 54, 22, 22], "◀", "◀"),
+    ("up", Rect, [22, 32, 22, 22], "▲", "▲"), ("down", Rect, [22, 76, 22, 22], "▼", "▼"),
+    ("a", Round, [88, 74, 30, 30], "A", "A"), ("b", Round, [122, 66, 30, 30], "B", "B"), ("c", Round, [156, 58, 30, 30], "C", "C"),
+    ("x", Round, [86, 44, 24, 24], "X", "X"), ("y", Round, [116, 36, 24, 24], "Y", "Y"), ("z", Round, [146, 28, 24, 24], "Z", "Z"),
+    ("l", Pill, [0, 108, 40, 16], "L", "L"), ("r", Pill, [46, 108, 40, 16], "R", "R"), ("start", Pill, [100, 110, 50, 16], "STA", "S"),
+    ("p2 right", Rect, [268, 54, 22, 22], "▶", "2:▶"), ("p2 left", Rect, [224, 54, 22, 22], "◀", "2:◀"),
+    ("p2 up", Rect, [246, 32, 22, 22], "▲", "2:▲"), ("p2 down", Rect, [246, 76, 22, 22], "▼", "2:▼"),
+    ("p2 a", Round, [312, 74, 30, 30], "A", "2:A"), ("p2 b", Round, [346, 66, 30, 30], "B", "2:B"), ("p2 c", Round, [380, 58, 30, 30], "C", "2:C"),
+    ("p2 x", Round, [310, 44, 24, 24], "X", "2:X"), ("p2 y", Round, [340, 36, 24, 24], "Y", "2:Y"), ("p2 z", Round, [370, 28, 24, 24], "Z", "2:Z"),
+    ("p2 l", Pill, [224, 108, 40, 16], "L", "2:L"), ("p2 r", Pill, [270, 108, 40, 16], "R", "2:R"), ("p2 start", Pill, [324, 110, 50, 16], "STA", "2:S"),
+    ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
 ];
 const SNES: [Button; 8] = [
     ("a", Round, [366, 48, 40, 40], "A", "A"), ("b", Round, [326, 84, 40, 40], "B", "B"),
@@ -95,12 +122,12 @@ const PLAYSTATION: [Button; 15] = [
     ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
 ];
 
-/// Puts in the disc that byte 3 of the input mask names. That byte means nothing without it.
+/// Puts in the disc that a byte of the input mask names. That byte means nothing without it.
 const CLOSE: &str = "close tray";
 
 /// The number of the disc that goes in, counted from 1, or "-" for none.
-fn disc(mask: u64) -> String {
-    match (mask >> 24) as i8 {
+fn disc(mask: u64, shift: Option<u32>) -> String {
+    match (mask >> shift.unwrap_or(0)) as i8 {
         -1 => "-".into(),
         n => (i32::from(n) + 1).to_string(),
     }
@@ -211,7 +238,7 @@ const SNES_PAIR: [Button; 24] = [
     ("p2 r", Pill, [352, 8, 40, 14], "R", "R"),
 ];
 
-const PC_ENGINE_PAIR: [Button; 16] = [
+const PC_ENGINE_PAIR: [Button; 18] = [
     ("right", Rect, [52, 50, 26, 26], "▶", "▶"), ("left", Rect, [0, 50, 26, 26], "◀", "◀"),
     ("up", Rect, [26, 24, 26, 26], "▲", "▲"), ("down", Rect, [26, 76, 26, 26], "▼", "▼"),
     ("II", Round, [108, 46, 36, 36], "II", "2"), ("I", Round, [152, 46, 36, 36], "I", "1"),
@@ -220,6 +247,7 @@ const PC_ENGINE_PAIR: [Button; 16] = [
     ("p2 up", Rect, [250, 24, 26, 26], "▲", "▲"), ("p2 down", Rect, [250, 76, 26, 26], "▼", "▼"),
     ("p2 II", Round, [332, 46, 36, 36], "II", "2"), ("p2 I", Round, [376, 46, 36, 36], "I", "1"),
     ("p2 select", Pill, [308, 98, 44, 18], "SEL", "s"), ("p2 run", Pill, [358, 98, 44, 18], "RUN", "R"),
+    ("open tray", Pill, [144, 134, 56, 18], "OPEN", "open"), (CLOSE, Pill, [210, 134, 56, 18], "SHUT", "disc"),
 ];
 /// From one of five pads to the next.
 const PAD_STEP: usize = 88;
@@ -299,6 +327,8 @@ pub struct Game<'a> {
     pub revision: Option<&'a str>,
     /// Bit n of an input mask is `buttons[n]`.
     pub buttons: &'a [&'a str],
+    /// Where an input mask has the number of the disc that goes in, if the game is on discs.
+    pub disc: Option<u32>,
     pub by: Option<&'a str>,
 }
 
@@ -323,6 +353,7 @@ pub struct Overlay<'a> {
     heading: Vec<Line>,
     /// With their bits of the input mask.
     buttons: Vec<(u64, Button)>,
+    disc: Option<u32>,
     /// The last few distinct inputs and how long each lasted, oldest first.
     history: Vec<(u64, usize)>,
     status_lines: HashMap<String, (usize, Vec<String>)>,
@@ -342,11 +373,13 @@ impl<'a> Overlay<'a> {
         let more = (0..).zip(game.buttons).filter(|(_, b)| ["p3 ", "p4 ", "p5 "].iter().any(|p| b.starts_with(p))).fold(0, |all, (i, _)| all | 1 << i);
         let five = inputs.iter().any(|mask| mask & more != 0);
         let one = CROSS.iter().chain(match game.system {
-            "genesis" => &GENESIS[..],
+            "genesis" | "segacd" => &GENESIS[..],
             "nds" => &DS,
             "psx" => &PLAYSTATION,
+            "saturn" => &SATURN,
             "sms" => &MASTER_SYSTEM,
-            "pce" | "tg16" | "sgx" => &PC_ENGINE,
+            "pce" | "pcecd" | "tg16" | "sgx" => &PC_ENGINE,
+            "ngpc" => &NEO_GEO_POCKET,
             "gg" => &GAME_GEAR,
             "snes" => &SNES,
             _ => &NINTENDO,
@@ -354,10 +387,11 @@ impl<'a> Overlay<'a> {
         let all: Vec<&Button> = match (two, game.system) {
             (false, "wonderswan" | "wsc") => WONDERSWAN.iter().collect(),
             (true, "wonderswan" | "wsc") => WONDERSWAN_UPRIGHT.iter().collect(),
-            (_, "pce" | "tg16" | "sgx") if five => PC_ENGINE_FIVE.iter().collect(),
-            (true, "pce" | "tg16" | "sgx") => PC_ENGINE_PAIR.iter().collect(),
+            (_, "pce" | "pcecd" | "tg16" | "sgx") if five => PC_ENGINE_FIVE.iter().collect(),
+            (true, "pce" | "pcecd" | "tg16" | "sgx") => PC_ENGINE_PAIR.iter().collect(),
             (false, "n64") => NINTENDO_64.iter().collect(),
             (true, "n64") => NINTENDO_64_PAIR.iter().collect(),
+            (true, "saturn") => SATURN_PAIR.iter().collect(),
             (true, "sms") => MASTER_SYSTEM_PAIR.iter().collect(),
             (true, "snes") => SNES_PAIR.iter().collect(),
             (true, _) => NES_PAIR.iter().collect(),
@@ -370,7 +404,7 @@ impl<'a> Overlay<'a> {
         }).collect();
         let mut overlay = Self {
             fonts: Fonts::load(Path::new(&folder))?, brand, payload, inputs, subtitles, heading: vec![], buttons,
-            history: vec![], status_lines: HashMap::new(),
+            disc: game.disc, history: vec![], status_lines: HashMap::new(),
         };
         overlay.heading = overlay.make_heading(game)?;
         // Go back only as far as the history shows.
@@ -385,8 +419,8 @@ impl<'a> Overlay<'a> {
     }
 
     fn remember(&mut self, mut mask: u64) {
-        if self.buttons.iter().any(|(bit, button)| button.0 == CLOSE && mask & bit == 0) {
-            mask &= !(0xFF << 24);
+        if let Some(shift) = self.disc && self.buttons.iter().any(|(bit, button)| button.0 == CLOSE && mask & bit == 0) {
+            mask &= !(0xFF << shift);
         }
         match self.history.last_mut() {
             Some((last, count)) if *last == mask => *count += 1,
@@ -559,7 +593,7 @@ impl<'a> Overlay<'a> {
                 canvas.rounded_rectangle((x, y), (x + 13, y + 13), 6, color);
             }
             let font = (Face::MonoBold, if shape == Pill { 12 } else if w < 40 { 15 } else { 20 });
-            let label = if name == CLOSE && mask & bit != 0 { format!("DISC {}", disc(mask)) } else { label.into() };
+            let label = if name == CLOSE && mask & bit != 0 { format!("DISC {}", disc(mask, self.disc)) } else { label.into() };
             canvas.text(&self.fonts, (PAD + x + w / 2, TOP + y + h / 2), &label, font, ink, Anchor::Middle);
         }
     }
@@ -600,11 +634,11 @@ impl<'a> Overlay<'a> {
             }
             // Longer names don't fit in columns.
             let sticks: Vec<&Stick> = self.buttons.iter().filter_map(|(_, button)| Stick::of(button.0)).collect();
-            let listed = !sticks.is_empty() || self.buttons.len() == PC_ENGINE_FIVE.len();
+            let listed = !sticks.is_empty() || self.disc.is_some() || self.buttons.len() == PC_ENGINE_FIVE.len();
             let mut names = vec![];
             for (i, (_, button)) in self.buttons.iter().enumerate().filter(|(_, (bit, _))| mask & bit != 0) {
                 if listed {
-                    names.push(if button.0 == CLOSE { format!("{}{}", button.4, disc(mask)) } else { button.4.into() });
+                    names.push(if button.0 == CLOSE { format!("{}{}", button.4, disc(mask, self.disc)) } else { button.4.into() });
                 } else {
                     canvas.text(&self.fonts, (PAD + i * step, y), button.4, (Face::Mono, 16), color, Anchor::Left);
                 }
@@ -653,7 +687,7 @@ mod tests {
 
     fn overlay<'a>(payload: &'a Payload, subtitles: &'a [Subtitle]) -> Overlay<'a> {
         let buttons = ["a", "b", "select", "start", "right", "left", "up", "down", "r", "l", "power"];
-        let game = Game { title: "Some Game", system: "gba", region: Some("USA"), revision: None, buttons: &buttons, by: Some("Someone") };
+        let game = Game { title: "Some Game", system: "gba", region: Some("USA"), revision: None, buttons: &buttons, disc: None, by: Some("Someone") };
         Overlay::new(&game, Some(payload), &[0; 5000], subtitles, 0).unwrap()
     }
 
@@ -724,7 +758,7 @@ mod tests {
     fn shows_the_inputs_before_a_late_start() {
         let payload = Payload { code: code(), addr: 0, correct: None };
         let inputs = [vec![1; 9], vec![2; 3], vec![0; 2], vec![4; 1], vec![8; 5], vec![0; 200]].concat();
-        let game = Game { title: "x", system: "gba", region: None, revision: None, buttons: &["a", "b", "select", "start"], by: None };
+        let game = Game { title: "x", system: "gba", region: None, revision: None, buttons: &["a", "b", "select", "start"], disc: None, by: None };
         let panel = |start| Overlay::new(&game, Some(&payload), &inputs, &[], start).unwrap().history;
         assert_eq!(panel(20), [(2, 3), (0, 2), (4, 1), (8, 5)]);
         assert_eq!(panel(10), [(1, 9), (2, 1)]);
@@ -732,7 +766,7 @@ mod tests {
 
         // A disc number without the button that puts it in changes nothing.
         let inputs = [0, 1 << 24, 2 << 24, 2 | 1 << 24, 2 | 2 << 24, 0];
-        let game = Game { title: "x", system: "psx", region: None, revision: None, buttons: &["open tray", CLOSE], by: None };
+        let game = Game { title: "x", system: "psx", region: None, revision: None, buttons: &["open tray", CLOSE], disc: Some(24), by: None };
         let panel = Overlay::new(&game, Some(&payload), &inputs, &[], 5).unwrap();
         assert_eq!(panel.history, [(0, 3), (2 | 1 << 24, 1), (2 | 2 << 24, 1)]);
     }

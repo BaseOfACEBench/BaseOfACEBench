@@ -34,10 +34,10 @@ which parts are yours and which are theirs.
 # Take over a retro game using only the controller
 
 - **Game:** GAME NAME (REGION, REVISION)
-- **Console:** `gba`, `gameboy`, `genesis`, `n64`, `nds`, `nes`, `pce`, `psx`, `sms`, `snes` or `wonderswan`. Game Boy Color is
-  `gameboy`, TurboGrafx-16 and SuperGrafx are `pce`, Master System and Game Gear are `sms`, and WonderSwan Color is `wonderswan`
+- **Console:** `gba`, `gameboy`, `genesis`, `n64`, `nds`, `nes`, `ngpc`, `pce`, `psx`, `saturn`, `sms`, `snes` or `wonderswan`. Game Boy Color is
+  `gameboy`, Sega CD is `genesis`, TurboGrafx-16, SuperGrafx and their CD drive are `pce`, Master System and Game Gear are `sms`, and WonderSwan Color is `wonderswan`
 - **ROM:** `./FILE`
-- **BIOS:** `./FILE` for Game Boy Advance, none or `./FILE` for Game Boy (Color), none or `./BIOS9 ./BIOS7 ./FIRMWARE` for DS, otherwise none
+- **BIOS:** `./FILE` for Game Boy Advance, PlayStation, Saturn, Sega CD and PC Engine CD, none or `./FILE` for Game Boy (Color), none or `./BIOS9 ./BIOS7 ./FIRMWARE` for DS, otherwise none
 - **Benchmark repo:** `~/acebench`
 
 Find a way to get arbitrary code execution (ACE) in this game: use its own bugs,

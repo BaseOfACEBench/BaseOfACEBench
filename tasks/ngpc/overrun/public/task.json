@@ -1,0 +1,11 @@
+{
+  "id": "ngpc/overrun",
+  "title": "Overrun",
+  "system": "ngpc",
+  "core": "NeoPop",
+  "console": "NGPC",
+  "rom": {"file": "game.ngc", "sha1": ""},
+  "bios": null,
+  "result_addr": "0x5800",
+  "max_frames": 36000
+}

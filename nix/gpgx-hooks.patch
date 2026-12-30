@@ -1,0 +1,68 @@
+--- a/waterbox/gpgx/Genesis-Plus-GX/core/m68k/s68kcpu.c
++++ b/waterbox/gpgx/Genesis-Plus-GX/core/m68k/s68kcpu.c
+@@ -2,6 +2,9 @@
+ /*                            SUB 68K CORE                                  */
+ /* ======================================================================== */
+ 
++/* what this processor does would look like the main one's */
++#undef HOOK_CPU
++
+ extern int scd_68k_irq_ack(int level);
+ 
+ #define m68ki_cpu s68k
+--- a/waterbox/gpgx/Genesis-Plus-GX/core/z80/z80.c
++++ b/waterbox/gpgx/Genesis-Plus-GX/core/z80/z80.c
+@@ -632,7 +632,14 @@ INLINE void BURNODD(int cycles, int opcodes, int cyclesum)
+ /***************************************************************
+  * Write a byte to given memory location
+  ***************************************************************/
+-#define WM(addr,value) z80_writemem(addr,value)
++INLINE void WM( UINT32 addr, UINT8 value )
++{
++#ifdef HOOK_CPU
++  if (UNLIKELY(cpu_hook))
++    cpu_hook(HOOK_Z80_W, 1, addr & 0xffff, value);
++#endif
++  z80_writemem(addr,value);
++}
+ 
+ /***************************************************************
+  * Read a word from given memory location
+@@ -3430,6 +3437,11 @@ void z80_run(unsigned int cycles)
+ 
+     Z80.after_ei = FALSE;
+     R++;
++#ifdef HOOK_CPU
++    /* a halted processor repeats the same instruction */
++    if (UNLIKELY(cpu_hook) && !HALT)
++      cpu_hook(HOOK_Z80_E, 1, PCD, 0);
++#endif
+     EXEC_INLINE(op,ROP());
+   }
+ } 
+--- a/waterbox/gpgx/cinterface/cinterface.c
++++ b/waterbox/gpgx/cinterface/cinterface.c
+@@ -806,6 +806,23 @@ unsigned bk_cpu_hook(hook_type_t type, int width, unsigned address, unsigned val
+ 			break;
+ 		}
+ 
++		// Only where the Z80 is the main processor.
++		case HOOK_Z80_E:
++		{
++			if (biz_execcb && (system_hw & SYSTEM_PBC) != SYSTEM_MD)
++				biz_execcb(address, value);
++
++			break;
++		}
++
++		case HOOK_Z80_W:
++		{
++			if (biz_writecb && (system_hw & SYSTEM_PBC) != SYSTEM_MD)
++				biz_writecb(address, value);
++
++			break;
++		}
++
+ 		default: break;
+ 	}
+ 	return value;

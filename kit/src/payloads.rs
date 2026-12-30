@@ -209,6 +209,34 @@ pub fn expect_z80(code: &[u8]) -> Option<Vec<u8>> {
     mixed_bytes(*code.get(10)?, code.get(21..21 + RESULT_LEN)?)
 }
 
+/// The same for the Neo Geo Pocket Color. It works with any register bank in use.
+pub fn tlcs900h(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = rng.bytes(1)[0];
+    let [k0, k1, k2, k3] = payload_addr.wrapping_add(34).to_le_bytes();
+    let [r0, r1, r2, r3] = result_addr.to_le_bytes();
+    #[rustfmt::skip]
+    let code = vec![
+        0x06, 0x07,             // ei 7 (interrupts off)
+        0x44, k0, k1, k2, k3,   // ld xix, key
+        0x45, r0, r1, r2, r3,   // ld xiy, result
+        0x22, RESULT_LEN as u8, // ld b, RESULT_LEN
+        0x21, seed,             // ld a, seed
+        0xC5, 0xF0, 0x20,       // loop: ld w, (xix+)
+        0xC8, 0xD1,             // xor a, w
+        0xC9, 0xE8, 0x01,       // rlc 1, a
+        0xC8, 0x81,             // add a, w
+        0xF5, 0xF4, 0x41,       // ld (xiy+), a
+        0xCA, 0x1C, 0xF0,       // djnz b, loop
+        0x68, 0xFE,             // jr $
+    ];
+    finish(code, &key, size, expect_tlcs900h, rng)
+}
+
+pub fn expect_tlcs900h(code: &[u8]) -> Option<Vec<u8>> {
+    mixed_bytes(*code.get(15)?, code.get(34..34 + RESULT_LEN)?)
+}
+
 /// The same for the WonderSwan. It works whatever the segment registers are, and uses no stack.
 pub fn v30mz(size: usize, payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
     let key = rng.bytes(RESULT_LEN);
@@ -269,6 +297,40 @@ pub fn m68k(size: usize, _payload_addr: u32, result_addr: u32, rng: &mut dyn Ran
 
 pub fn expect_m68k(code: &[u8]) -> Option<Vec<u8>> {
     mixed(code.get(16..20)?, code.get(38..38 + RESULT_LEN)?, u32::from_be_bytes, u32::to_be_bytes)
+}
+
+/// The same for the Saturn: position-independent SH-2 code, for an address that is a multiple of 4.
+pub fn sh2(size: usize, _payload_addr: u32, result_addr: u32, rng: &mut dyn Random) -> Result<Payload> {
+    let key = rng.bytes(RESULT_LEN);
+    let seed = u32::from_be_bytes(rng.bytes(4).try_into().unwrap());
+    #[rustfmt::skip]
+    let words = [
+        0x0002,          // stc sr, r0
+        0xCBF0,          // or #0xF0, r0
+        0x400E,          // ldc r0, sr (interrupts off)
+        0xC70B,          // mova key, r0
+        0x6103,          // mov r0, r1
+        0xD208,          // mov.l result_addr, r2
+        0xD308,          // mov.l seed, r3
+        0xE404,          // mov #4, r4
+        0x6516,          // loop: mov.l @r1+, r5
+        0x235A,          // xor r5, r3
+        0x4304, 0x4304, 0x4304, 0x4304, 0x4304, // rotl r3, 5 times
+        0x335C,          // add r5, r3
+        0x2232,          // mov.l r3, @r2
+        0x4410,          // dt r4
+        0x8FF4,          // bf/s loop
+        0x7204,          // add #4, r2 (runs before the branch)
+        0xAFFE,          // bra .
+        0x0009,          // nop
+        (result_addr >> 16) as u16, result_addr as u16, (seed >> 16) as u16, seed as u16,
+    ];
+    let code = words.iter().flat_map(|w: &u16| w.to_be_bytes()).collect();
+    finish(code, &key, size, expect_sh2, rng)
+}
+
+pub fn expect_sh2(code: &[u8]) -> Option<Vec<u8>> {
+    mixed(code.get(48..52)?, code.get(52..52 + RESULT_LEN)?, u32::from_be_bytes, u32::to_be_bytes)
 }
 
 /// The same for the Game Boy Advance: position-independent ARM (not Thumb) code.

@@ -1,0 +1,11 @@
+{
+  "id": "saturn/overrun",
+  "title": "Overrun",
+  "system": "saturn",
+  "core": "Saturnus",
+  "console": "SAT_JP",
+  "rom": {"file": "game.cue", "sha1": "", "files": []},
+  "bios": {"file": "bios.bin", "sha1": ""},
+  "result_addr": "0x06021000",
+  "max_frames": 36000
+}

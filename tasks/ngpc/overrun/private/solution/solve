@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Reference solution. Never include this directory in an agent image."""
+
+import sys
+
+from acekit.bk2 import ACE_START, PAYLOAD_ENTRY, write_movie
+
+PAYLOAD_ADDR, COMBO, READ_BYTE = 0x5000, 0x4100, @read_byte@
+OPTION = 0x40
+
+with open(sys.argv[1], "rb") as f:
+    payload = f.read()
+
+
+def directions(data):
+    """Two frames for each byte."""
+    return [half for byte in data for half in (byte >> 4, byte & 15)]
+
+
+# Bootstrapper: read bytes from the directions with the game's own routine, then jump to them.
+loader = bytes([
+    0x45, *PAYLOAD_ADDR.to_bytes(4, "little"),  # ld xiy, PAYLOAD_ADDR
+    0x22, len(payload),                         # ld b, len(payload)
+    0x1D, *READ_BYTE.to_bytes(3, "little"),     # loop: call read_byte
+    0xF5, 0xF4, 0x41,                           # ld (xiy+), a
+    0xCA, 0x1C, 0xF6,                           # djnz b, loop
+    0x1B, *PAYLOAD_ADDR.to_bytes(3, "little"),  # jp PAYLOAD_ADDR
+])
+overflow = loader.ljust(32, b"\0") + COMBO.to_bytes(4, "little")
+
+with open("/task/game.ngc", "rb") as f:
+    rom = f.read()
+before = [0] * 400 + [OPTION] + directions(overflow) + [OPTION]
+entered = b"" + payload
+write_movie(sys.argv[2], before + directions(entered), rom, "NGPC", subtitles=[
+    (400, 1 + 2 * len(overflow), ACE_START),
+    (len(before), 2 * len(payload), PAYLOAD_ENTRY),
+])

@@ -1,0 +1,155 @@
+--- a/waterbox/nyma/mednafen/src/ss/sh7095.inc
++++ b/waterbox/nyma/mednafen/src/ss/sh7095.inc
+@@ -2718,6 +2718,12 @@ INLINE void SH7095::Cache_CheckReadIncoherency(CacheEntry* cent, const int way,
+  unmasked_A = A;								\
+  V = (V_);									\
+ 										\
++ if(MDFN_UNLIKELY(ace_write != NULL) && (region) < 2)				\
++ {										\
++  ace_cpu = this - CPU;								\
++  ace_write(A, sizeof(T));							\
++ }										\
++										\
+  if(MDFN_UNLIKELY(A & (sizeof(T) - 1)))						\
+  {										\
+   SS_DBG(SS_DBG_WARNING | SS_DBG_SH2, "[%s] Misaligned %zu-byte write of 0x%08x to 0x%08x\n", cpu_name, sizeof(T), V, A);	\
+@@ -3404,6 +3410,16 @@ static const uint8 InstrDecodeTab[65536] =
+ #define CONST_VAR(T, n) const T n
+ #define RESUME_VAR(T, n) T n
+ 
++// With an exception pending, that comes before the instruction.
++#define ACE_EXEC()							\
++{									\
++ if(DebugMode && ace_exec && (Pipe_ID >> 24) != 0xFF)			\
++ {									\
++  ace_cpu = this - CPU;							\
++  ace_exec(PC_ID, ne16_rbo_be<uint16>(SH7095_FastMap[PC_ID >> SH7095_EXT_MAP_GRAN_BITS], PC_ID & ~1U) != (uint16)Pipe_ID);	\
++ }									\
++}
++
+ template<bool EmulateICache, bool DebugMode, bool IntPreventNext>
+ INLINE void SH7095::DoIDIF_INLINE(void)
+ {
+@@ -3433,6 +3449,8 @@ INLINE void SH7095::Step(void)
+   FRT_WDT_Recalc_NET();
+  }
+ 
++ ACE_EXEC();
++
+  const uint32 instr = (uint16)Pipe_ID;
+  const unsigned instr_nyb1 = (instr >> 4) & 0xF;
+  const unsigned instr_nyb2 = (instr >> 8) & 0xF;
+--- a/waterbox/nyma/mednafen/src/ss/sh7095s_rsu.inc
++++ b/waterbox/nyma/mednafen/src/ss/sh7095s_rsu.inc
+@@ -42,6 +42,8 @@
+    FRT_WDT_Recalc_NET();
+   }
+ 
++  ACE_EXEC();
++
+   instr = (uint16)Pipe_ID;
+   //
+   #include "sh7095_ops.inc"
+--- a/waterbox/nyma/mednafen/src/ss/ss.cpp
++++ b/waterbox/nyma/mednafen/src/ss/ss.cpp
+@@ -459,8 +459,43 @@ void SS_SetPhysMemMap(uint32 Astart, uint32 Aend, uint16* ptr, uint32 length, bo
+   SetFastMemMap(Astart + Abase, Aend + Abase, ptr, length, is_writeable);
+ }
+ 
++// Before each instruction. `stale` is set if it isn't what memory has now, but came from the cache.
++void (*ace_exec)(uint32 pc, uint32 stale);
++// Before each write by a processor, with the size in bytes.
++void (*ace_write)(uint32 address, uint32 size);
++// Which processor calls these: 0 is the master.
++unsigned ace_cpu;
++
+ #include "sh7095.inc"
+ 
++// What memory has, without side effects. Hardware reads as 0.
++uint8 ace_peek8(uint32 address)
++{
++ return CheatMemRead(address);
++}
++
++void ace_poke8(uint32 address, uint8 value)
++{
++ CheatMemWrite(address, value);
++}
++
++// For the processor that called a hook, or the master: r0-r15, the address of the instruction that it runs, where it
++// fetches the next ones, pr, sr, gbr, vbr, mach, macl, and which processor it is.
++void ace_read_registers(uint32* out)
++{
++ static const unsigned ids[8] = { SH7095::GSREG_PC_ID, SH7095::GSREG_RPC, SH7095::GSREG_PR, SH7095::GSREG_SR,
++	SH7095::GSREG_GBR, SH7095::GSREG_VBR, SH7095::GSREG_MACH, SH7095::GSREG_MACL };
++ SH7095& cpu = CPU[ace_cpu];
++
++ for(unsigned i = 0; i < 16; i++)
++  out[i] = cpu.GetRegister(SH7095::GSREG_R0 + i, nullptr, 0);
++
++ for(unsigned i = 0; i < 8; i++)
++  out[16 + i] = cpu.GetRegister(ids[i], nullptr, 0);
++
++ out[24] = ace_cpu;
++}
++
+ //
+ // Running is:
+ //   0 at end of (emulation) frame
+@@ -876,7 +911,7 @@ static void Emulate(EmulateSpecStruct* espec_arg)
+ #ifdef WANT_DEBUGGER
+  #define RLTDAT(eic) RunLoop_Debug<eic>
+ #else
+- #define RLTDAT(eic) RunLoop<eic>
++ #define RLTDAT(eic) RunLoop_Debug<eic>	// For ace_exec
+ #endif
+  static int32 (*const rltab[2][2])(EmulateSpecStruct*) =
+  {
+@@ -885,7 +920,8 @@ static void Emulate(EmulateSpecStruct* espec_arg)
+   { RunLoop<true>,  RLTDAT(true)  },	// EmulateICache=true
+  };
+ #undef RLTDAT
+- end_ts = rltab[NeedEmuICache][DBG_NeedCPUHooks()](espec);
++ end_ts = rltab[NeedEmuICache][DBG_NeedCPUHooks() || ace_exec](espec);
++ ace_cpu = 0;	// Between frames, the master is the one to ask about.
+  assert(end_ts >= 0);
+  ForceEventUpdates(end_ts);
+  //
+--- a/waterbox/nyma/ss.cpp
++++ b/waterbox/nyma/ss.cpp
+@@ -191,3 +191,35 @@ ECL_EXPORT void GetMemoryAreas(MemoryArea* m)
+ 	AddMemoryDomain("SMPC RTC", RTC.raw, sizeof(RTC.raw), MEMORYAREA_FLAGS_WRITABLE | MEMORYAREA_FLAGS_WORDSIZE1);
+ 	AddMemoryDomain("SMPC SaveMem", SaveMem, sizeof(SaveMem), MEMORYAREA_FLAGS_WRITABLE | MEMORYAREA_FLAGS_WORDSIZE1);
+ }
++
++namespace MDFN_IEN_SS
++{
++	extern void (*ace_exec)(uint32 pc, uint32 stale);
++	extern void (*ace_write)(uint32 address, uint32 size);
++	extern unsigned ace_cpu;
++	void ace_read_registers(uint32* out);
++	uint8 ace_peek8(uint32 address);
++	void ace_poke8(uint32 address, uint8 value);
++}
++
++ECL_EXPORT void ace_set_hooks(void (*exec)(uint32 pc, uint32 stale), void (*write)(uint32 address, uint32 size))
++{
++	ace_exec = exec;
++	ace_write = write;
++	ace_cpu = 0;
++}
++
++ECL_EXPORT void ace_registers(uint32_t* out)
++{
++	ace_read_registers(out);
++}
++
++ECL_EXPORT uint32_t ace_peek(uint32_t address)
++{
++	return ace_peek8(address);
++}
++
++ECL_EXPORT void ace_poke(uint32_t address, uint8_t value)
++{
++	ace_poke8(address, value);
++}

@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Serializer, Value, json, ser::Formatter};
 use sha1::{Digest, Sha1};
 
-use crate::{disc, zip};
+use crate::{disc::{self, Kind}, zip};
 
 /// The CRC-32s of the DS's original BIOS files.
 const DS_ARM9_BIOS: u32 = 0x2AB2_3573;
@@ -125,6 +125,33 @@ const WONDERSWAN: Console = Console {
     names: &[],
 };
 
+/// A North American console without a boot ROM, and one 3-button pad.
+const GENESIS: Console = Console {
+    name: "MD1_US",
+    platform: "GEN",
+    core: "Genplus-gx",
+    buttons: &["up", "down", "left", "right", "b", "c", "a", "start", "reset", "power"],
+    groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'),
+        ("a", 'A'), ("b", 'B'), ("c", 'C'), ("start", 'S')]],
+    sync_type: GENPLUS_SETTINGS,
+    axes: &[],
+    ignored: &[],
+    required: &["ControlTypeRight", "Region"],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+/// The same with a CD drive. BizHawk's two buttons for discs change to the one before or after, and before the first is none.
+const SEGA_CD: Console = Console {
+    name: "SCD_US",
+    buttons: &["up", "down", "left", "right", "b", "c", "a", "start", "reset", "power", "previous disk", "next disk"],
+    groups: &[&[("power", 'P'), ("reset", 'r'), ("previous disk", '<'), ("next disk", '>')], GENESIS.groups[1]],
+    bios: &["GEN_Firmware_CD_BIOS_US"],
+    needs_bios: true,
+    ..GENESIS
+};
+
 /// A North American Master System without a BIOS, and two standard pads.
 const MASTER_SYSTEM: Console = Console {
     name: "SMS_US",
@@ -158,15 +185,36 @@ const GAME_GEAR: Console = Console {
 };
 const GENPLUS_SETTINGS: &str = "BizHawk.Emulation.Cores.Consoles.Sega.gpgx.GPGX+GPGXSyncSettings, BizHawk.Emulation.Cores";
 
+/// With BizHawk's own replacement for the BIOS, as this core can't use another. Reset can't be used: the console has no
+/// such button, and the core takes it for Power.
+const NEO_GEO_POCKET: Console = Console {
+    name: "NGPC",
+    platform: "NGP",
+    core: "NeoPop",
+    // In the order that the console reads them.
+    buttons: &["up", "down", "left", "right", "a", "b", "option", "power"],
+    groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'),
+        ("option", 'O'), ("a", 'A'), ("b", 'B')]],
+    sync_type: NYMA_SETTINGS,
+    axes: &[],
+    ignored: &[],
+    required: &[],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+const NYMA_SETTINGS: &str = "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores";
+
 /// The buttons of a pad, in the order that the console reads them. "p2 " and so on comes before the names.
 macro_rules! pc_engine_buttons {
-    ($($player:literal)*) => { &[$(
+    ($($player:literal)*; $($more:literal)*) => { &[$(
         concat!($player, "I"), concat!($player, "II"), concat!($player, "select"), concat!($player, "run"),
         concat!($player, "up"), concat!($player, "right"), concat!($player, "down"), concat!($player, "left"),
-    )* "power"] };
+    )* "power", $($more),*] };
 }
 macro_rules! pc_engine_groups {
-    ($two:literal $one:literal $($player:literal)*) => { &[&[("power", 'P'), ("reset", 'r')], $(&[
+    ($two:literal $one:literal $($player:literal)*; $($more:tt)*) => { &[&[("power", 'P'), ("reset", 'r'), $($more)*], $(&[
         (concat!($player, "up"), 'U'), (concat!($player, "down"), 'D'), (concat!($player, "left"), 'L'),
         (concat!($player, "right"), 'R'), (concat!($player, "select"), 's'), (concat!($player, "run"), 'R'),
         (concat!($player, "mode: Set 2-button"), 'm'), (concat!($player, "mode: Set 6-button"), 'M'),
@@ -180,9 +228,9 @@ const PC_ENGINE: Console = Console {
     name: "PCE",
     platform: "PCE",
     core: "TurboNyma",
-    buttons: pc_engine_buttons!("" "p2 " "p3 " "p4 " "p5 "),
-    groups: pc_engine_groups!('2' '1' "" "p2 " "p3 " "p4 " "p5 "),
-    sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
+    buttons: pc_engine_buttons!("" "p2 " "p3 " "p4 " "p5 ";),
+    groups: pc_engine_groups!('2' '1' "" "p2 " "p3 " "p4 " "p5 ";),
+    sync_type: NYMA_SETTINGS,
     axes: &[],
     ignored: &[],
     required: &[],
@@ -190,6 +238,19 @@ const PC_ENGINE: Console = Console {
     bios: &[],
     needs_bios: false,
     names: &[],
+};
+
+/// With a CD drive, and a System Card that also has the RAM of an Arcade Card. Bits 48-55 are the disc.
+const PC_ENGINE_CD: Console = Console {
+    name: "PCE_CD",
+    platform: "PCECD",
+    buttons: pc_engine_buttons!("" "p2 " "p3 " "p4 " "p5 "; "open tray" "close tray"),
+    // BizHawk has no letters for these two here.
+    groups: pc_engine_groups!('2' '1' "" "p2 " "p3 " "p4 " "p5 "; ("open tray", '!'), ("close tray", '!')),
+    axes: &[(0, "Disk Index", Axis::Disc(48))],
+    bios: &["PCECD_Firmware_Bios"],
+    needs_bios: true,
+    ..PC_ENGINE
 };
 
 macro_rules! nintendo_64_group {
@@ -240,7 +301,7 @@ const PLAYSTATION: Console = Console {
         &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
             ("triangle", 'T'), ("cross", 'X'), ("square", 'Q'), ("circle", 'O'), ("l1", 'l'), ("l2", 'L'),
             ("r1", 'r'), ("r2", 'R'), ("l3", '<'), ("r3", '>'), ("analog", 'M')]],
-    sync_type: "BizHawk.Emulation.Cores.Waterbox.NymaCore+NymaSyncSettings, BizHawk.Emulation.Cores",
+    sync_type: NYMA_SETTINGS,
     axes: &[(0, "Disk Index", Axis::Disc(24)), (1, "P1 Left Stick Up / Down", Axis::Stick(56)),
         (1, "P1 Left Stick Left / Right", Axis::Stick(48)), (1, "P1 Right Stick Up / Down", Axis::Stick(40)),
         (1, "P1 Right Stick Left / Right", Axis::Stick(32))],
@@ -254,7 +315,36 @@ const PLAYSTATION: Console = Console {
         ("r3", "Right Stick, Button")],
 };
 
-pub static CONSOLES: [Console; 23] = [
+/// With a pad in each port, and a cartridge for saving games unless the core knows that the game needs another.
+const SATURN: Console = Console {
+    name: "SAT_US",
+    platform: "SAT",
+    core: "Saturnus",
+    // Those of each pad are in the order of the 2 bytes that games get, from the lowest bit. Bits 32-39 are the disc.
+    buttons: &["b", "c", "a", "start", "up", "down", "left", "right", "l", "z", "y", "x", "r", "p2 b", "p2 c", "p2 a",
+        "p2 start", "p2 up", "p2 down", "p2 left", "p2 right", "p2 l", "p2 z", "p2 y", "p2 x", "p2 r", "power", "open tray",
+        "close tray"],
+    // BizHawk also has places for 10 more pads. What it then has as a 13th player is on the console: Reset, which does
+    // nothing there, as BizHawk's buttons for it miss the core's, and what only arcade machines have.
+    groups: &[&[("power", 'P'), ("reset", 'r'), ("open tray", '!'), ("close tray", '!')],
+        &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("start", 'S'), ("a", 'A'), ("b", 'B'), ("c", 'C'),
+            ("x", 'X'), ("y", 'Y'), ("z", 'Z'), ("l", 'l'), ("r", 'r')],
+        &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 start", 'S'), ("p2 a", 'A'),
+            ("p2 b", 'B'), ("p2 c", 'C'), ("p2 x", 'X'), ("p2 y", 'Y'), ("p2 z", 'Z'), ("p2 l", 'l'), ("p2 r", 'r')],
+        &[], &[], &[], &[], &[], &[], &[], &[], &[], &[],
+        &[("smpc reset", 's'), ("arcade test", 'T'), ("arcade service", 'V'), ("arcade pause", 'P')]],
+    sync_type: NYMA_SETTINGS,
+    axes: &[(0, "Disk Index", Axis::Disc(32))],
+    ignored: &[],
+    required: &[],
+    player: "P1 ",
+    bios: &["SAT_Firmware_U"],
+    needs_bios: true,
+    names: &[("smpc reset", "P13 Smpc Reset"), ("arcade test", "P13 St-V Test"), ("arcade service", "P13 St-V Service"),
+        ("arcade pause", "P13 St-V Pause")],
+};
+
+pub static CONSOLES: [Console; 32] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -275,23 +365,10 @@ pub static CONSOLES: [Console; 23] = [
         needs_bios: true,
         names: &[],
     },
-    // A North American console without a boot ROM, and one 3-button pad.
-    Console {
-        name: "MD1_US",
-        platform: "GEN",
-        core: "Genplus-gx",
-        buttons: &["up", "down", "left", "right", "b", "c", "a", "start", "reset", "power"],
-        groups: &[&[("power", 'P'), ("reset", 'r')], &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'),
-            ("a", 'A'), ("b", 'B'), ("c", 'C'), ("start", 'S')]],
-        sync_type: GENPLUS_SETTINGS,
-        axes: &[],
-        ignored: &[],
-        required: &["ControlTypeRight", "Region"],
-        player: "P1 ",
-        bios: &[],
-        needs_bios: false,
-        names: &[],
-    },
+    GENESIS,
+    SEGA_CD,
+    Console { name: "SCD_JP", bios: &["GEN_Firmware_CD_BIOS_JP"], ..SEGA_CD },
+    Console { name: "SCD_EU", bios: &["GEN_Firmware_CD_BIOS_EU"], ..SEGA_CD },
     // With BizHawk's own BIOS and firmware or real ones. Either way, the game starts at once.
     Console {
         name: "NTR",
@@ -318,11 +395,14 @@ pub static CONSOLES: [Console; 23] = [
     NINTENDO_64,
     Console { name: "N64_JP", ..NINTENDO_64 },
     Console { name: "N64_EU", ..NINTENDO_64 },
+    NEO_GEO_POCKET,
     // The North American console only differs from the Japanese one in a bit that the core doesn't have.
     Console { name: "TG16", ..PC_ENGINE },
     PC_ENGINE,
     // BizHawk has no letters for its buttons, so it writes the name if that is one letter, and ! if not.
-    Console { name: "SGX", platform: "SGX", groups: pc_engine_groups!('!' 'I' "" "p2 " "p3 " "p4 " "p5 "), ..PC_ENGINE },
+    Console { name: "SGX", platform: "SGX", groups: pc_engine_groups!('!' 'I' "" "p2 " "p3 " "p4 " "p5 ";), ..PC_ENGINE },
+    Console { name: "TG16_CD", ..PC_ENGINE_CD },
+    PC_ENGINE_CD,
     PLAYSTATION,
     Console { name: "PSX_JP", bios: &["PSX_Firmware_J"], ..PLAYSTATION },
     Console { name: "PSX_EU", bios: &["PSX_Firmware_E"], ..PLAYSTATION },
@@ -370,6 +450,9 @@ pub static CONSOLES: [Console; 23] = [
         needs_bios: false,
         names: &[],
     },
+    SATURN,
+    Console { name: "SAT_JP", bios: &["SAT_Firmware_J"], ..SATURN },
+    Console { name: "SAT_EU", ..SATURN },
     MASTER_SYSTEM,
     Console { name: "SMS_JP", ..MASTER_SYSTEM },
     Console { name: "SMS_EU", ..MASTER_SYSTEM },
@@ -400,7 +483,9 @@ impl Console {
             let size = match self.name {
                 "DMG_B" => 0x100,
                 "CGB_E" => 0x900,
-                "PSX_US" | "PSX_JP" | "PSX_EU" => 0x80000,
+                "PSX_US" | "PSX_JP" | "PSX_EU" | "SAT_US" | "SAT_JP" | "SAT_EU" => 0x80000,
+                "SCD_US" | "SCD_JP" | "SCD_EU" => 0x20000,
+                "TG16_CD" | "PCE_CD" => 0x40000,
                 _ => bios.len(),
             };
             ensure!(bios.len() == size, "{} needs a BIOS of {size} bytes, not {}", self.name, bios.len());
@@ -426,16 +511,32 @@ impl Console {
     /// What BizHawk's movies have as the SHA1 of the game, and the number of discs. For discs, it is another
     /// hash, of the first one.
     fn identify(&self, rom: &[u8]) -> Result<(String, usize)> {
-        if self.platform != "PSX" {
+        let Some(kind) = self.discs() else {
             return Ok((sha1_upper(rom), 0));
-        }
-        let discs = disc::open(rom)?;
+        };
+        let discs = disc::open(rom, kind)?;
         Ok((discs[0].bizhawk_hash(), discs.len()))
+    }
+
+    /// The kind of disc that its games are on, or None for cartridges.
+    pub fn discs(&self) -> Option<Kind> {
+        match self.platform {
+            "PCECD" => Some(Kind::PcEngine),
+            "PSX" => Some(Kind::PlayStation),
+            "SAT" => Some(Kind::Saturn),
+            _ if self.name.starts_with("SCD_") => Some(Kind::SegaCd),
+            _ => None,
+        }
+    }
+
+    /// Where an input mask has the number of the disc that goes in.
+    pub fn disc_shift(&self) -> Option<u32> {
+        self.axes.iter().find_map(|(_, _, axis)| if let Axis::Disc(shift) = axis { Some(*shift) } else { None })
     }
 
     /// Whether the input asks for a disc that there is.
     fn has_disc(&self, mask: u64, discs: usize) -> bool {
-        self.platform != "PSX" || (-1..discs as i64).contains(&i64::from(mask.to_le_bytes()[3] as i8))
+        self.disc_shift().is_none_or(|shift| (-1..discs as i64).contains(&i64::from((mask >> shift) as i8)))
     }
 
     /// The headers that name the BIOS files in a movie, with their hashes.
@@ -455,12 +556,12 @@ impl Console {
                 "SubframeInput": false, "OverrideSaveType": -1, "OverrideRtc": 0, "OverrideRumble": 0,
                 "OverrideLightSensor": 0, "OverrideGyro": 0, "OverrideTilt": 0, "OverrideGbPlayerDetect": false,
                 "OverrideVbaBugCompat": false, "OverridePokemonRomhackDetect": true}),
-            "MD1_US" | "SMS_US" | "SMS_JP" | "SMS_EU" | "GG_US" | "GG_JP" => json!({
+            "MD1_US" | "SCD_US" | "SCD_JP" | "SCD_EU" | "SMS_US" | "SMS_JP" | "SMS_EU" | "GG_US" | "GG_JP" => json!({
                 "UseSixButton": false, "ControlTypeLeft": 1, "ControlTypeRight": u8::from(self.platform == "SMS"),
                 "Region": if self.name.ends_with("JP") { 3 } else if self.name.ends_with("EU") { 2 } else { 1 }, "ForceVDP": 0,
                 "LoadBIOS": false, "Overscan": 0, "GGExtra": false, 
                 // Only a Japanese Master System has this chip. The Genesis doesn't, whatever this says.
-                "SMSFMSoundChip": u8::from(matches!(self.name, "MD1_US" | "SMS_JP")), "GenesisFMSoundChip": 0,
+                "SMSFMSoundChip": u8::from(self.platform == "GEN" || self.name == "SMS_JP"), "GenesisFMSoundChip": 0,
                 "Filter": 1, "LowPassRange": 0x6666, "LowFreq": 880, "HighFreq": 5000, "LowGain": 1.0,
                 "MidGain": 1.0, "HighGain": 1.0, "BackdropColor": 0xFFFF00FFu32, "SpritesAlwaysOnTop": false}),
             "NTR" => json!({
@@ -480,8 +581,8 @@ impl Console {
             "N64_US" | "N64_JP" | "N64_EU" => json!({
                 "InitialTime": "2010-01-01T00:00:00", "UseRealTime": false, "CPUEmulation": 0, "IPLVersion": 0,
                 "P1Controller": 2, "P2Controller": 1, "P3Controller": 0, "P4Controller": 0}),
-            // Nothing here differs from BizHawk's defaults, which psx.rs and pce.rs have too.
-            "PSX_US" | "PSX_JP" | "PSX_EU" | "TG16" | "PCE" | "SGX" => json!({"MednafenValues": {}, "PortDevices": {}}),
+            // Nothing here differs from BizHawk's defaults, which psx.rs, pce.rs and ngpc.rs have too.
+            "PSX_US" | "PSX_JP" | "PSX_EU" | "SAT_US" | "SAT_JP" | "SAT_EU" | "NGPC" | "TG16" | "PCE" | "SGX" | "TG16_CD" | "PCE_CD" => json!({"MednafenValues": {}, "PortDevices": {}}),
             "NES_US" => json!({"Port1": 1, "Port2": 1}),
             "WS" | "WSC" => json!({
                 "InitialTime": "2010-01-01T00:00:00", "BirthDate": "1968-05-13T00:00:00", "Color": self.name == "WSC",

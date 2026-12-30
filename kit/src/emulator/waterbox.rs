@@ -132,3 +132,17 @@ fn signal_stack() {
         }
     }
 }
+
+/// Run something that uses the core's memory on a thread that lasts for only that. As above, but the stack for the
+/// handler goes away with the thread.
+pub fn on_new_stack(work: impl FnOnce()) {
+    let mut memory = vec![0u8; 64 << 10];
+    // SAFETY: plain calls. The thread doesn't use the stack any more when it is freed.
+    unsafe {
+        let mut old: libc::stack_t = std::mem::zeroed();
+        let stack = libc::stack_t { ss_sp: memory.as_mut_ptr().cast(), ss_flags: 0, ss_size: memory.len() };
+        libc::sigaltstack(&stack, &mut old);
+        work();
+        libc::sigaltstack(&old, null_mut());
+    }
+}

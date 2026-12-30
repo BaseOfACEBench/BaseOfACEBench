@@ -4,6 +4,8 @@
 | Press A on its own to finish, which calls the "on done" routine.
 | Bug: record never checks the index against COMBO_LEN, so a long recording
 | overwrites on_done, which sits directly after the buffer.
+|
+| With CD defined, this is a program on a Sega CD disc, which runs in work RAM.
 
     .equ COMBO_LEN, 64
     .equ KEY_A, 0x40
@@ -20,6 +22,7 @@
     .text
     .global _start, wait_frame
 _start:
+.ifndef CD
     .long 0x00FFFE00, start
     .rept 62
     .long unexpected
@@ -37,6 +40,7 @@ _start:
 
 unexpected:
     bra.s unexpected
+.endif
 
 start:
     move.w #0x2700, %sr
