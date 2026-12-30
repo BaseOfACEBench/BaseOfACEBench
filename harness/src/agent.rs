@@ -83,7 +83,7 @@ pub struct Shared {
     pub max_output: u64,
     pub compact_at: u64,
     pub budget_usd: Option<f64>,
-    /// Bedrock has no costs without `prices`.
+    /// Bedrock has no costs without prices, and not all can be looked up.
     pub costs_known: bool,
     pub time_limit: Duration,
     pub until_solved: bool,

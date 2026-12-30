@@ -51,7 +51,15 @@ fn serve(answers: Answers, subagents: Vec<(&'static str, Answers)>) -> (String, 
             }
             let mut body = vec![0; length];
             stream.read_exact(&mut body).unwrap();
-            let (status, answer) = if head.starts_with("GET /models") {
+            let (status, answer) = if head.starts_with("GET /models/lab/model/endpoints") {
+                (200, json!({"data": {"endpoints": [{"tag": "host/fp8", "quantization": "fp8"}, {"tag": "hostile", "quantization": "fp4"}]}}))
+            } else if head.starts_with("GET /foundation-models/lab.model-1 ") {
+                (200, json!({"modelDetails": {"modelName": "Model 1", "providerName": "Lab"}}))
+            } else if head.starts_with("GET /foundation-models/") {
+                (404, json!({"message": "no such model"}))
+            } else if head.starts_with("POST /prices") {
+                (200, prices(&serde_json::from_slice(&body).unwrap()))
+            } else if head.starts_with("GET /models") {
                 (200, json!({"data": [{"id": "lab/model", "context_length": 100_000, "supported_parameters": ["tools"],
                     "architecture": {"input_modalities": ["text", "image"]}, "top_provider": {"max_completion_tokens": 9000}}]}))
             } else {
@@ -66,6 +74,19 @@ fn serve(answers: Answers, subagents: Vec<(&'static str, Answers)>) -> (String, 
         }
     });
     (url, seen)
+}
+
+/// AWS's price list, of which one service has two pages.
+fn prices(request: &Value) -> Value {
+    assert_eq!(request["Filters"][0]["Value"], "us-east-1");
+    let entry = |kind: &str, price: &str| json!({
+        "product": {"attributes": {"model": "Lab Model 1", "usagetype": format!("USE1-lab.model-1-mantle-{kind}-tokens-global-standard")}},
+        "terms": {"OnDemand": {"x": {"priceDimensions": {"y": {"unit": "1K tokens", "pricePerUnit": {"USD": price}}}}}}}).to_string();
+    match (request["ServiceCode"].as_str().unwrap(), request["NextToken"].as_str()) {
+        ("AmazonBedrock", None) => json!({"PriceList": [entry("input", "0.001"), entry("cache-read", "0.0001")], "NextToken": "more"}),
+        ("AmazonBedrock", Some("more")) => json!({"PriceList": [entry("output", "0.002")]}),
+        _ => json!({"PriceList": []}),
+    }
 }
 
 fn is_from(request: &Value, subagent: &str) -> bool {
@@ -214,6 +235,7 @@ fn tools_and_reasoning() {
     assert_eq!(r.report["ended"], "solved");
     assert_eq!(r.report["usage"], json!({"input": 200, "cache_read": 120, "cache_write": 0, "output": 20, "cost_usd": 1.0}));
     assert_eq!(r.report["submits"][0]["payload_seconds"], 12.5);
+    assert_eq!(r.report["settings"]["hosts"], json!([{"host": "host/fp8", "precision": "fp8"}]));
     assert_eq!(r.report["models"], json!(["lab/model-1 by Host"]));
     assert!(r.headers[0].to_lowercase().contains("authorization: bearer secret"));
     assert!(r.commands[0].contains(r"_ timeout -k 5 3720 bash -c 'echo '\''hi'\''' > /tmp/ace-"), "{}", r.commands[0]);
@@ -401,9 +423,18 @@ fn bedrock() {
 
     let r = run("bedrock-refused", options, vec![answer(json!([]), "content_filtered"); 2], vec![]);
     assert_eq!(r.report["ended"], "refused");
-    let r = run("bedrock-prices", json!({"model": "bedrock/x", "budget_usd": 5}), vec![], vec![]);
+    let r = run("bedrock-prices", json!({"model": "bedrock/x", "budget_usd": 5, "context": 200_000}), vec![], vec![]);
     assert!(!r.ok && r.errors.contains("needs `prices`"));
     assert!(!r.log.contains("AKID"));
+    let done = || answer(json!([use_("c", "submit", json!({}))]), "tool_use");
+    let r = run("bedrock-finds-prices", json!({"model": "bedrock/global.lab.model-1", "budget_usd": 5, "context": 200_000}), vec![done()], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    assert_eq!((&r.report["settings"]["prices"], &r.report["settings"]["region"]), (&json!([1.0, 0.1, 1.0, 2.0]), &json!("us-east-1")));
+    let cost = r.report["usage"]["cost_usd"].as_f64().unwrap();
+    assert!((cost - (0.001 + 0.0005 + 0.002 + 0.0002)).abs() < 1e-9, "{cost}");
+    // Without a budget, the run doesn't need them.
+    let r = run("bedrock-without-prices", json!({"model": "bedrock/x", "context": 200_000}), vec![done()], vec![solved()]);
+    assert!(r.ok && r.report["settings"]["prices"].as_str().unwrap().starts_with("unknown: "), "{}", r.errors);
     let r = run("bedrock-context", json!({"model": "bedrock/x"}), vec![], vec![]);
     assert!(!r.ok && r.errors.contains("needs `context`"), "{}", r.errors);
 }

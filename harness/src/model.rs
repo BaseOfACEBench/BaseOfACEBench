@@ -147,6 +147,8 @@ pub struct Limits {
     pub context: Option<u64>,
     pub output: Option<u64>,
     pub images: Option<bool>,
+    /// Who serves the model, with the precision of its numbers if the provider knows it.
+    pub hosts: Option<Value>,
 }
 
 pub enum Provider {

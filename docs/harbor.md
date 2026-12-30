@@ -82,8 +82,16 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 | Provider | Model | Login | Also needs |
 |---|---|---|---|
 | OpenRouter | `openrouter/<its name>` | `OPENROUTER_API_KEY` | `upstream`: the one company that may serve the model, by OpenRouter's short name. Otherwise it could change during a run |
-| Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `context`: the size of the model's context in tokens. `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
+| Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `context`: the size of the model's context in tokens. `region`, unless your AWS settings have one. `prices`, if they can't be looked up: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
 
+- **Which host:** for a score, use the maker's own hosting, also if it trains on what we send. If there is none, use
+  the host with the highest precision that it states, such as `fp8` over `fp4`. Don't use a host that states none,
+  unless it is the maker or a big cloud. `hosts` in the report's settings has the host and its precision, so give both
+  with a result. OpenRouter blocks hosts that train on data unless your privacy settings there allow them.
+  Before using real games, consider that solutions sent to such a host could end up in later models.
+- **Bedrock's prices** come from AWS's price list, which needs the permissions `pricing:GetProducts` and
+  `bedrock:GetFoundationModel`. It has no clear entry for some models. Then a run with a budget needs `prices`, and one
+  without has no costs. The settings in the report have the prices that were used.
 - **Tools:** `bash` and `view_image` act in the container. `wait` and `stop` are for background jobs.
   `submit` says that the submission is ready.
   `spawn_agent`, `send_message` and `status` are for subagents. Calls made together run at the same time. Models

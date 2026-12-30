@@ -3,7 +3,7 @@
 //! The requests are plain JSON, signed with AWS's own crates. The AWS SDK's types can't be
 //! saved, and would drop parts of a model's message that they don't know.
 
-use std::time::{Duration, SystemTime};
+use std::{future::Future, time::{Duration, SystemTime}};
 
 use anyhow::{Context, Result, anyhow, bail};
 use aws_credential_types::provider::{ProvideCredentials, SharedCredentialsProvider};
@@ -11,7 +11,10 @@ use aws_sigv4::http_request::{SignableBody, SignableRequest, SigningSettings, si
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 
-use crate::model::{Failure, Message, Reply, Stop, Tool, ToolCall, Usage, http_client, merge};
+use crate::{
+    model::{Failure, Message, Reply, Stop, Tool, ToolCall, Usage, http_client, merge},
+    prices::{self, SERVICES},
+};
 
 const PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
@@ -23,7 +26,7 @@ enum Login {
 pub struct Bedrock {
     http: reqwest::Client,
     url: String,
-    region: String,
+    pub region: String,
     login: Login,
     model: String,
     effort: Option<String>,
@@ -56,23 +59,98 @@ impl Bedrock {
 
     pub async fn request(&self, body: Value) -> Result<reqwest::RequestBuilder> {
         let body = serde_json::to_vec(&body)?;
-        let mut request = http::Request::post(&self.url).header("content-type", "application/json").body(())?;
-        match &self.login {
-            Login::Key(key) => {
-                request.headers_mut().insert("authorization", format!("Bearer {key}").parse()?);
-            }
-            Login::Aws(provider) => {
-                let identity = provider.provide_credentials().await?.into();
-                let params = aws_sigv4::sign::v4::SigningParams::builder()
-                    .identity(&identity).region(&self.region).name("bedrock").time(SystemTime::now())
-                    .settings(SigningSettings::default()).build()?.into();
-                let headers = [("content-type", "application/json")];
-                let signable = SignableRequest::new("POST", &self.url, headers.into_iter(), SignableBody::Bytes(&body))?;
-                let (instructions, _) = sign(signable, &params).map_err(|e| anyhow!("signing: {e}"))?.into_parts();
-                instructions.apply_to_request_http1x(&mut request);
-            }
+        let headers = [("content-type", "application/json")];
+        if let Login::Key(key) = &self.login {
+            return Ok(self.http.post(&self.url).header(headers[0].0, headers[0].1).bearer_auth(key).body(body));
         }
-        Ok(self.http.post(&self.url).headers(request.headers().clone()).body(body))
+        self.signed("POST", &self.url, "bedrock", &self.region, &headers, body).await
+    }
+
+    async fn signed(
+        &self, method: &str, url: &str, service: &str, region: &str, headers: &[(&str, &str)], body: Vec<u8>,
+    ) -> Result<reqwest::RequestBuilder> {
+        let Login::Aws(provider) = &self.login else { bail!("this needs an AWS login, not a Bedrock key") };
+        let mut request = http::Request::builder().method(method).uri(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(())?;
+        let identity = provider.provide_credentials().await?.into();
+        let params = aws_sigv4::sign::v4::SigningParams::builder()
+            .identity(&identity).region(region).name(service).time(SystemTime::now())
+            .settings(SigningSettings::default()).build()?.into();
+        let signable = SignableRequest::new(method, url, headers.iter().copied(), SignableBody::Bytes(&body))?;
+        let (instructions, _) = sign(signable, &params).map_err(|e| anyhow!("signing: {e}"))?.into_parts();
+        instructions.apply_to_request_http1x(&mut request);
+        Ok(self.http.request(method.parse()?, url).headers(request.headers().clone()).body(body))
+    }
+
+    /// Look the prices up, unless they were given.
+    pub async fn find_prices(&mut self, base: Option<&str>) -> Result<Prices> {
+        if let Some(prices) = self.prices {
+            return Ok(prices);
+        }
+        let this = &*self;
+        let (global, id) = match this.model.split_once('.') {
+            Some(("global", id)) => (true, id),
+            Some(("us" | "eu" | "apac" | "jp" | "au" | "ca", id)) => (false, id),
+            _ => (false, this.model.as_str()),
+        };
+        let control = base.map_or_else(|| format!("https://bedrock.{}.amazonaws.com", this.region), String::from);
+        let url = format!("{control}/foundation-models/{}", utf8_percent_encode(id, PATH));
+        let model = this.answer(|| this.signed("GET", &url, "bedrock", &this.region, &[], vec![])).await
+            .context("looking up the model's name")?;
+        let details = &model["modelDetails"];
+        let (name, maker) = (details["modelName"].as_str().context("the model has no name")?, details["providerName"].as_str().unwrap_or(""));
+
+        let url = base.map_or_else(|| "https://api.pricing.us-east-1.amazonaws.com/".into(), |b| format!("{b}/prices"));
+        let headers = [("content-type", "application/x-amz-json-1.1"), ("x-amz-target", "AWSPriceListService.GetProducts")];
+        let lists = SERVICES.map(|service| {
+            let url = &url;
+            async move {
+                let (mut products, mut next) = (vec![], Value::Null);
+                loop {
+                    let mut body = json!({"ServiceCode": service, "FormatVersion": "aws_v1", "MaxResults": 100,
+                        "Filters": [{"Type": "TERM_MATCH", "Field": "regionCode", "Value": this.region}]});
+                    if !next.is_null() {
+                        body["NextToken"] = next;
+                    }
+                    let body = serde_json::to_vec(&body)?;
+                    let page = this.answer(|| this.signed("POST", url, "pricing", "us-east-1", &headers, body.clone())).await
+                        .context("reading AWS's price list")?;
+                    for product in page["PriceList"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        products.push(serde_json::from_str::<Value>(product)?);
+                    }
+                    next = page["NextToken"].clone();
+                    if next.as_str().is_none_or(str::is_empty) {
+                        return Ok::<_, anyhow::Error>(products);
+                    }
+                }
+            }
+        });
+        let products = futures::future::try_join_all(lists).await?.concat();
+        let prices = prices::find(&products, id, name, maker, global)?;
+        self.prices = Some(prices);
+        Ok(prices)
+    }
+
+    /// The answer of one of AWS's other services, which limit how often they can be asked.
+    async fn answer<F: Future<Output = Result<reqwest::RequestBuilder>>>(&self, request: impl Fn() -> F) -> Result<Value> {
+        let mut wait = Duration::from_millis(500);
+        loop {
+            let response = request().await?.timeout(Duration::from_secs(30)).send().await?;
+            let status = response.status();
+            let text = response.text().await?;
+            if status.is_success() {
+                return Ok(serde_json::from_str(&text)?);
+            }
+            let busy = status.as_u16() == 429 || status.is_server_error() || text.contains("Throttling");
+            if !busy || wait > Duration::from_secs(10) {
+                bail!("{status}: {text}");
+            }
+            tokio::time::sleep(wait).await;
+            wait *= 2;
+        }
     }
 
     pub fn body(&self, system: &str, tools: &[Tool], messages: &[Message], max_output: u64) -> Value {

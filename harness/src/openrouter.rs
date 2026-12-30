@@ -43,7 +43,17 @@ impl OpenRouter {
         if !has(&model["supported_parameters"], "tools") {
             bail!("{} can't use tools", self.model);
         }
+        // Only for the report, so it may fail.
+        let hosts = async {
+            let url = format!("{}/models/{}/endpoints", self.base, self.model);
+            let answer: Value = self.http.get(url).timeout(Duration::from_secs(30)).send().await.ok()?.json().await.ok()?;
+            let list = answer["data"]["endpoints"].as_array()?.iter()
+                .filter(|e| e["tag"].as_str().is_some_and(|t| t == self.upstream || t.starts_with(&format!("{}/", self.upstream))))
+                .map(|e| json!({"host": e["tag"], "precision": e["quantization"]})).collect();
+            Some(Value::Array(list))
+        }.await;
         Ok(Limits {
+            hosts,
             context: model["context_length"].as_u64(),
             output: model["top_provider"]["max_completion_tokens"].as_u64(),
             images: Some(has(&model["architecture"]["input_modalities"], "image")),

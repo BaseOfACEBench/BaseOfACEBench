@@ -11,6 +11,7 @@ mod container;
 mod hub;
 mod model;
 mod openrouter;
+mod prices;
 mod tools;
 
 use std::{path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
@@ -105,23 +106,30 @@ async fn run() -> Result<()> {
 
     let (name, model) = start.model.split_once('/').context("the model has to be <provider>/<model>")?;
     let extra = if start.extra.is_null() { json!({}) } else { start.extra.clone() };
+    let (mut prices, mut region) = (Value::Null, Value::Null);
     let provider = match name {
         "openrouter" => Provider::OpenRouter(OpenRouter::new(
-            model.into(), start.upstream, start.effort.clone(), extra.clone(), start.base_url)?),
+            model.into(), start.upstream, start.effort.clone(), extra.clone(), start.base_url.clone())?),
         "bedrock" => {
-            if start.budget_usd.is_some() && start.prices.is_none() {
-                bail!("Bedrock doesn't report costs, so a budget needs `prices`");
-            }
             if start.context.is_none() {
                 bail!("Bedrock doesn't report the size of a model's context, so it needs `context`");
             }
-            Provider::Bedrock(Bedrock::new(
-                model.into(), start.region, start.effort.clone(), extra.clone(), start.prices, start.base_url).await?)
+            let mut bedrock = Bedrock::new(
+                model.into(), start.region, start.effort.clone(), extra.clone(), start.prices, start.base_url.clone()).await?;
+            match bedrock.find_prices(start.base_url.as_deref()).await {
+                Ok(found) => prices = json!(found),
+                Err(e) if start.budget_usd.is_some() => {
+                    bail!("Bedrock doesn't report costs, so a budget needs `prices`. Looking them up failed: {e:#}")
+                }
+                Err(e) => prices = json!(format!("unknown: {e:#}")),
+            }
+            region = json!(bedrock.region);
+            Provider::Bedrock(bedrock)
         }
         _ => bail!("unknown provider {name:?}. Use openrouter or bedrock."),
     };
     let limits = provider.limits().await.context("looking up the model")?;
-    let costs_known = name == "openrouter" || start.prices.is_some();
+    let costs_known = name == "openrouter" || prices.is_array();
     let context = start.context.or(limits.context).unwrap_or(200_000);
     let max_output = start.max_output.min(limits.output.unwrap_or(u64::MAX)).min(context / 4);
     // The same for every model, unless its context is too small for that.
@@ -147,6 +155,6 @@ async fn run() -> Result<()> {
     shared.settings(json!({
         "version": env!("CARGO_PKG_VERSION"), "model": start.model, "effort": start.effort, "extra": extra,
         "context": context, "max_output": max_output, "compact_at": compact_at, "images": images,
-        "subagents": start.subagents}))?;
+        "subagents": start.subagents, "hosts": limits.hosts, "region": region, "prices": prices}))?;
     Agent::run(shared, start.instruction).await
 }
