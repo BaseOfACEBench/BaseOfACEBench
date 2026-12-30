@@ -117,6 +117,7 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 - **Errors** are tried again, with waits of up to 10 minutes. 8 in a row end the run with an error, which is
   not a failed attempt by the model.
 - **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
+  A request that OpenRouter's moderation or a guardrail blocked counts as one too.
 - **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
   left, and to go on. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.
 - **Time and budget** work as described for Claude Code below. The budget is for all agents

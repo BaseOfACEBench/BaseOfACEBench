@@ -104,6 +104,18 @@ impl OpenRouter {
                     return Err(Failure::Refused(format!("{kind}: {message}")));
                 }
                 let code = error["code"].as_u64().map_or(status, |c| c as u16);
+                // A filter stopped the request. A 403 without these is about the key, its budget or the region.
+                let found = ["reasons", "flagged_input", "patterns"].map(|k| &error["metadata"][k]);
+                let flagged = found.iter().any(|v| match v {
+                    Value::Null => false,
+                    Value::String(s) => !s.is_empty(),
+                    Value::Array(a) => !a.is_empty(),
+                    _ => true,
+                });
+                if code == 403 && flagged {
+                    let reasons = if found[0].is_null() { found[2] } else { found[0] };
+                    return Err(Failure::Refused(format!("moderation: {message} {reasons}")));
+                }
                 let code = if code == 200 { 500 } else { code };
                 return Err(match Failure::from_status(code, format!("{message} {detail}").trim(), after) {
                     Failure::Retry { why, after, .. } => Failure::Retry { why, after, usage: usage(answer) },

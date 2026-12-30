@@ -277,6 +277,25 @@ fn records_refusals() {
 }
 
 #[test]
+fn tells_moderation_from_other_forbidden_requests() {
+    let forbidden = |metadata: Value| (403, json!({"error": {"code": 403, "message": "no", "metadata": metadata}}));
+    for (name, metadata) in [
+        ("moderated", json!({"reasons": ["violence"], "flagged_input": "a...b", "provider_name": "Host", "model_slug": "lab/model"})),
+        ("guardrail", json!({"patterns": ["x"]})),
+    ] {
+        let r = run(name, json!({}), vec![forbidden(metadata)], vec![]);
+        assert!(r.ok, "{}", r.errors);
+        assert_eq!(r.report["ended"], "refused");
+        assert!(r.report["refusal"].as_str().unwrap().starts_with("moderation: no ["), "{}", r.report["refusal"]);
+    }
+    for (name, metadata) in [("no-permission", json!({"error_type": "permission_denied"})),
+        ("key-budget", json!({"limit_source": "openrouter_guardrail_budget", "reasons": []}))] {
+        let r = run(name, json!({}), vec![forbidden(metadata)], vec![]);
+        assert!(!r.ok && r.errors.contains("403: no"), "{}", r.errors);
+    }
+}
+
+#[test]
 fn stops_at_the_budget_also_in_the_next_stage() {
     let r = run("budget", json!({"budget_usd": 0.9}), vec![text("a"), text("b")], vec![]);
     assert_eq!(r.report["ended"], "budget spent");
