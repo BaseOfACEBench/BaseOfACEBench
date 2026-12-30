@@ -4,7 +4,7 @@
 
 use std::{
     collections::BTreeMap, fs::File, future::Future, io::Write, path::{Path, PathBuf}, pin::{Pin, pin},
-    sync::{Arc, Mutex}, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -77,7 +77,8 @@ pub struct Shared {
     pub provider: Provider,
     pub container: Container,
     pub hub: Hub,
-    pub images: bool,
+    /// Until the model turns out not to take any.
+    pub images: AtomicBool,
     pub context: u64,
     pub max_output: u64,
     pub compact_at: u64,
@@ -125,6 +126,8 @@ pub struct Report {
     /// How long the main agent waited to try again. The time limit goes on meanwhile.
     pub waited_seconds: f64,
     pub compactions: u32,
+    /// Whether the model turned out not to take images, so that `view_image` was removed.
+    pub images_rejected: bool,
     pub models: Vec<String>,
     pub ended: Option<String>,
     /// The one that ended the main agent's work.
@@ -276,7 +279,7 @@ impl Agent {
                 message goes to the main agent, which sees nothing else of your work. So put in it what you found, \
                 how sure you are, and where your files are.")
         };
-        let tools = tools::list(shared.images, shared.hub.limit > 0, main);
+        let tools = tools::list(shared.images.load(Ordering::Relaxed), shared.hub.limit > 0, main);
         Self { shared, name: name.into(), session, system, tools, talk }
     }
 
@@ -538,6 +541,8 @@ impl Agent {
         for (i, call) in calls.iter().enumerate() {
             let outcome = match (&call.input, call.name.as_str()) {
                 (None, _) => Err("The arguments are not valid JSON, so nothing was run.".to_string()),
+                (Some(input), name) if let Some(why) = self.tools.iter().find(|t| t.name == name)
+                    .and_then(|t| tools::unknown_arguments(t, input)) => Err(why),
                 (Some(input), name) if name == "bash" || name == "submit" && self.name == MAIN => match
                     if name == "bash" { self.start_job(input) } else { self.submit(input).await }
                 {
@@ -548,9 +553,10 @@ impl Agent {
                     Ok((id, None)) => Ok(format!("Running in the background as job {id}. Its output will come as mail.")),
                     Err(why) => Err(why),
                 },
-                (Some(input), "view_image") if shared.images => match tools::string(input, "path") {
+                (Some(input), "view_image") if shared.images.load(Ordering::Relaxed) => match tools::string(input, "path") {
                     Ok(path) => {
-                        looks.push(async move { (i, path, shared.container.image(path).await) });
+                        let folder = self.folder();
+                        looks.push(async move { (i, path, shared.container.image(path, &folder).await) });
                         continue;
                     }
                     Err(why) => Err(why),
@@ -687,6 +693,27 @@ impl Agent {
         Ok((id, (!background).then_some(receiver)))
     }
 
+    /// Where its commands start, from the home directory. The research folder is saved with the results.
+    fn folder(&self) -> String {
+        if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) }
+    }
+
+    /// Take the images out of the conversation, and `view_image` away. False if there were none.
+    fn remove_images(&mut self) -> bool {
+        let mut any = false;
+        for message in &mut self.talk.messages {
+            let Message::Tools(results) = message else { continue };
+            for result in results.iter_mut().filter(|r| r.image.is_some()) {
+                result.image = None;
+                result.error = true;
+                result.text = "You can't see images: the model doesn't take them.".into();
+                any = true;
+            }
+        }
+        self.tools.retain(|t| t.name != "view_image");
+        any
+    }
+
     fn start_job(&self, input: &Value) -> Result<Started, String> {
         let command = tools::string(input, "command")?.to_string();
         let background = tools::flag(input, "background", false)?;
@@ -698,8 +725,7 @@ impl Agent {
         let shared = self.shared.clone();
         let id = shared.next_job()?;
         let receiver = shared.hub.start_job(id, &self.name, &command, background).ok_or("You were stopped.")?;
-        // Relative to the home directory. The research folder is saved with the results.
-        let folder = if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) };
+        let folder = self.folder();
         tokio::spawn(async move {
             let outcome = tools::bash(&shared.container, id, &folder, &command, seconds, background).await;
             shared.hub.finish_job(id, outcome);
@@ -861,6 +887,15 @@ impl Agent {
             };
             match failure {
                 Failure::ContextFull => return Ok(Ok(None)),
+                Failure::NoImages(why) => {
+                    if !self.remove_images() {
+                        bail!("the model can't be used: {why}");
+                    }
+                    self.shared.images.store(false, Ordering::Relaxed);
+                    self.shared.report.lock().unwrap().images_rejected = true;
+                    self.log(json!({"type": "no_images", "why": why}))?;
+                    self.save()?;
+                }
                 Failure::Refused(why) => {
                     self.log(json!({"type": "refused", "why": why, "again": refused.is_none()}))?;
                     let place = {

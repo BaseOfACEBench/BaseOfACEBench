@@ -110,8 +110,16 @@ impl Container {
         Ok(Output { stdout: text("stdout"), stderr: text("stderr"), code: answer["code"].as_i64().unwrap_or(-1) })
     }
 
-    pub async fn image(&self, path: &str) -> Result<Image> {
-        let answer = self.request(json!({"read": path}), 120).await?;
+    /// `path` is relative to `start_in`, unless it starts with `/` or `~/`.
+    pub async fn image(&self, path: &str, start_in: &str) -> Result<Image> {
+        let mut full = path.to_string();
+        if !path.starts_with('/') {
+            let (folder, rest) = path.strip_prefix("~/").map_or((start_in, path), |rest| (".", rest));
+            let command = format!("mkdir -p {folder}; cd {folder}; printf %s \"$PWD/\"'{}'", rest.replace('\'', r"'\''"));
+            full = self.exec(&command, 60).await?.stdout;
+        }
+        let answer = self.request(json!({"read": full}), 120).await
+            .map_err(|e| anyhow!("{e:#} Is there a file {full:?}? The path can also start with `~/`."))?;
         let data = BASE64_STANDARD.decode(answer["base64"].as_str().unwrap_or(""))?;
         let format = if data.starts_with(b"\x89PNG") {
             "png"

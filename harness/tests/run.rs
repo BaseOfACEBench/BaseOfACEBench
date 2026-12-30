@@ -134,7 +134,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
             let copies = command.contains("cp -a") && folder.join("submission").exists();
-            if command.contains("#REAL") || command.contains("kill -0") || copies {
+            if command.contains("#REAL") || command.contains("printf %s") || command.contains("kill -0") || copies {
                 let (input, command, id, home) = (input.clone(), command.to_string(), message["id"].clone(), folder.clone());
                 thread::spawn(move || {
                     let o = Command::new("bash").args(["-c", &command]).current_dir(home).output().unwrap();
@@ -161,7 +161,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
             } else {
                 answer = json!({"stdout": "x".repeat(40_000), "stderr": "oops", "code": 3});
             }
-        } else if message["read"] == "/good.png" {
+        } else if message["read"].as_str().is_some_and(|p| p.ends_with("/good.png")) {
             answer = json!({"base64": "iVBORw0KGgo="});
         } else {
             answer = json!({"error": "no such file"});
@@ -228,7 +228,7 @@ fn tools_and_reasoning() {
     assert_eq!(messages[2]["tool_calls"][3]["function"]["arguments"], "{}");
     let output = messages[3]["content"].as_str().unwrap();
     assert!(output.contains("characters left out") && output.ends_with("oops\n[exit code 3]") && output.len() < 31_000);
-    assert_eq!(messages[5]["content"], "no such file");
+    assert!(messages[5]["content"].as_str().unwrap().starts_with(r#"no such file Is there a file "/bad.png"?"#));
     assert!(messages[6]["content"].as_str().unwrap().contains("not valid JSON"));
     assert!(messages[7]["content"].as_str().unwrap().contains("no tool"));
     assert_eq!(messages[8]["content"][0]["image_url"]["url"], "data:image/png;base64,iVBORw0KGgo=");
@@ -553,6 +553,35 @@ fn tells_what_happened_to_a_command() {
     assert!(seen.contains("up to 43200 in the background.]"), "{seen}");
     let seen = r.seen("main", 5);
     assert!(seen.contains("ended after 2 s") && seen.contains("EARLY\nLATE\n\n[exit code 5]"), "{seen}");
+}
+
+#[test]
+fn finds_images_and_goes_on_without_them() {
+    let look = |path: &str| ("view_image", json!({"path": path}));
+    let rejected = (400, json!({"error": {"code": 400, "message": "This model doesn't support the image content block that you provided."}}));
+    let main = vec![calls(&[look("~/good.png"), look("a b/good.png")]), rejected.clone(), calls(&[look("/good.png")]), done()];
+    let r = run("no-images", json!({}), main, vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let before = r.requests[1]["messages"].as_array().unwrap();
+    assert_eq!(before[5]["content"].as_array().unwrap().len(), 2, "{before:?}");
+    assert!(!r.requests[2].to_string().contains("image_url") && r.requests[2].to_string().contains("You can't see images"));
+    assert!(r.requests[1]["tools"].to_string().contains("view_image") && !r.requests[2]["tools"].to_string().contains("view_image"));
+    assert!(r.seen("main", 3).ends_with("tool: There is no tool \"view_image\".\n"));
+    assert_eq!((&r.report["images_rejected"], &r.report["retries"]), (&json!(true), &json!(0)));
+    // Without images, there is nothing to take out.
+    let r = run("no-images-anyway", json!({}), vec![rejected], vec![]);
+    assert!(!r.ok && r.errors.contains("can't be used"), "{}", r.errors);
+}
+
+#[test]
+fn says_when_an_argument_does_not_exist() {
+    let main = vec![calls(&[("bash", json!({"command": "touch x #REAL", "timeout": 5, "run_in_background": true})),
+        ("status", json!({"a": 1}))]), done()];
+    let r = run("arguments", json!({}), main, vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("`bash` doesn't have `timeout`, `run_in_background`. It has: `command`, `timeout_seconds`, `background`."), "{seen}");
+    assert!(seen.contains("`status` doesn't have `a`. It has: no arguments.") && !r.folder.join("x").exists(), "{seen}");
 }
 
 #[test]

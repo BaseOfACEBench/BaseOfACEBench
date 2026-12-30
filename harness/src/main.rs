@@ -129,7 +129,7 @@ async fn run() -> Result<()> {
     let images = start.images.or(limits.images).unwrap_or(true);
 
     let shared = Arc::new(Shared {
-        provider, container, hub: Hub::new(start.subagents), images, context, max_output, compact_at,
+        provider, container, hub: Hub::new(start.subagents), images: images.into(), context, max_output, compact_at,
         budget_usd: start.budget_usd, costs_known,
         time_limit: Duration::from_secs(start.time_limit_seconds),
         until_solved: start.until_solved,

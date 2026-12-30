@@ -45,7 +45,8 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
             "Look at a PNG or JPEG file in the task's container, such as a screenshot.".into(),
             json!({
                 "type": "object",
-                "properties": {"path": {"type": "string", "description": "The absolute path"}},
+                "properties": {"path": {"type": "string", "description": "Absolute, starting with `~/`, or relative \
+                    to the folder where your commands start"}},
                 "required": ["path"],
             }),
         ));
@@ -131,6 +132,15 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
         ));
     }
     tools
+}
+
+/// Models may use the names that other programs have for something, and should hear that they do nothing here.
+pub fn unknown_arguments(tool: &Tool, input: &Value) -> Option<String> {
+    let known = tool.parameters["properties"].as_object()?;
+    let unknown: Vec<_> = input.as_object()?.keys().filter(|k| !known.contains_key(*k)).map(|k| format!("`{k}`")).collect();
+    let known: Vec<_> = known.keys().map(|k| format!("`{k}`")).collect();
+    (!unknown.is_empty()).then(|| format!("Nothing was done, because `{}` doesn't have {}. It has: {}.",
+        tool.name, unknown.join(", "), if known.is_empty() { "no arguments".into() } else { known.join(", ") }))
 }
 
 pub fn string<'a>(input: &'a Value, name: &str) -> Result<&'a str, String> {

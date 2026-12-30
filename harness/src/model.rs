@@ -107,6 +107,8 @@ pub enum Failure {
     Retry { why: String, after: Option<Duration>, usage: Usage, outage: bool },
     /// The conversation doesn't fit in the model's context.
     ContextFull,
+    /// The model takes no images, and there may be some in the conversation.
+    NoImages(String),
     Refused(String),
     Fatal(String),
 }
@@ -128,6 +130,9 @@ impl Failure {
         let full = ["context length", "context window", "context_length", "too long", "too many tokens"];
         match status {
             400 | 413 if full.iter().any(|f| lower.contains(f)) => Failure::ContextFull,
+            400 | 404 | 422 if ["support image", "support the image"].iter().any(|f| lower.contains(f)) => {
+                Failure::NoImages(format!("{status}: {message}"))
+            }
             408 | 409 | 424 | 429 | 500..=599 => {
                 Failure::Retry { why: format!("{status}: {message}"), after, usage: Usage::default(), outage: true }
             }
