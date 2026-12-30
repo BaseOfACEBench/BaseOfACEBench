@@ -568,6 +568,9 @@ fn slow_commands_go_on_in_the_background() {
         as mail. Its output so far is in /tmp/ace-") && seen.contains("/1.txt. The end of it:\nPART\ntool: QUICK\n"), "{seen}");
     let seen = r.seen("main", 2);
     assert!(seen.contains("[Job 1 ended after 3 s: ") && seen.contains("PART\nREST\n\n[exit code 4]"), "{seen}");
+    // The file is still there.
+    let file = r.seen("main", 1).split_once("so far is in ").unwrap().1.split_once(". The end").unwrap().0.to_string();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "PART\nREST\n");
 }
 
 #[test]

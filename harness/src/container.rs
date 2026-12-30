@@ -81,7 +81,7 @@ impl Container {
         self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
     }
 
-    /// Where a job's output is while it runs, and later if it was long.
+    /// Where a job's output is, from its start on. It stays there, because the agent may look at any time.
     pub fn output_file(&self, id: u64) -> String {
         format!("{}/{id}.txt", self.folder)
     }
@@ -103,7 +103,7 @@ impl Container {
         };
         self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; end=$(($(date +%s) + {seconds})); \
             bash -c 'echo $$ > {file}; exec \"$@\"' _ timeout -k 5 {seconds} bash -c '{command}' > {file}.txt 2>&1; \
-            c=$?; {rest}n=$(wc -c < {file}.txt); if [ $n -le {max} ]; then cat {file}.txt; rm {file}.txt; else \
+            c=$?; {rest}n=$(wc -c < {file}.txt); if [ $n -le {max} ]; then cat {file}.txt; else \
             head -c {half} {file}.txt; \
             printf '\\n[... %s bytes left out. All of it is in {file}.txt ...]\\n' $((n - {max})); \
             tail -c {half} {file}.txt; fi; exit $c"), seconds).await
