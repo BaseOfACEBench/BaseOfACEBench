@@ -505,7 +505,8 @@ fn a_failing_subagent_does_not_end_the_run() {
     assert_eq!((&r.report["ended"], &r.report["refusal"]), (&json!("solved"), &Value::Null));
     assert_eq!(r.report["subagents"]["one"]["refusal"], "I can't.");
     let seen = r.seen("main", 4);
-    assert!(seen.contains("[Agent one ended: the model refused") && seen.contains("[Agent two failed]") && seen.contains("402: sorry"), "{seen}");
+    assert!(seen.contains("[System: agent one could not finish, $1.00 spent.") && seen.contains("The reason given: I can't."), "{seen}");
+    assert!(seen.contains("[Agent two failed]") && seen.contains("402: sorry"), "{seen}");
 }
 
 #[test]

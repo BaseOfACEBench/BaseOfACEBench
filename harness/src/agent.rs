@@ -396,7 +396,12 @@ impl Agent {
                 Ok(Err(End::Budget)) => Some(format!("[Agent {name} ended: the budget is spent]")),
                 Ok(Err(End::Refused(why))) => {
                     refusal = Some(why.clone());
-                    Some(format!("[Agent {name} ended: the model refused to go on]\n{why}"))
+                    Some(format!("[System: agent {name} could not finish{cost}. A safety filter or the model itself refused \
+                        its last request twice. That can be a false positive, and says nothing about whether its \
+                        approach works. Its files are in `~/research/{name}`. If its part still matters, start a new \
+                        agent with a new name. Say plainly and accurately in its instructions what the work is and \
+                        what it is for, and give it what is known so far. A message to {name} continues the same \
+                        conversation, which will probably be refused again.]\nThe reason given: {why}"))
                 }
                 Err(error) => Some(format!("[Agent {name} failed]\n{error:#}")),
             };

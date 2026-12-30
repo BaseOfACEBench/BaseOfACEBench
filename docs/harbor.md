@@ -120,7 +120,9 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   time limit goes on during the waits. `waited_seconds` has their total for the main agent, and for each subagent.
 - **Refusals:** a refused request is sent once more, unchanged. If the main agent is refused again, the run ends
   with `"ended": "refused"`. Nothing is passed to another model. `refusals` lists all of them, also those that the
-  second try got past (`recovered`), so mention them with a score.
+  second try got past (`recovered`), so mention them with a score. A refused subagent doesn't end the run. The main
+  agent is told that it may be a false positive, and to start a new subagent with a plain, accurate description of
+  the work, because a message would continue the conversation that was refused.
   A request that OpenRouter's moderation or a guardrail blocked counts as one too.
 - **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
   left, and to go on. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.
