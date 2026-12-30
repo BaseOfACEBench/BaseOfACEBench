@@ -25,7 +25,7 @@ let
     config.Env = lib.mapAttrsToList (k: v: "${k}=${v}") ({ PATH = "/bin"; HOME = "/home/agent"; } // env);
   } extra);
 
-  # Waits for one job from the grader, runs it, and exits. See harbor/tests/docker-compose.yaml.
+  # Waits for one job from the grader, runs it, and exits. See harbor/template/tests/docker-compose.yaml.
   solver = pkgs.writeShellApplication {
     name = "ace-solver";
     runtimeInputs = [ pkgs.socat ];
@@ -105,9 +105,9 @@ in
   export = pkgs.writeShellApplication {
     name = "ace-harbor-export";
     runtimeEnv = {
-      ACE_HARBOR_TEMPLATES = "${../harbor}";
+      ACE_HARBOR_TEMPLATES = "${../harbor/template}";
       ACE_HARBOR_IMAGES = pkgs.writeText "images.json" (builtins.toJSON (lib.mapAttrs (_: i: "${i.imageName}:${i.imageTag}=${i}") images));
     };
-    text = ''exec ${lib.getExe pkgs.python3} ${../host/harbor_export.py} "$@"'';
+    text = ''exec ${lib.getExe pkgs.python3} ${../harbor/export.py} "$@"'';
   };
 }

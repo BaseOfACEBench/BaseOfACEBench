@@ -57,7 +57,7 @@ The agent gets two stages in the same container, using Harbor's multi-step tasks
 
 ## The prompt
 
-`harbor/steps/<stage>/instruction.md` is what the agent reads. It gives the goal, environment, rules
+`harbor/template/steps/<stage>/instruction.md` is what the agent reads. It gives the goal, environment, rules
 and grading. Its only advice on method is a few lines in the `solve` stage: survey first, and keep
 independent approaches open. They were added after two Castlevania runs spent most of their
 time on one bug. Whether they help is not measured yet.
@@ -69,12 +69,12 @@ has a lot more advice, and is for informal runs.
 ## Our harness
 
 `ace-harness` is our own agent loop, the same for every model. Use it for the main score. It is a
-Rust program in `harness/`, and runs on this computer, outside the container. `agents/ace_harness.py`
+Rust program in `harness/`, and runs on this computer, outside the container. `harbor/agents/ace_harness.py`
 only connects it to Harbor.
 
 ```sh
 export OPENROUTER_API_KEY=...
-HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e podman -o jobs \
+HARBOR_TELEMETRY=off PYTHONPATH=harbor/agents harbor run -p <Harbor task directory> -e podman -o jobs \
   --agent ace_harness:AceHarness --ak harness=$(nix build --print-out-paths .#harness)/bin/ace-harness \
   -m openrouter/<model> --ak upstream=<provider> --ak effort=high --ak budget_usd=20 --resume-trajectory
 ```
@@ -159,10 +159,10 @@ The program doesn't depend on Harbor. It talks to whoever starts it in lines of 
 Results with it are a separate category, because it only runs Claude models and has its own
 prompts and subagents.
 
-`agents/claude_outside.py` runs Claude Code on this computer, outside the container:
+`harbor/agents/claude_outside.py` runs Claude Code on this computer, outside the container:
 
 ```sh
-HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e podman -o jobs \
+HARBOR_TELEMETRY=off PYTHONPATH=harbor/agents harbor run -p <Harbor task directory> -e podman -o jobs \
   --agent claude_outside:ClaudeOutside --ak claude=<Claude Code binary> -m claude-opus-5-6 \
   --resume-trajectory
 ```
