@@ -525,7 +525,10 @@ impl Agent {
             }
             // A subagent's jobs always end, and then there is mail.
             if self.name != MAIN && shared.hub.has_jobs(&self.name) {
-                shared.hub.wait(&self.name, FOREVER).await;
+                if !shared.hub.wait(&self.name, MAX_QUIET).await {
+                    self.push(Message::User(format!("No mail came for a while. Your turn ends when these are done, so stop \
+                        what you don't need:\n{}", shared.overview(&self.name))))?;
+                }
                 continue;
             }
             return Ok(Ok(Turn { text: reply.text, acted }));
@@ -547,10 +550,15 @@ impl Agent {
                     if name == "bash" { self.start_job(input) } else { self.submit(input).await }
                 {
                     Ok((id, Some(receiver))) => {
-                        jobs.push((i, id, receiver));
+                        // How long to wait. Grading takes as long as it takes.
+                        let seconds = tools::seconds(input, 120, tools::MAX_SECONDS).ok().filter(|_| name == "bash");
+                        jobs.push((i, id, receiver, seconds));
                         continue;
                     }
-                    Ok((id, None)) => Ok(format!("Running in the background as job {id}. Its output will come as mail.")),
+                    Ok((id, None)) => {
+                        let file = if name == "bash" { self.output_so_far(id) } else { String::new() };
+                        Ok(format!("Running in the background as job {id}. Its output will come as mail.{file}"))
+                    }
                     Err(why) => Err(why),
                 },
                 (Some(input), "view_image") if shared.images.load(Ordering::Relaxed) => match tools::string(input, "path") {
@@ -594,7 +602,10 @@ impl Agent {
             }
         });
         let mut interrupt = false;
-        for (i, id, mut receiver) in jobs {
+        let started = tokio::time::Instant::now();
+        for (i, id, mut receiver, seconds) in jobs {
+            let end = started + seconds.map_or(FOREVER, Duration::from_secs);
+            let mut too_long = false;
             if !interrupt {
                 tokio::select! {
                     biased;
@@ -603,12 +614,24 @@ impl Agent {
                         continue;
                     }
                     _ = &mut interrupted => interrupt = true,
+                    _ = tokio::time::sleep_until(end) => too_long = true,
                 }
             }
             let outcome = if shared.hub.stopping(&self.name) {
                 Err("You were stopped, and this with you.".into())
             } else if shared.hub.detach(id) {
-                Ok(format!("Mail came, so this now runs in the background, as job {id}. Its output will come as mail."))
+                let (why, last) = if too_long {
+                    let command = format!("tail -c 2000 {}", shared.container.output_file(id));
+                    let last = shared.container.exec(&command, 30).await.map(|o| o.stdout).unwrap_or_default();
+                    (format!("This isn't done after {} s", seconds.unwrap_or_default()), match last.trim() {
+                        "" => " It wrote nothing so far.".into(),
+                        last => format!(" The end of it:\n{last}"),
+                    })
+                } else {
+                    ("Mail came".into(), String::new())
+                };
+                let file = if seconds.is_some() { self.output_so_far(id) } else { String::new() };
+                Ok(format!("{why}, so this now runs in the background, as job {id}. Its output will come as mail.{file}{last}"))
             } else {
                 receiver.await.unwrap_or(Err("This was stopped.".into())) // It is there already.
             };
@@ -693,6 +716,10 @@ impl Agent {
         Ok((id, (!background).then_some(receiver)))
     }
 
+    fn output_so_far(&self, id: u64) -> String {
+        format!(" Its output so far is in {}.", self.shared.container.output_file(id))
+    }
+
     /// Where its commands start, from the home directory. The research folder is saved with the results.
     fn folder(&self) -> String {
         if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) }
@@ -720,7 +747,7 @@ impl Agent {
         let seconds = if background {
             tools::seconds(input, 3600, tools::MAX_BACKGROUND_SECONDS)?
         } else {
-            tools::seconds(input, 120, tools::MAX_SECONDS)?
+            tools::seconds(input, 120, tools::MAX_SECONDS)? + tools::MORE_SECONDS
         };
         let shared = self.shared.clone();
         let id = shared.next_job()?;

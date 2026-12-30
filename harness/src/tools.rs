@@ -8,6 +8,8 @@ use crate::{container::Container, hub::Outcome, model::Tool};
 
 pub const MAX_OUTPUT: usize = 30_000;
 /// For commands that an agent waits for, and for `wait`.
+/// How long a command may go on after the agent stopped waiting for it.
+pub const MORE_SECONDS: u64 = 3600;
 pub const MAX_SECONDS: u64 = 3600;
 pub const MAX_BACKGROUND_SECONDS: u64 = 12 * 3600;
 
@@ -24,16 +26,17 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
                 your own folder.\n\n"
         }.to_string() + "Calls made together run at the \
             same time. With `background`, the call returns at once and you can go on. The output then comes \
-            as mail when the command and everything that it started have ended. To see it earlier, send it to \
-            a file. Without `background`, what a command starts with `&` keeps running after the call, but isn't a \
+            as mail when the command and everything that it started have ended. The answer \
+            names a file that has its output so far. Without `background`, what a command starts with `&` keeps running after the call, but isn't a \
             job, so you get no mail about it. Long output is cut in the middle, and says which file has all of it. If mail comes while you wait for a \
             command, the command goes on in the background, so that you can read the mail.",
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_seconds": {"type": "integer", "description": "When to end the command. 120 if left out, \
-                    at most 3600. In the background, 3600 if left out and at most 43200"},
+                "timeout_seconds": {"type": "integer", "description": "How long to wait for the command: 120 \
+                    if left out, at most 3600. If it takes longer, it goes on in the background, for up to an hour more. \
+                    With `background`, this is when to end it: 3600 if left out, at most 43200"},
                 "background": {"type": "boolean"},
             },
             "required": ["command"],
@@ -171,21 +174,18 @@ pub fn flag(input: &Value, name: &str, default: bool) -> Result<bool, String> {
 }
 
 pub async fn bash(
-    container: &Container, job: u64, start_in: &str, command: &str, seconds: u64, background: bool,
+    container: &Container, job: u64, start_in: &str, command: &str, seconds: u64, whole: bool,
 ) -> Outcome {
     let started = Instant::now();
-    let output = container.exec_saved(job, start_in, command, seconds, MAX_OUTPUT, background).await
+    let output = container.exec_saved(job, start_in, command, seconds, MAX_OUTPUT, whole).await
         .map_err(|e| format!("{e:#}"))?;
     // `timeout` ends like this, but the command can use it too.
     let timed_out = matches!(output.code, 124 | 137) && started.elapsed().as_secs() >= seconds;
     let parts: Vec<&str> = [&output.stdout, &output.stderr].into_iter().map(|t| t.as_str()).filter(|t| !t.is_empty()).collect();
     let mut text = shorten(&parts.join("\n"), MAX_OUTPUT + 200); // With the notice.
     if timed_out {
-        text += &format!("\n[Timed out after {seconds} s, so it was stopped. {}]", if background {
-            format!("`timeout_seconds` can be up to {MAX_BACKGROUND_SECONDS} in the background.")
-        } else {
-            format!("Set `timeout_seconds`, up to {MAX_SECONDS}, or run it in the `background`.")
-        });
+        text += &format!("\n[Timed out after {seconds} s, so it was stopped. With `background`, `timeout_seconds` can \
+            be up to {MAX_BACKGROUND_SECONDS}.]");
     } else if output.code != 0 {
         text += &format!("\n[exit code {}]", output.code);
     }

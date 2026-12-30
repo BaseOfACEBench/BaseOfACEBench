@@ -81,6 +81,11 @@ impl Container {
         self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
     }
 
+    /// Where a job's output is while it runs, and later if it was long.
+    pub fn output_file(&self, id: u64) -> String {
+        format!("{}/{id}.txt", self.folder)
+    }
+
     /// The same for an agent's command. Its output and errors go to one file, in the order in which
     /// they were written. The answer has all of it, or its start and end and the file's name. With `whole`, it
     /// goes on until everything that the command started has ended, unless that left the process group (`setsid`).

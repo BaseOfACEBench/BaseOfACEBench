@@ -134,7 +134,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
             let copies = command.contains("cp -a") && folder.join("submission").exists();
-            if command.contains("#REAL") || command.contains("printf %s") || command.contains("kill -- -") || copies {
+            if command.contains("#REAL") || command.contains("printf %s") || command.contains("tail -c 2000") || command.contains("kill -- -") || copies {
                 let (input, command, id, home) = (input.clone(), command.to_string(), message["id"].clone(), folder.clone());
                 thread::spawn(move || {
                     let o = Command::new("bash").args(["-c", &command]).current_dir(home).output().unwrap();
@@ -216,7 +216,7 @@ fn tools_and_reasoning() {
     assert_eq!(r.report["submits"][0]["payload_seconds"], 12.5);
     assert_eq!(r.report["models"], json!(["lab/model-1 by Host"]));
     assert!(r.headers[0].to_lowercase().contains("authorization: bearer secret"));
-    assert!(r.commands[0].contains(r"_ timeout -k 5 120 bash -c 'echo '\''hi'\''' > /tmp/ace-"), "{}", r.commands[0]);
+    assert!(r.commands[0].contains(r"_ timeout -k 5 3720 bash -c 'echo '\''hi'\''' > /tmp/ace-"), "{}", r.commands[0]);
 
     let request = &r.requests[0];
     assert_eq!(request["reasoning"], json!({"effort": "high"}));
@@ -528,12 +528,24 @@ fn a_failing_subagent_does_not_end_the_run() {
 }
 
 #[test]
+fn slow_commands_go_on_in_the_background() {
+    let slow = ("bash", json!({"command": "echo PART; sleep 3; echo REST; exit 4 #REAL", "timeout_seconds": 1}));
+    let r = run("slow", json!({}), vec![calls(&[slow, bash("echo QUICK")]), calls(&[("wait", json!({}))]), done()], vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("tool: This isn't done after 1 s, so this now runs in the background, as job 1. Its output will come \
+        as mail. Its output so far is in /tmp/ace-") && seen.contains("/1.txt. The end of it:\nPART\ntool: QUICK\n"), "{seen}");
+    let seen = r.seen("main", 2);
+    assert!(seen.contains("[Job 1 ended after 3 s: ") && seen.contains("PART\nREST\n\n[exit code 4]"), "{seen}");
+}
+
+#[test]
 fn tells_what_happened_to_a_command() {
-    let slow = |background: bool| ("bash", json!({"command": "echo PART; sleep 9 #REAL", "timeout_seconds": 1, "background": background}));
+    let slow = ("bash", json!({"command": "echo PART; sleep 9 #REAL", "timeout_seconds": 1, "background": true}));
     let job = |command: &str| ("bash", json!({"command": format!("{command} #REAL"), "background": true}));
     let main = vec![
-        calls(&[slow(false), bash("echo a; echo b >&2; echo c; echo d >&2"), bash("timeout 1 sleep 5"), bash("seq 20000")]),
-        calls(&[slow(true)]),
+        calls(&[bash("echo a; echo b >&2; echo c; echo d >&2"), bash("timeout 1 sleep 5"), bash("seq 20000")]),
+        calls(&[slow]),
         calls(&[("wait", json!({}))]),
         // It ends with what it started, and keeps its exit code.
         calls(&[job("(sleep 1 &); bash -c '(sleep 2; echo LATE) &'; echo EARLY; exit 5")]),
@@ -541,20 +553,19 @@ fn tells_what_happened_to_a_command() {
         // Its time limit and `stop` also reach what is left when the command itself has ended.
         calls(&[("bash", json!({"command": "(sleep 77.5 &) #REAL", "timeout_seconds": 1, "background": true})), job("(sleep 78.5 &)")]),
         calls(&[("wait", json!({}))]),
-        calls(&[("stop", json!({"target": "8"}))]),
+        calls(&[("stop", json!({"target": "7"}))]),
         done(),
     ];
     let r = run("outcomes", json!({}), main, vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     let seen = r.seen("main", 1);
-    assert!(seen.contains("tool: PART\n\n[Timed out after 1 s, so it was stopped. Set `timeout_seconds`, up to 3600, or"), "{seen}");
     assert!(seen.contains("tool: a\nb\nc\nd\n") && seen.contains("[exit code 124]"), "{seen}");
     let (_, rest) = seen.split_once(" bytes left out. All of it is in ").unwrap();
     let whole = std::fs::read_to_string(rest.split(' ').next().unwrap()).unwrap();
     assert!(whole.starts_with("1\n2\n") && whole.ends_with("\n19999\n20000\n") && whole.lines().count() == 20000);
     assert!(seen.len() < 32_000);
     let seen = r.seen("main", 3);
-    assert!(seen.contains("up to 43200 in the background.]"), "{seen}");
+    assert!(seen.contains("can be up to 43200.]"), "{seen}");
     let seen = r.seen("main", 5);
     assert!(seen.contains("ended after 2 s") && seen.contains("EARLY\nLATE\n\n[exit code 5]"), "{seen}");
     assert!(r.seen("main", 7).contains("[Timed out after 1 s"), "{}", r.seen("main", 7));

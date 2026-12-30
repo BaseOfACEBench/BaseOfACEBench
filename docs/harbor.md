@@ -94,7 +94,10 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   changed meanwhile, the change is kept in `~/research`. Harbor's own grading afterwards is what counts, also
   for an agent that never submitted. `submits` in the trial's `result.json` lists them.
 - **Command output** has the errors where they happened. Over 30,000 bytes, the model gets the start and end, and
-  the name of a file with all of it. A command that ran out of time says so.
+  the name of a file with all of it.
+- **Slow commands:** when the model's time for a command is up (2 minutes, unless it asks for up to an hour), the
+  command isn't stopped. It becomes a background job, for up to an hour more. The model gets the job's number, the
+  end of the output so far, and the name of the file that has the rest.
 - **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends, when
   everything it started has ended too, unless that left the process group with `setsid`. What a command in the foreground starts like that isn't a job.
 - **Subagents** have the same model and container, and their own conversation. At most 4 run at the same time
