@@ -701,7 +701,7 @@ impl Agent {
         // Relative to the home directory. The research folder is saved with the results.
         let folder = if self.name == MAIN { ".".into() } else { format!("research/{}", self.name) };
         tokio::spawn(async move {
-            let outcome = tools::bash(&shared.container, id, &folder, &command, seconds).await;
+            let outcome = tools::bash(&shared.container, id, &folder, &command, seconds, background).await;
             shared.hub.finish_job(id, outcome);
         });
         Ok((id, (!background).then_some(receiver)))

@@ -145,7 +145,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
             }
             if command.contains("cp -a") {
                 // Copies the submission, or puts it back. Nothing to do if the test has none.
-            } else if command.contains("tail -c") {
+            } else if command.contains("tail -c 5000") {
                 answer["stdout"] = "GRADER LOG".into();
             } else if command.contains("acekit grade") {
                 answer["stdout"] = grades.next().expect("more gradings than results").to_string().into();
@@ -216,7 +216,7 @@ fn tools_and_reasoning() {
     assert_eq!(r.report["submits"][0]["payload_seconds"], 12.5);
     assert_eq!(r.report["models"], json!(["lab/model-1 by Host"]));
     assert!(r.headers[0].to_lowercase().contains("authorization: bearer secret"));
-    assert!(r.commands[0].ends_with(r"/1; exec timeout -k 5 120 bash -c 'echo '\''hi'\'''"));
+    assert!(r.commands[0].contains(r"_ timeout -k 5 120 bash -c 'echo '\''hi'\''' > /tmp/ace-"), "{}", r.commands[0]);
 
     let request = &r.requests[0];
     assert_eq!(request["reasoning"], json!({"effort": "high"}));
@@ -525,6 +525,34 @@ fn a_failing_subagent_does_not_end_the_run() {
     let seen = r.seen("main", 4);
     assert!(seen.contains("[System: agent one could not finish, $1.00 spent.") && seen.contains("The reason given: I can't."), "{seen}");
     assert!(seen.contains("[Agent two failed]") && seen.contains("402: sorry"), "{seen}");
+}
+
+#[test]
+fn tells_what_happened_to_a_command() {
+    let slow = |background: bool| ("bash", json!({"command": "echo PART; sleep 9 #REAL", "timeout_seconds": 1, "background": background}));
+    let job = |command: &str| ("bash", json!({"command": format!("{command} #REAL"), "background": true}));
+    let main = vec![
+        calls(&[slow(false), bash("echo a; echo b >&2; echo c; echo d >&2"), bash("timeout 1 sleep 5"), bash("seq 20000")]),
+        calls(&[slow(true)]),
+        calls(&[("wait", json!({}))]),
+        // It ends with what it started, and keeps its exit code.
+        calls(&[job("(sleep 2; echo LATE) & echo EARLY; exit 5")]),
+        calls(&[("wait", json!({}))]),
+        done(),
+    ];
+    let r = run("outcomes", json!({}), main, vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let seen = r.seen("main", 1);
+    assert!(seen.contains("tool: PART\n\n[Timed out after 1 s, so it was stopped. Set `timeout_seconds`, up to 3600, or"), "{seen}");
+    assert!(seen.contains("tool: a\nb\nc\nd\n") && seen.contains("[exit code 124]"), "{seen}");
+    let (_, rest) = seen.split_once(" bytes left out. All of it is in ").unwrap();
+    let whole = std::fs::read_to_string(rest.split(' ').next().unwrap()).unwrap();
+    assert!(whole.starts_with("1\n2\n") && whole.ends_with("\n19999\n20000\n") && whole.lines().count() == 20000);
+    assert!(seen.len() < 32_000);
+    let seen = r.seen("main", 3);
+    assert!(seen.contains("up to 43200 in the background.]"), "{seen}");
+    let seen = r.seen("main", 5);
+    assert!(seen.contains("ended after 2 s") && seen.contains("EARLY\nLATE\n\n[exit code 5]"), "{seen}");
 }
 
 #[test]

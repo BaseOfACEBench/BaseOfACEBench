@@ -1,5 +1,7 @@
 //! The tools that every model gets. `Agent::act` runs them.
 
+use std::time::Instant;
+
 use serde_json::{Value, json};
 
 use crate::{container::Container, hub::Outcome, model::Tool};
@@ -22,7 +24,9 @@ pub fn list(images: bool, subagents: bool, main: bool) -> Vec<Tool> {
                 your own folder.\n\n"
         }.to_string() + "Calls made together run at the \
             same time. With `background`, the call returns at once and you can go on. The output then comes \
-            as mail when the command ends. To see it earlier, send it to a file. If mail comes while you wait for a \
+            as mail when the command and everything that it started with `&` have ended. To see it earlier, send it to \
+            a file. Without `background`, what a command starts with `&` keeps running after the call, but isn't a \
+            job, so you get no mail about it. Long output is cut in the middle, and says which file has all of it. If mail comes while you wait for a \
             command, the command goes on in the background, so that you can read the mail.",
         json!({
             "type": "object",
@@ -156,11 +160,24 @@ pub fn flag(input: &Value, name: &str, default: bool) -> Result<bool, String> {
     }
 }
 
-pub async fn bash(container: &Container, job: u64, start_in: &str, command: &str, seconds: u64) -> Outcome {
-    let output = container.exec_job(job, start_in, command, seconds).await.map_err(|e| format!("{e:#}"))?;
+pub async fn bash(
+    container: &Container, job: u64, start_in: &str, command: &str, seconds: u64, background: bool,
+) -> Outcome {
+    // A background job goes on until what it started with `&` has ended too.
+    let command = if background { format!("trap wait EXIT; {command}") } else { command.into() };
+    let started = Instant::now();
+    let output = container.exec_saved(job, start_in, &command, seconds, MAX_OUTPUT).await.map_err(|e| format!("{e:#}"))?;
+    // `timeout` ends like this, but the command can use it too.
+    let timed_out = matches!(output.code, 124 | 137) && started.elapsed().as_secs() >= seconds;
     let parts: Vec<&str> = [&output.stdout, &output.stderr].into_iter().map(|t| t.as_str()).filter(|t| !t.is_empty()).collect();
-    let mut text = shorten(&parts.join("\n"), MAX_OUTPUT);
-    if output.code != 0 {
+    let mut text = shorten(&parts.join("\n"), MAX_OUTPUT + 200); // With the notice.
+    if timed_out {
+        text += &format!("\n[Timed out after {seconds} s, so it was stopped. {}]", if background {
+            format!("`timeout_seconds` can be up to {MAX_BACKGROUND_SECONDS} in the background.")
+        } else {
+            format!("Set `timeout_seconds`, up to {MAX_SECONDS}, or run it in the `background`.")
+        });
+    } else if output.code != 0 {
         text += &format!("\n[exit code {}]", output.code);
     }
     if text.trim().is_empty() {

@@ -76,6 +76,19 @@ impl Container {
         self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; echo $$ > {folder}/{id}; exec {command}"), seconds).await
     }
 
+    /// The same for an agent's command. Its output and errors go to one file, in the order in which
+    /// they were written. The answer has all of it, or its start and end and the file's name.
+    pub async fn exec_saved(&self, id: u64, start_in: &str, command: &str, seconds: u64, max: usize) -> Result<Output> {
+        let (folder, half) = (&self.folder, max / 2);
+        let (file, command) = (format!("{folder}/{id}"), command.replace('\'', r"'\''"));
+        self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; \
+            bash -c 'echo $$ > {file}; exec \"$@\"' _ timeout -k 5 {seconds} bash -c '{command}' > {file}.txt 2>&1; \
+            c=$?; n=$(wc -c < {file}.txt); if [ $n -le {max} ]; then cat {file}.txt; rm {file}.txt; else \
+            head -c {half} {file}.txt; \
+            printf '\\n[... %s bytes left out. All of it is in {file}.txt ...]\\n' $((n - {max})); \
+            tail -c {half} {file}.txt; fi; exit $c"), seconds).await
+    }
+
     /// End jobs with everything they started, and wait until they are gone. `timeout` passes the
     /// signal on to its process group, and kills what is left after 5 seconds.
     pub async fn kill(&self, jobs: &[u64]) -> Result<()> {
