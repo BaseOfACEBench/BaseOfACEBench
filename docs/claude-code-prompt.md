@@ -77,7 +77,7 @@ one yourself. If you come across one anyway, stop reading and record it in
 
 Leave other projects on this computer alone, including other games' solutions
 and `~/acebench-solves`. In
-`~/acebench`, use the docs, the source in `kit` and `src/acekit`, and the commands below. Don't read
+`~/acebench`, use the docs, the source in `kit`, and the commands below. Don't read
 `~/acebench/tasks/*/private`, and don't change anything there. If something in it looks
 broken, tell me.
 

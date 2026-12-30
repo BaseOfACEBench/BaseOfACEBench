@@ -272,7 +272,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
 
   # The old uploader's titles, descriptions and chapters. Also that the uploader starts.
   video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader-python ]; } ''
-    PYTHONPATH=${../src} python3 ${../tests/test_video.py}
+    PYTHONPATH=${../kit/python} python3 ${../tests/test_video.py}
     ace-upload --help > /dev/null && touch $out
   '';
 

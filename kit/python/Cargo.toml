@@ -2,7 +2,7 @@
 name = "acekit-python"
 version = "0.1.0"
 edition = "2024"
-description = "acekit for Python. The package in src/acekit gives this its public names."
+description = "acekit for Python. The package in kit/python/acekit gives this its public names."
 
 [lib]
 name = "_native"

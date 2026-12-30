@@ -7,10 +7,10 @@ details, payload rules and tools.
 | Part | Game Boy Advance example |
 |---|---|
 | Reference emulator wrapper | `kit/src/emulator/mgba.rs`. Shared parts are in `mod.rs` next to it |
-| Its Python class, for agents | `src/acekit/mgba.py` |
+| Its Python class, for agents | `kit/python/acekit/mgba.py` |
 | Movie format, machine settings, whether it needs a BIOS | `CONSOLES` in `kit/src/bk2.rs` |
 | Payload generator | `arm` and `expect_arm` in `kit/src/payloads.rs` |
-| Everything above, tied together | `SYSTEMS` in `kit/src/systems.rs`, and for Python in `src/acekit/systems.py` |
+| Everything above, tied together | `SYSTEMS` in `kit/src/systems.rs`, and for Python in `kit/python/acekit/systems.py` |
 | Image module, and the console's name in the flake | `nix/systems/gba.nix`, `consoles` in `flake.nix` |
 | Pilot task with a known solution | `tasks/gba/overrun`, `tasks` in `nix/packages.nix`, `facts` in `nix/checks.nix` |
 | Buttons in videos, and a branding strip | `kit/src/render/overlay.rs`, `assets/branding/` |

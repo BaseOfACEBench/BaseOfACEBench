@@ -1,4 +1,4 @@
-//! What the Python package in src/acekit is made of.
+//! What the Python package in kit/python/acekit is made of.
 
 use std::{path::{Path, PathBuf}, sync::Mutex};
 

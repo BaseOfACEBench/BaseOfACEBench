@@ -90,8 +90,8 @@ let
     version = "0.1.0";
     pyproject = true;
     src = lib.fileset.toSource {
-      root = ../.;
-      fileset = lib.fileset.unions [ ../pyproject.toml ../src ];
+      root = ../kit/python;
+      fileset = lib.fileset.unions [ ../kit/python/pyproject.toml ../kit/python/acekit ];
     };
     build-system = [ python.pkgs.setuptools ];
     postInstall = "cp ${kit.module}/_native.so $out/${python.sitePackages}/acekit/";
