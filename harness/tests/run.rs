@@ -260,7 +260,15 @@ fn retries_and_stops_for_good_on_other_errors() {
 
     let r = run("fatal", json!({}), vec![error(402)], vec![]);
     assert!(!r.ok && r.errors.contains("402: sorry"), "{}", r.errors);
-    let r = run("down", json!({}), vec![error(500); 8], vec![]);
+    // An outage may take more tries than broken answers.
+    let r = run("back", json!({}), [vec![error(500); 6], vec![error(429); 3], vec![done()]].concat(), vec![solved()]);
+    assert!(r.ok, "{}", r.errors);
+    let waited = r.report["waited_seconds"].as_f64().unwrap();
+    assert!((waited - 0.01 * 511.0).abs() < 1e-6, "{waited}");
+    let r = run("down", json!({"outage_seconds": 0.5}), vec![error(500); 20], vec![]);
+    assert!(!r.ok && r.errors.contains("failures in a row, for 0 s, the last one: 500: sorry"), "{}", r.errors);
+    assert!((6..=8).contains(&r.requests.len()), "{}", r.requests.len());
+    let r = run("broken", json!({}), vec![(200, json!({})); 8], vec![]);
     assert!(!r.ok && r.errors.contains("8 failures in a row"), "{}", r.errors);
 }
 

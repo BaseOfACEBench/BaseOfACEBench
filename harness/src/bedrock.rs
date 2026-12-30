@@ -138,7 +138,7 @@ impl Bedrock {
             "end_turn" | "tool_use" | "stop_sequence" => Stop::Done,
             reason => {
                 let why = format!("the model stopped with {reason:?}");
-                return Err(Failure::Retry { why, after, usage });
+                return Err(Failure::Retry { why, after, usage, outage: false });
             }
         };
         let mut content = answer["output"]["message"]["content"].as_array().cloned().unwrap_or_default();

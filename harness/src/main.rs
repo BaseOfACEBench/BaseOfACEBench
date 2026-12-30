@@ -57,6 +57,9 @@ struct Start {
     base_url: Option<String>,
     #[serde(default = "retry_seconds")]
     retry_seconds: f64,
+    /// How long the provider may be down before the run fails.
+    #[serde(default = "outage_seconds")]
+    outage_seconds: f64,
 }
 
 fn max_output() -> u64 {
@@ -73,6 +76,10 @@ fn subagents() -> usize {
 
 fn retry_seconds() -> f64 {
     10.0
+}
+
+fn outage_seconds() -> f64 {
+    7200.0
 }
 
 #[tokio::main]
@@ -124,6 +131,7 @@ async fn run() -> Result<()> {
         time_limit: Duration::from_secs(start.time_limit_seconds),
         until_solved: start.until_solved,
         retry_seconds: start.retry_seconds,
+        outage: Duration::from_secs_f64(start.outage_seconds),
         started,
         state_file: start.state,
         session: ledger.session.clone(),

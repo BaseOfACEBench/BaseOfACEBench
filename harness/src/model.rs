@@ -88,8 +88,9 @@ pub struct Reply {
 }
 
 pub enum Failure {
-    /// Worth trying again. A failed answer can still cost money.
-    Retry { why: String, after: Option<Duration>, usage: Usage },
+    /// Worth trying again. A failed answer can still cost money. In an `outage`, the provider is
+    /// down, busy or out of reach, which can take long to pass.
+    Retry { why: String, after: Option<Duration>, usage: Usage, outage: bool },
     /// The conversation doesn't fit in the model's context.
     ContextFull,
     Refused(String),
@@ -98,7 +99,13 @@ pub enum Failure {
 
 impl Failure {
     pub fn retry(why: impl Into<String>) -> Self {
-        Failure::Retry { why: why.into(), after: None, usage: Usage::default() }
+        Failure::Retry { why: why.into(), after: None, usage: Usage::default(), outage: false }
+    }
+
+    /// The request or its answer was lost on the way.
+    fn lost(error: reqwest::Error) -> Self {
+        let why = format!("{:#}", anyhow::Error::from(error));
+        Failure::Retry { why, after: None, usage: Usage::default(), outage: true }
     }
 
     /// An HTTP error, which both providers report with the usual status codes.
@@ -108,7 +115,7 @@ impl Failure {
         match status {
             400 | 413 if full.iter().any(|f| lower.contains(f)) => Failure::ContextFull,
             408 | 409 | 424 | 429 | 500..=599 => {
-                Failure::Retry { why: format!("{status}: {message}"), after, usage: Usage::default() }
+                Failure::Retry { why: format!("{status}: {message}"), after, usage: Usage::default(), outage: true }
             }
             _ => Failure::Fatal(format!("{status}: {message}")),
         }
@@ -151,14 +158,14 @@ impl Provider {
         };
         let response = match sent {
             Ok(response) => response,
-            Err(e) => return (Value::Null, Err(Failure::retry(format!("{:#}", anyhow::Error::from(e))))),
+            Err(e) => return (Value::Null, Err(Failure::lost(e))),
         };
         let status = response.status().as_u16();
         let after = response.headers().get("retry-after")
             .and_then(|v| v.to_str().ok()?.parse().ok()).map(Duration::from_secs);
         let text = match response.text().await {
             Ok(text) => text,
-            Err(e) => return (Value::Null, Err(Failure::retry(format!("{:#}", anyhow::Error::from(e))))),
+            Err(e) => return (Value::Null, Err(Failure::lost(e))),
         };
         let Ok(answer) = serde_json::from_str::<Value>(text.trim()) else {
             let failure = if status == 200 {

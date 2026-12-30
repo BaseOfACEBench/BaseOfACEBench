@@ -28,7 +28,8 @@ class AceHarness(BaseAgent):
     def __init__(self, *args, harness="ace-harness", prices=None, api_url=None, **options):
         """`options` go to the harness as they are. See `Start` in harness/src/main.rs."""
         own = {k: options.pop(k) for k in ("effort", "budget_usd", "upstream", "region", "extra", "context",
-                                          "images", "max_output", "compact_at", "retry_seconds", "subagents")
+                                          "images", "max_output", "compact_at", "retry_seconds", "outage_seconds",
+                                          "subagents")
                if k in options}
         super().__init__(*args, **options)
         self.harness, self.options = harness, own

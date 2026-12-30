@@ -118,7 +118,7 @@ impl OpenRouter {
                 }
                 let code = if code == 200 { 500 } else { code };
                 return Err(match Failure::from_status(code, format!("{message} {detail}").trim(), after) {
-                    Failure::Retry { why, after, .. } => Failure::Retry { why, after, usage: usage(answer) },
+                    Failure::Retry { why, after, outage, .. } => Failure::Retry { why, after, usage: usage(answer), outage },
                     failure => failure,
                 });
             }
@@ -130,7 +130,7 @@ impl OpenRouter {
         let finish = choice["finish_reason"].as_str().unwrap_or("");
         let native = choice["native_finish_reason"].as_str().unwrap_or("");
         if !message.is_object() || finish == "error" {
-            return Err(Failure::Retry { why: "the answer has no message".into(), after, usage: usage(answer) });
+            return Err(Failure::Retry { why: "the answer has no message".into(), after, usage: usage(answer), outage: false });
         }
         let refusal = message["refusal"].as_str().filter(|r| !r.is_empty());
         let stop = if finish == "content_filter" || native == "refusal" || refusal.is_some() {

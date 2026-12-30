@@ -19,7 +19,7 @@ use crate::{
     tools,
 };
 
-const MAX_FAILURES: u32 = 8; // In a row. The waits add up to about 20 minutes.
+const MAX_FAILURES: u32 = 8; // In a row, not counting those of an outage.
 const MAX_IDLE_STOPS: u32 = 3; // In a row, without using a tool in between.
 const MAX_CUT_OFF: u32 = 3; // In a row.
 /// When mail comes, commands get this long to end before they go to the background.
@@ -82,6 +82,8 @@ pub struct Shared {
     pub time_limit: Duration,
     pub until_solved: bool,
     pub retry_seconds: f64,
+    /// How long the provider may be down.
+    pub outage: Duration,
     pub started: Instant,
     pub state_file: PathBuf,
     pub session: String,
@@ -115,6 +117,8 @@ pub struct Report {
     /// Its uses of `submit`, with the result.
     pub submits: Vec<Value>,
     pub retries: u32,
+    /// How long the main agent waited to try again. The time limit goes on meanwhile.
+    pub waited_seconds: f64,
     pub compactions: u32,
     pub models: Vec<String>,
     pub ended: Option<String>,
@@ -128,6 +132,7 @@ pub struct SubagentReport {
     pub turns: u32,
     /// How often it ended its work, for any reason.
     pub ends: u32,
+    pub waited_seconds: f64,
     pub refusal: Option<String>,
 }
 
@@ -778,7 +783,7 @@ impl Agent {
 
     /// One answer, however many tries it takes. `None` if the conversation is too long.
     async fn ask(&mut self, extra: Option<Message>) -> Result<Result<Option<Reply>, End>> {
-        let mut failures = 0;
+        let (mut failures, mut bad, mut since) = (0, 0, None);
         loop {
             if self.shared.hub.stopping(&self.name) {
                 return Ok(Err(End::Stopped));
@@ -813,16 +818,31 @@ impl Agent {
                 Failure::ContextFull => return Ok(Ok(None)),
                 Failure::Refused(why) => return Ok(Err(End::Refused(why))),
                 Failure::Fatal(why) => bail!("the model can't be used: {why}"),
-                Failure::Retry { why, after, usage } => {
+                Failure::Retry { why, after, usage, outage } => {
                     self.count(usage)?;
                     failures += 1;
-                    self.shared.report.lock().unwrap().retries += 1;
-                    self.shared.send_report();
-                    if failures >= MAX_FAILURES {
-                        bail!("{failures} failures in a row, the last one: {why}");
+                    let down = since.get_or_insert_with(Instant::now).elapsed();
+                    if !outage {
+                        bad += 1;
                     }
-                    let wait = Duration::from_secs_f64((self.shared.retry_seconds * 2f64.powi(failures as i32 - 1)).min(600.0));
+                    self.shared.report.lock().unwrap().retries += 1;
+                    if bad >= MAX_FAILURES || down >= self.shared.outage {
+                        self.shared.send_report();
+                        bail!("{failures} failures in a row, for {} s, the last one: {why}", down.as_secs());
+                    }
+                    let wait = Duration::from_secs_f64((self.shared.retry_seconds * 2f64.powi(failures - 1)).min(600.0));
                     let wait = wait.max(after.unwrap_or_default().min(Duration::from_secs(3600)));
+                    let wait = wait.min(self.shared.outage - down); // Then try one last time.
+                    {
+                        // Before the waiting, because the time limit can end it.
+                        let mut report = self.shared.report.lock().unwrap();
+                        if self.name == MAIN {
+                            report.waited_seconds += wait.as_secs_f64();
+                        } else {
+                            report.subagents.entry(self.name.clone()).or_default().waited_seconds += wait.as_secs_f64();
+                        }
+                    }
+                    self.shared.send_report();
                     self.log(json!({"type": "retry", "why": why, "wait_seconds": wait.as_secs_f64()}))?;
                     self.shared.hub.wait_for_stop(&self.name, wait).await;
                 }

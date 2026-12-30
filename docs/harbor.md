@@ -114,8 +114,10 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   task's text stays.
 - **Effort** is the provider's default unless you set it. The levels of different models aren't
   comparable, so report it with the score.
-- **Errors** are tried again, with waits of up to 10 minutes. 8 in a row end the run with an error, which is
-  not a failed attempt by the model.
+- **Errors** are tried again, with waits of up to 10 minutes, or longer if the provider asks for it. If it is
+  down, busy or out of reach for 2 hours (`outage_seconds`), the run ends with an error, which is not a failed
+  attempt by the model. So do 8 other errors in a row, such as broken answers or an expired AWS login. The
+  time limit goes on during the waits. `waited_seconds` has their total for the main agent, and for each subagent.
 - **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
   A request that OpenRouter's moderation or a guardrail blocked counts as one too.
 - **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
