@@ -7,7 +7,7 @@ import math
 
 TITLE = "Base of ACE"
 PANEL = "#121218"
-STRIP_W, STRIP_H, LOGO_W = 480, 130, 416
+STRIP_W, STRIP_H, LOGO_W, LOGO_H = 480, 130, 416, 122
 
 K = 0.5523
 
@@ -201,8 +201,8 @@ def document(box, body):
 
 
 def strip(box, body, logo_w=LOGO_W):
-    k = logo_w / box[2]
-    tx, ty = (STRIP_W - logo_w) / 2 - box[0] * k, (STRIP_H - box[3] * k) / 2 - box[1] * k
+    k = min(logo_w / box[2], LOGO_H / box[3])
+    tx, ty = (STRIP_W - box[2] * k) / 2 - box[0] * k, (STRIP_H - box[3] * k) / 2 - box[1] * k
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{STRIP_W}" height="{STRIP_H}" '
             f'viewBox="0 0 {STRIP_W} {STRIP_H}">\n<title>{TITLE}</title>\n'
             f'<rect width="{STRIP_W}" height="{STRIP_H}" fill="{PANEL}"/>\n'

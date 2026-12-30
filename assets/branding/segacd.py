@@ -1,10 +1,13 @@
 """Sega CD costume: wide capitals with small spurs, cut out of a black bar in a frame of brushed metal, and a tilted disc.
 
-In the original, C and D are the two halves of the disc. Here they are C and E, after the A.
+In the original, C and D are the two halves of the disc. Here the C is the left one, and the E is cut
+to the shape of the right one.
 """
+import math
+
 from shapely.affinity import rotate, scale, translate
 from shapely.geometry import Point, Polygon, box
-from shapely.ops import unary_union
+from shapely.ops import transform, unary_union
 
 from logokit import corner, ellipse, flatten, num, path, pen, rings
 
@@ -95,20 +98,27 @@ WIDE, HIGH, TILT = 262, 47, -8         # its width and half of its height
 
 
 def disc():
-    """C and E as halves of a tilted ring, around (0, 0). Its ends are thick, and its top and bottom thin."""
+    """C as the left half of a tilted ring around (0, 0), thick at its end, and an E as tall as the disc is there."""
     round_ = Point(0, 0).buffer(1, 64)
     whole = scale(round_, WIDE / 2, HIGH)
     hole = scale(round_, WIDE / 2 - 46, HIGH - 7)
     ring = rotate(whole.difference(hole), TILT, origin=(0, 0))
     left = ring.intersection(Polygon([(-300, -90), (-4, -90), (-10, 90), (-300, 90)]))
-    right = ring.intersection(Polygon([(5, -90), (300, -90), (300, 90), (-1, 90)]))
-    # The E's upright is a wedge, as in the original. Its middle arm goes through where the ring is open.
-    inside = rotate(whole, TILT, origin=(0, 0))
-    upright = Polygon([(5, -60), (15, -60), (25, 60), (-1, 60)]).intersection(inside)
-    arm = Polygon([(8, -5), (86, -14), (86, 4), (8, 7)])
-    gap = Polygon([(66, -33), (300, -38), (300, 14), (66, 20)])
-    opened = right.difference(gap).buffer(-1.6).buffer(1.6)  # without the splinters that the gap leaves
-    return left, unary_union([opened, upright, arm])
+
+    # Bend the usual E, so that its top and bottom follow the edge of the disc.
+    turn = math.radians(TILT)
+    a, b, c, s = WIDE / 2, HIGH, math.cos(turn), math.sin(turn)
+    wide = a * a * c * c + b * b * s * s
+
+    def bend(xs, ys):
+        out = []
+        for x, y in zip(xs, ys):
+            x = 5 + x
+            middle, half = x * s * c * (a * a - b * b) / wide, a * b * math.sqrt(1 - x * x / wide) / math.sqrt(wide)
+            out.append((x, middle + (y - 50) / 50 * half))
+        return tuple(zip(*out))
+
+    return left, transform(bend, E()[0].segmentize(2))
 
 
 def build(theme):
@@ -122,7 +132,7 @@ def build(theme):
     a = translate(scale(a, .8, .88, origin=(0, 50)), p0 + pad)
     cx = p0 + pad + ax * .8 + 4 + WIDE / 2 - 1
     marks = unary_union([a, translate(left, cx, 50), translate(right, cx, 50)])
-    p1 = cx + WIDE / 2 + pad
+    p1 = translate(right, cx).bounds[2] + pad
     x0, x1, y0, y1 = -19, p1 + 7, -14, 114
     metal = box(x0 - 12, y0 - 12, x1 + 12, y1 + 12).difference(box(x0, y0, x1, y1))
     metal = unary_union([metal, letters, box(p0, y0 + 7, p1, y1 - 7).difference(marks)])
