@@ -365,7 +365,8 @@ impl Agent {
                 return Ok(Ok("stopped"));
             }
             self.push(Message::User(format!(
-                "You have {} left. Keep working on the task. Use `submit` when you have a submission that passes.",
+                "You have {} left. Keep working on the task. Nobody will answer questions, so decide yourself. \
+                    Use `submit` when you have a submission that passes.",
                 shared.time_left())))?;
         }
     }

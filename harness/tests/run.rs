@@ -260,6 +260,7 @@ fn tools_and_reasoning() {
 fn goes_on_until_idle_and_continues_in_the_next_stage() {
     let r = run("idle", json!({}), vec![text("I give up."), text("No."), text("No!")], vec![]);
     assert!(r.ok, "{}", r.errors);
+    assert!(r.seen("main", 1).contains("left. Keep working on the task. Nobody will answer questions, so decide yourself. Use `submit`"));
     assert_eq!(r.report["ended"], "stopped");
     let last = r.requests[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(last.starts_with("You have 1 h 59 min left. Keep working on the task."), "{last}");

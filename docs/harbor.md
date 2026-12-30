@@ -141,7 +141,7 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   the work, because a message would continue the conversation that was refused.
   A request that OpenRouter's moderation or a guardrail blocked counts as one too.
 - **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
-  left, and to go on. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.
+  left, to go on, and that nobody will answer questions. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.
 - **Time and budget** work as described for Claude Code below. The budget is for all agents
   together, and checked before each request, so the last ones can go a little over. Requests that subagents
   are waiting for when the stage ends are missing in the cost. A main agent that ends its turn while jobs or
