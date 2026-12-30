@@ -122,8 +122,20 @@ pub struct Report {
     pub compactions: u32,
     pub models: Vec<String>,
     pub ended: Option<String>,
+    /// The one that ended the main agent's work.
     pub refusal: Option<String>,
+    /// All of them, by any agent, also those that a second try got past.
+    pub refusals: Vec<Refusal>,
     pub subagents: BTreeMap<String, SubagentReport>,
+}
+
+#[derive(Serialize)]
+pub struct Refusal {
+    agent: String,
+    why: String,
+    seconds: u64,
+    /// Whether the same request was answered on the second try.
+    recovered: bool,
 }
 
 #[derive(Default, Serialize)]
@@ -782,8 +794,10 @@ impl Agent {
     }
 
     /// One answer, however many tries it takes. `None` if the conversation is too long.
+    /// A refused request is sent once more, because filters and models don't always decide the same.
     async fn ask(&mut self, extra: Option<Message>) -> Result<Result<Option<Reply>, End>> {
         let (mut failures, mut bad, mut since) = (0, 0, None);
+        let mut refused: Option<usize> = None; // Its place in the report.
         loop {
             if self.shared.hub.stopping(&self.name) {
                 return Ok(Err(End::Stopped));
@@ -799,7 +813,6 @@ impl Agent {
             let failure = match result {
                 Ok(reply) => {
                     self.count(reply.usage)?;
-                    self.talk.tokens = reply.usage.input + reply.usage.output;
                     {
                         let models = &mut self.shared.report.lock().unwrap().models;
                         if !models.contains(&reply.model) {
@@ -808,15 +821,35 @@ impl Agent {
                     }
                     self.shared.send_report();
                     if let Stop::Refused(why) = reply.stop {
-                        return Ok(Err(End::Refused(why)));
+                        Failure::Refused(why)
+                    } else {
+                        self.talk.tokens = reply.usage.input + reply.usage.output;
+                        if let Some(i) = refused {
+                            self.shared.report.lock().unwrap().refusals[i].recovered = true;
+                            self.shared.send_report();
+                        }
+                        return Ok(Ok(Some(reply)));
                     }
-                    return Ok(Ok(Some(reply)));
                 }
                 Err(failure) => failure,
             };
             match failure {
                 Failure::ContextFull => return Ok(Ok(None)),
-                Failure::Refused(why) => return Ok(Err(End::Refused(why))),
+                Failure::Refused(why) => {
+                    self.log(json!({"type": "refused", "why": why, "again": refused.is_none()}))?;
+                    let place = {
+                        let refusals = &mut self.shared.report.lock().unwrap().refusals;
+                        refusals.push(Refusal {
+                            agent: self.name.clone(), why: why.clone(), recovered: false,
+                            seconds: self.shared.started.elapsed().as_secs(),
+                        });
+                        refusals.len() - 1
+                    };
+                    self.shared.send_report();
+                    if refused.replace(place).is_some() {
+                        return Ok(Err(End::Refused(why)));
+                    }
+                }
                 Failure::Fatal(why) => bail!("the model can't be used: {why}"),
                 Failure::Retry { why, after, usage, outage } => {
                     self.count(usage)?;

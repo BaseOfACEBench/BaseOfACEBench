@@ -118,7 +118,9 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   down, busy or out of reach for 2 hours (`outage_seconds`), the run ends with an error, which is not a failed
   attempt by the model. So do 8 other errors in a row, such as broken answers or an expired AWS login. The
   time limit goes on during the waits. `waited_seconds` has their total for the main agent, and for each subagent.
-- **Refusals** end the run with `"ended": "refused"`. They are never passed to another model.
+- **Refusals:** a refused request is sent once more, unchanged. If the main agent is refused again, the run ends
+  with `"ended": "refused"`. Nothing is passed to another model. `refusals` lists all of them, also those that the
+  second try got past (`recovered`), so mention them with a score.
   A request that OpenRouter's moderation or a guardrail blocked counts as one too.
 - **Early stops:** ending a turn doesn't submit anything. If nothing is running, the model is told how much time is
   left, and to go on. After 3 of these in a row without any tool use, the stage ends. `stops` lists them.

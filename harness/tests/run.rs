@@ -277,10 +277,20 @@ fn records_refusals() {
     let refused = json!({"error": {"code": 403, "message": "no", "metadata": {"error_type": "refusal"}}});
     let message = json!({"role": "assistant", "content": null, "refusal": "I can't."});
     for (name, answer) in [("refused-1", (403, refused)), ("refused-2", chat(message, "content_filter"))] {
-        let r = run(name, json!({}), vec![answer], vec![]);
+        // A second try can work, also more than once in a run.
+        let r = run(name, json!({}), vec![answer.clone(), text("a"), answer.clone(), done()], vec![solved()]);
+        assert!(r.ok, "{}", r.errors);
+        assert_eq!((&r.report["ended"], &r.report["refusal"]), (&json!("solved"), &Value::Null));
+        assert_eq!((&r.requests[0], &r.requests[2]), (&r.requests[1], &r.requests[3]));
+        let all = r.report["refusals"].as_array().unwrap();
+        assert!(all.len() == 2 && all.iter().all(|f| f["recovered"] == true && f["agent"] == "main"), "{all:?}");
+
+        let r = run(name, json!({}), vec![answer.clone(), answer], vec![]);
         assert!(r.ok, "{}", r.errors);
         assert_eq!(r.report["ended"], "refused");
         assert!(r.report["refusal"].is_string());
+        let all = r.report["refusals"].as_array().unwrap();
+        assert!(all.len() == 2 && all.iter().all(|f| f["recovered"] == false), "{all:?}");
     }
 }
 
@@ -291,7 +301,7 @@ fn tells_moderation_from_other_forbidden_requests() {
         ("moderated", json!({"reasons": ["violence"], "flagged_input": "a...b", "provider_name": "Host", "model_slug": "lab/model"})),
         ("guardrail", json!({"patterns": ["x"]})),
     ] {
-        let r = run(name, json!({}), vec![forbidden(metadata)], vec![]);
+        let r = run(name, json!({}), vec![forbidden(metadata); 2], vec![]);
         assert!(r.ok, "{}", r.errors);
         assert_eq!(r.report["ended"], "refused");
         assert!(r.report["refusal"].as_str().unwrap().starts_with("moderation: no ["), "{}", r.report["refusal"]);
@@ -373,7 +383,7 @@ fn bedrock() {
     assert_eq!(messages[2]["content"][3], point);
     std::fs::write(r.folder.join("request"), json!([r.headers[2], request.to_string(), options]).to_string()).unwrap();
 
-    let r = run("bedrock-refused", options, vec![answer(json!([]), "content_filtered")], vec![]);
+    let r = run("bedrock-refused", options, vec![answer(json!([]), "content_filtered"); 2], vec![]);
     assert_eq!(r.report["ended"], "refused");
     let r = run("bedrock-prices", json!({"model": "bedrock/x", "budget_usd": 5}), vec![], vec![]);
     assert!(!r.ok && r.errors.contains("needs `prices`"));
@@ -490,7 +500,7 @@ fn a_failing_subagent_does_not_end_the_run() {
     let broken = (402, json!({"error": {"code": 402, "message": "sorry"}}));
     let wait = || calls(&[("wait", json!({}))]);
     let r = run_all("subagent-fails", json!({}), vec![calls(&[spawn("one")]), wait(), calls(&[spawn("two")]), wait(), done()],
-        vec![("one", vec![refused]), ("two", vec![broken])], vec![solved()]);
+        vec![("one", vec![refused; 2]), ("two", vec![broken])], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert_eq!((&r.report["ended"], &r.report["refusal"]), (&json!("solved"), &Value::Null));
     assert_eq!(r.report["subagents"]["one"]["refusal"], "I can't.");
