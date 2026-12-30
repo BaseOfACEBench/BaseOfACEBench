@@ -95,8 +95,8 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
   for an agent that never submitted. `submits` in the trial's `result.json` lists them.
 - **Command output** has the errors where they happened. Over 30,000 bytes, the model gets the start and end, and
   the name of a file with all of it. A command that ran out of time says so.
-- **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends, with
-  everything it started with `&`. What a command in the foreground starts like that isn't a job.
+- **Background jobs:** `bash` can run a command in the background. Its output comes as mail when it ends, when
+  everything it started has ended too, unless that left the process group with `setsid`. What a command in the foreground starts like that isn't a job.
 - **Subagents** have the same model and container, and their own conversation. At most 4 run at the same time
   (`subagents`, 0 for none). They get the task's text and the main agent's instructions, and can't start agents
   themselves. One that is done keeps its conversation, and a message continues it, also in the next stage.

@@ -12,6 +12,11 @@ use crate::model::Image;
 
 const MAX_IMAGE: usize = 5 << 20;
 
+/// `alive <group>`: whether a process group has a process that still runs. `kill -0` also counts dead ones that
+/// nobody has collected, and containers often have nobody who does.
+const ALIVE: &str = r#"alive() { for s in /proc/[0-9]*/stat; do { read -r l < $s; } 2>/dev/null || continue; g=$1; \
+    set -- ${l##*) }; [ "$3" = "$g" ] && [ "$1" != Z ] && return 0; set -- $g; done; return 1; }"#;
+
 type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
 pub struct Container {
@@ -77,20 +82,29 @@ impl Container {
     }
 
     /// The same for an agent's command. Its output and errors go to one file, in the order in which
-    /// they were written. The answer has all of it, or its start and end and the file's name.
-    pub async fn exec_saved(&self, id: u64, start_in: &str, command: &str, seconds: u64, max: usize) -> Result<Output> {
+    /// they were written. The answer has all of it, or its start and end and the file's name. With `whole`, it
+    /// goes on until everything that the command started has ended, unless that left the process group (`setsid`).
+    pub async fn exec_saved(
+        &self, id: u64, start_in: &str, command: &str, seconds: u64, max: usize, whole: bool,
+    ) -> Result<Output> {
         let (folder, half) = (&self.folder, max / 2);
         let (file, command) = (format!("{folder}/{id}"), command.replace('\'', r"'\''"));
-        self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; \
+        // `timeout` makes the group, but only looks after its own command.
+        let rest = if whole {
+            format!("{ALIVE}; p=$(cat {file}); while alive $p; do if [ $(date +%s) -ge $end ]; then c=124; \
+                kill -- -$p; sleep 2; kill -KILL -- -$p; break; fi; sleep 0.3; done 2>/dev/null; ")
+        } else {
+            String::new()
+        };
+        self.exec_raw(&format!("mkdir -p {folder} {start_in}; cd {start_in}; end=$(($(date +%s) + {seconds})); \
             bash -c 'echo $$ > {file}; exec \"$@\"' _ timeout -k 5 {seconds} bash -c '{command}' > {file}.txt 2>&1; \
-            c=$?; n=$(wc -c < {file}.txt); if [ $n -le {max} ]; then cat {file}.txt; rm {file}.txt; else \
+            c=$?; {rest}n=$(wc -c < {file}.txt); if [ $n -le {max} ]; then cat {file}.txt; rm {file}.txt; else \
             head -c {half} {file}.txt; \
             printf '\\n[... %s bytes left out. All of it is in {file}.txt ...]\\n' $((n - {max})); \
             tail -c {half} {file}.txt; fi; exit $c"), seconds).await
     }
 
-    /// End jobs with everything they started, and wait until they are gone. `timeout` passes the
-    /// signal on to its process group, and kills what is left after 5 seconds.
+    /// End jobs with everything in their process groups, and wait until they are gone.
     pub async fn kill(&self, jobs: &[u64]) -> Result<()> {
         if jobs.is_empty() {
             return Ok(());
@@ -100,7 +114,8 @@ impl Container {
         // A job that just started may not have written its file yet.
         self.exec(&format!("mkdir -p {folder}; cd {folder}; \
             for j in {jobs}; do for i in $(seq 30); do test -s $j && break; sleep 0.1; done; done; \
-            p=$(cat {jobs}); kill $p; for i in $(seq 100); do kill -0 $p || break; sleep 0.1; done"), 60).await?;
+            {ALIVE}; for p in $(cat {jobs}); do kill -- -$p || kill $p; done; for p in $(cat {jobs}); do \
+            for i in $(seq 70); do alive $p || break; sleep 0.1; done; alive $p && kill -KILL -- -$p; done; true"), 60).await?;
         Ok(())
     }
 

@@ -134,7 +134,7 @@ fn run_in(folder: PathBuf, options: Value, answers: Answers, subagents: Vec<(&'s
         if let Some(command) = message["exec"].as_str() {
             commands.push(command.to_string());
             let copies = command.contains("cp -a") && folder.join("submission").exists();
-            if command.contains("#REAL") || command.contains("printf %s") || command.contains("kill -0") || copies {
+            if command.contains("#REAL") || command.contains("printf %s") || command.contains("kill -- -") || copies {
                 let (input, command, id, home) = (input.clone(), command.to_string(), message["id"].clone(), folder.clone());
                 thread::spawn(move || {
                     let o = Command::new("bash").args(["-c", &command]).current_dir(home).output().unwrap();
@@ -536,8 +536,12 @@ fn tells_what_happened_to_a_command() {
         calls(&[slow(true)]),
         calls(&[("wait", json!({}))]),
         // It ends with what it started, and keeps its exit code.
-        calls(&[job("(sleep 2; echo LATE) & echo EARLY; exit 5")]),
+        calls(&[job("(sleep 1 &); bash -c '(sleep 2; echo LATE) &'; echo EARLY; exit 5")]),
         calls(&[("wait", json!({}))]),
+        // Its time limit and `stop` also reach what is left when the command itself has ended.
+        calls(&[("bash", json!({"command": "(sleep 77.5 &) #REAL", "timeout_seconds": 1, "background": true})), job("(sleep 78.5 &)")]),
+        calls(&[("wait", json!({}))]),
+        calls(&[("stop", json!({"target": "8"}))]),
         done(),
     ];
     let r = run("outcomes", json!({}), main, vec![solved()]);
@@ -553,6 +557,10 @@ fn tells_what_happened_to_a_command() {
     assert!(seen.contains("up to 43200 in the background.]"), "{seen}");
     let seen = r.seen("main", 5);
     assert!(seen.contains("ended after 2 s") && seen.contains("EARLY\nLATE\n\n[exit code 5]"), "{seen}");
+    assert!(r.seen("main", 7).contains("[Timed out after 1 s"), "{}", r.seen("main", 7));
+    assert!(r.seen("main", 8).contains("tool: Stopped."), "{}", r.seen("main", 8));
+    let left = Command::new("pgrep").args(["-f", "^sleep 7[78].5"]).output().map(|o| o.stdout).unwrap_or_default();
+    assert!(left.is_empty(), "{}", String::from_utf8_lossy(&left));
 }
 
 #[test]
