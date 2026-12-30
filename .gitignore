@@ -5,3 +5,5 @@ __pycache__/
 runs/
 bios/
 target/
+/.env
+/.direnv
