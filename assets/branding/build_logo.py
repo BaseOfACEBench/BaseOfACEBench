@@ -23,8 +23,12 @@ import gg
 import n64
 import nds
 import nes
+import ngpc
 import pce
+import pcecd
 import psx
+import saturn
+import segacd
 import sgx
 import sms
 import snes
@@ -36,6 +40,7 @@ from logokit import document, strip
 HERE = Path(__file__).resolve().parent
 CONSOLES = {"gba": gba, "gameboy": gameboy, "gbc": gbc, "snes": snes, "genesis": genesis, "sms": sms, "gg": gg,
             "n64": n64, "nds": nds, "nes": nes, "psx": psx, "pce": pce, "tg16": tg16, "sgx": sgx,
+            "pcecd": pcecd, "segacd": segacd, "saturn": saturn, "ngpc": ngpc,
             "wonderswan": wonderswan, "wsc": wsc}
 
 
