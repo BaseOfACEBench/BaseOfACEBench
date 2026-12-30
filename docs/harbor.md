@@ -82,7 +82,7 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 | Provider | Model | Login | Also needs |
 |---|---|---|---|
 | OpenRouter | `openrouter/<its name>` | `OPENROUTER_API_KEY` | `upstream`: the one company that may serve the model, by OpenRouter's short name. Otherwise it could change during a run |
-| Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
+| Amazon Bedrock | `bedrock/<model or inference profile ID>` | The usual AWS login, or `AWS_BEARER_TOKEN_BEDROCK` | `context`: the size of the model's context in tokens. `region`, unless your AWS settings have one. `prices`, to know costs: `<input>,<cache read>,<cache write>,<output>` in dollars per million tokens |
 
 - **Tools:** `bash` and `view_image` act in the container. `wait` and `stop` are for background jobs.
   `submit` says that the submission is ready.
@@ -111,7 +111,8 @@ HARBOR_TELEMETRY=off PYTHONPATH=agents harbor run -p <Harbor task directory> -e 
 - **Reasoning** goes back to the model exactly as the provider sent it.
 - **Long conversations** are shortened the same way for every model. At 200,000 tokens (`compact_at`), or
   less if the model's context is small, the model writes notes. They replace the conversation, and only the
-  task's text stays.
+  task's text stays. This counts new outputs that the model hasn't seen yet, by an estimate. If there is no room
+  to write notes about them, they are cut first.
 - **Effort** is the provider's default unless you set it. The levels of different models aren't
   comparable, so report it with the score.
 - **Errors** are tried again, with waits of up to 10 minutes, or longer if the provider asks for it. If it is

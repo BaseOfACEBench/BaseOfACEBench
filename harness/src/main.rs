@@ -112,6 +112,9 @@ async fn run() -> Result<()> {
             if start.budget_usd.is_some() && start.prices.is_none() {
                 bail!("Bedrock doesn't report costs, so a budget needs `prices`");
             }
+            if start.context.is_none() {
+                bail!("Bedrock doesn't report the size of a model's context, so it needs `context`");
+            }
             Provider::Bedrock(Bedrock::new(
                 model.into(), start.region, start.effort.clone(), extra.clone(), start.prices, start.base_url).await?)
         }
@@ -126,7 +129,7 @@ async fn run() -> Result<()> {
     let images = start.images.or(limits.images).unwrap_or(true);
 
     let shared = Arc::new(Shared {
-        provider, container, hub: Hub::new(start.subagents), images, max_output, compact_at,
+        provider, container, hub: Hub::new(start.subagents), images, context, max_output, compact_at,
         budget_usd: start.budget_usd, costs_known,
         time_limit: Duration::from_secs(start.time_limit_seconds),
         until_solved: start.until_solved,

@@ -18,6 +18,20 @@ pub enum Message {
     Tools(Vec<ToolResult>),
 }
 
+impl Message {
+    /// Roughly how many tokens it has. Rather too many than too few: hex dumps have about 3 bytes each.
+    pub fn tokens(&self) -> u64 {
+        const IMAGE: u64 = 2000;
+        match self {
+            Message::User(text) | Message::Mail(text) => text.len() as u64 / 3,
+            Message::Assistant(message) => message.to_string().len() as u64 / 3,
+            Message::Tools(results) => {
+                results.iter().map(|r| r.text.len() as u64 / 3 + r.image.as_ref().map_or(0, |_| IMAGE)).sum()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ToolResult {
     pub id: String,

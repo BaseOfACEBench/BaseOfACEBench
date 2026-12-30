@@ -28,6 +28,10 @@ const GRACE: Duration = Duration::from_secs(1);
 const MAX_QUIET: Duration = Duration::from_secs(600);
 const SYSTEM: &str = "Your tools act in the task's container, as described in the task. \
     Use them for everything, including reading and writing files.";
+/// Room for `SUMMARIZE` and for errors in our estimates.
+const SPARE_TOKENS: u64 = 1000;
+/// The least that the notes about a conversation may have.
+const MIN_NOTES: u64 = 2000;
 const MAX_GRADING_SECONDS: u64 = 7200;
 const COST_LIMIT: &str = "You have spent the money you were given. This is your last message, so don't use tools. \
     Write down what you found, how sure you are, what is left to do, and where your files are.";
@@ -42,7 +46,7 @@ pub struct Conversation {
     /// What the agent was asked. For the main agent, one for each stage.
     instructions: Vec<String>,
     messages: Vec<Message>,
-    /// The size of the conversation in tokens, as of the last answer.
+    /// The size of the conversation in tokens, as of the last answer. 0 if it isn't known.
     tokens: u64,
 }
 
@@ -74,6 +78,7 @@ pub struct Shared {
     pub container: Container,
     pub hub: Hub,
     pub images: bool,
+    pub context: u64,
     pub max_output: u64,
     pub compact_at: u64,
     pub budget_usd: Option<f64>,
@@ -434,7 +439,7 @@ impl Agent {
             if self.out_of_money() {
                 self.push(Message::User(COST_LIMIT.into()))?;
                 let mut text = "(It wrote nothing at its end.)".to_string();
-                match self.ask(None).await? {
+                match self.ask(None, shared.max_output).await? {
                     Ok(Some(reply)) => {
                         let results: Vec<ToolResult> = reply.calls.iter().map(|c| ToolResult {
                             id: c.id.clone(), error: true, image: None, text: "Not run: your money is spent.".into(),
@@ -453,25 +458,20 @@ impl Agent {
                 }
                 return Ok(Err(End::CostLimit(text)));
             }
-            if self.talk.tokens > shared.compact_at
-                && let Err(end) = self.compact().await?
-            {
-                return Ok(Err(end));
+            if self.size() > shared.compact_at {
+                // The request for notes has to fit too, with its answer.
+                if self.size() + SPARE_TOKENS + shared.max_output > shared.context {
+                    self.shorten_newest();
+                }
+                if let Err(end) = self.compact().await? {
+                    return Ok(Err(end));
+                }
             }
-            let reply = match self.ask(None).await? {
+            let reply = match self.ask(None, shared.max_output).await? {
                 Ok(Some(reply)) => reply,
                 Ok(None) => {
-                    // Too long already. The newest outputs are the likely reason.
-                    for message in self.talk.messages.iter_mut().rev() {
-                        match message {
-                            Message::Tools(results) => for result in results {
-                                result.text = tools::shorten(&result.text, 2000);
-                                result.image = None;
-                            },
-                            Message::Mail(text) => *text = tools::shorten(text, 2000),
-                            _ => break,
-                        }
-                    }
+                    // Too long already, so our estimate was wrong.
+                    self.shorten_newest();
                     if let Err(end) = self.compact().await? {
                         return Ok(Err(end));
                     }
@@ -798,9 +798,30 @@ impl Agent {
         Ok(format!("{name} is running."))
     }
 
+    /// The conversation's size in tokens. What came after the last answer is estimated.
+    fn size(&self) -> u64 {
+        let (messages, known) = (&self.talk.messages, self.talk.tokens);
+        let new = messages.iter().rev().take_while(|m| known == 0 || !matches!(m, Message::Assistant(_)));
+        known + new.map(Message::tokens).sum::<u64>()
+    }
+
+    /// Cut what came after the last answer. The commands can be run again.
+    fn shorten_newest(&mut self) {
+        for message in self.talk.messages.iter_mut().rev() {
+            match message {
+                Message::Tools(results) => for result in results {
+                    result.text = tools::shorten(&result.text, 2000);
+                    result.image = None;
+                },
+                Message::Mail(text) => *text = tools::shorten(text, 2000),
+                _ => break,
+            }
+        }
+    }
+
     /// One answer, however many tries it takes. `None` if the conversation is too long.
     /// A refused request is sent once more, because filters and models don't always decide the same.
-    async fn ask(&mut self, extra: Option<Message>) -> Result<Result<Option<Reply>, End>> {
+    async fn ask(&mut self, extra: Option<Message>, max_output: u64) -> Result<Result<Option<Reply>, End>> {
         let (mut failures, mut bad, mut since) = (0, 0, None);
         let mut refused: Option<usize> = None; // Its place in the report.
         loop {
@@ -813,7 +834,7 @@ impl Agent {
             }
             let messages: Vec<Message> = self.talk.messages.iter().cloned().chain(extra.clone()).collect();
             let (raw, result) = self.shared.provider
-                .ask(&self.session, &self.system, &self.tools, &messages, self.shared.max_output).await;
+                .ask(&self.session, &self.system, &self.tools, &messages, max_output).await;
             self.log(json!({"type": "answer", "answer": raw}))?;
             let failure = match result {
                 Ok(reply) => {
@@ -893,7 +914,9 @@ impl Agent {
     async fn compact(&mut self) -> Result<Result<(), End>> {
         let mut notes = String::new();
         for _ in 0..3 {
-            match self.ask(Some(Message::User(SUMMARIZE.into()))).await? {
+            let left = self.shared.context.saturating_sub(self.size() + SPARE_TOKENS);
+            let max_output = left.max(MIN_NOTES).min(self.shared.max_output);
+            match self.ask(Some(Message::User(SUMMARIZE.into())), max_output).await? {
                 Ok(Some(reply)) => notes = reply.text,
                 Ok(None) => {
                     // Still too long. Drop the oldest half, but start with a user's message.
@@ -904,6 +927,7 @@ impl Agent {
                     };
                     messages.drain(..start);
                     messages.insert(0, Message::User(self.talk.instructions.join("\n\n")));
+                    self.talk.tokens = 0;
                 }
                 Err(end) => return Ok(Err(end)),
             }

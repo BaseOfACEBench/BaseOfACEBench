@@ -338,10 +338,26 @@ fn shortens_long_conversations() {
     let r = run("compact", json!({}), vec![long, text("MY NOTES"), done()], vec![solved()]);
     assert!(r.ok, "{}", r.errors);
     assert!(r.requests[1].to_string().contains("will be shortened"));
+    // The notes get what is left of the context.
+    let notes = r.requests[1]["max_tokens"].as_u64().unwrap();
+    assert!((5000..9000).contains(&notes), "{notes}");
     let messages = r.requests[2]["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     let text_ = messages[1]["content"].as_str().unwrap();
     assert!(text_.starts_with("THE TASK") && text_.contains("MY NOTES"));
+
+    // Outputs that the model hasn't seen yet count too. They are only cut if the request for notes wouldn't fit.
+    for (name, count, whole) in [("fits", 6, true), ("unseen", 8, true), ("unseen-long", 12, false)] {
+        let many = calls(&vec![("bash", json!({"command": "ls"})); count]);
+        let answers = if count == 6 { vec![many, done()] } else { vec![many, text("MY NOTES"), done()] };
+        let r = run(name, json!({}), answers, vec![solved()]);
+        assert!(r.ok, "{}", r.errors);
+        assert_eq!(r.report["compactions"], u64::from(count != 6));
+        let request = r.requests[1].to_string();
+        assert_eq!(request.contains("will be shortened"), count != 6);
+        assert_eq!(request.len() > count * 25_000, whole, "{}", request.len());
+        assert_eq!(r.requests[1]["max_tokens"], 9000);
+    }
 
     // The provider says that it is too long already.
     let full = (400, json!({"error": {"code": 400, "message": "maximum context length is 100000 tokens"}}));
@@ -359,7 +375,7 @@ fn bedrock() {
     let reasoning = json!({"reasoningContent": {"reasoningText": {"text": "", "signature": "sig"}}, "new_field": 1});
     let use_ = |id: &str, name: &str, input: Value| json!({"toolUse": {"toolUseId": id, "name": name, "input": input}});
     let content = json!([reasoning, {"text": " "}, use_("a", "bash", json!({"command": "ls"})), use_("b", "view_image", json!({"path": "/good.png"}))]);
-    let options = json!({"model": "bedrock/us.anthropic.claude-x-v1:0", "effort": "high", "prices": [4, 0.2, 5, 20], "budget_usd": 5,
+    let options = json!({"model": "bedrock/us.anthropic.claude-x-v1:0", "effort": "high", "prices": [4, 0.2, 5, 20], "budget_usd": 5, "context": 200_000,
         "extra": {"inferenceConfig": {"stopSequences": ["x"]}}});
     let r = run("bedrock", options.clone(), vec![
         (429, json!({"message": "Too many tokens, please wait"})), answer(content, "tool_use"), answer(json!([use_("c", "submit", json!({}))]), "tool_use")], vec![solved()]);
@@ -388,6 +404,8 @@ fn bedrock() {
     let r = run("bedrock-prices", json!({"model": "bedrock/x", "budget_usd": 5}), vec![], vec![]);
     assert!(!r.ok && r.errors.contains("needs `prices`"));
     assert!(!r.log.contains("AKID"));
+    let r = run("bedrock-context", json!({"model": "bedrock/x"}), vec![], vec![]);
+    assert!(!r.ok && r.errors.contains("needs `context`"), "{}", r.errors);
 }
 
 /// An answer that only calls tools.
