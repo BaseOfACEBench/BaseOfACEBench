@@ -447,7 +447,7 @@ fn mail_interrupts_a_command() {
 fn messages_reach_busy_and_finished_agents_also_in_the_next_stage() {
     let message = |text: &str| ("send_message", json!({"to": "digger", "text": text}));
     let main = vec![
-        calls(&[spawn("digger"), bash("sleep 1.5")]),
+        calls(&[bash("sleep 1.5"), spawn("digger")]), // So that the digger's first job is number 2.
         calls(&[message("HURRY"), ("send_message", json!({"to": "nobody", "text": "x"}))]),
         calls(&[("wait", json!({}))]),
         calls(&[message("MORE"), ("wait", json!({}))]),
