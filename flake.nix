@@ -32,7 +32,6 @@
         inherit (ace) acekit test-original-ds-bios test-original-cd-bios;
         bizhawk-check = ace.bizhawk.check;
         upload = ace.uploader;
-        upload-python = ace.uploader-python;
         inherit (host) cache-proxy grader;
         harbor-export = harbor.export;
         harness = import ./nix/harness.nix { inherit pkgs; };

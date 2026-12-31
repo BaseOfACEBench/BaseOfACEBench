@@ -282,12 +282,6 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     touch $out
   '';
 
-  # The old uploader's titles, descriptions and chapters. Also that the uploader starts.
-  video = pkgs.runCommand "check-video" { nativeBuildInputs = [ pkgs.python3 ace.uploader-python ]; } ''
-    PYTHONPATH=${../kit/python} python3 ${../tests/test_video.py}
-    ace-upload --help > /dev/null && touch $out
-  '';
-
   # Following every instruction, as the grader does near the end, must not change
   # what the GBA does.
   gba-tracing = pkgs.runCommand "check-gba-tracing" ace.env ''

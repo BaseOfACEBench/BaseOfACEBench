@@ -149,12 +149,6 @@ let
 
   uploader = import ./upload.nix { inherit pkgs; };
 
-  # The old one in Python, until the new one has uploaded a real video.
-  uploader-python = pkgs.writeShellApplication {
-    name = "ace-upload";
-    text = ''exec ${python.withPackages (p: [ acekit-lib p.google-api-python-client p.google-auth-oauthlib p.requests ])}/bin/python -m acekit.upload "$@"'';
-  };
-
   # ROMs built here get their hash filled in. Commercial games have it in task.json.
   addHash = pkgs.writeShellScript "add-hash" ''
     ${lib.getExe pkgs.jq} --arg sha1 "$(sha1sum < "$2" | cut -c1-40)" '.rom.sha1 = $sha1' "$1"
@@ -562,7 +556,7 @@ let
   '';
 in
 {
-  inherit bizhawk mesen turbonyma ngp saturnus ares64 kit acekit acekit-lib renderer uploader uploader-python env python test-original-ds-bios test-original-cd-bios armBinutils m68kBinutils shBinutils mipsBinutils mipsBigBinutils;
+  inherit bizhawk mesen turbonyma ngp saturnus ares64 kit acekit acekit-lib renderer uploader env python test-original-ds-bios test-original-cd-bios armBinutils m68kBinutils shBinutils mipsBinutils mipsBigBinutils;
   # Homebrew test tasks, by system.
   tasks = {
     gameboy = { task = overrun; solution = overrun-solution; };
