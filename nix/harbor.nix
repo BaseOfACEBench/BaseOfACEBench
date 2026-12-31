@@ -108,6 +108,6 @@ in
       ACE_HARBOR_TEMPLATES = "${../harbor/template}";
       ACE_HARBOR_IMAGES = pkgs.writeText "images.json" (builtins.toJSON (lib.mapAttrs (_: i: "${i.imageName}:${i.imageTag}=${i}") images));
     };
-    text = ''exec ${lib.getExe pkgs.python3} ${../harbor/export.py} "$@"'';
+    text = ''exec ${lib.getExe ace.kit} harbor-export "$@"'';
   };
 }

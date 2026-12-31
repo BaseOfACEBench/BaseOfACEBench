@@ -1,6 +1,6 @@
 use std::{path::PathBuf, process::ExitCode};
 
-use acekit::{grade, render, submission::Submission, task::{self, Task}};
+use acekit::{grade, harbor, render, submission::Submission, task::{self, Task}};
 use anyhow::{Context, Result};
 use clap::Parser;
 use serde_json::Value;
@@ -48,6 +48,8 @@ enum Command {
     },
     /// Make an annotated video of a movie
     Render(Render),
+    /// Turn a complete task into one for Harbor. The result contains the ROM and BIOS
+    HarborExport(HarborExport),
 }
 
 #[derive(clap::Args)]
@@ -77,6 +79,25 @@ struct Render {
     segment: usize,
 }
 
+#[derive(clap::Args)]
+struct HarborExport {
+    /// Made by `acekit prepare`, or a homebrew task
+    task: PathBuf,
+    /// Harbor task directory to create
+    output: PathBuf,
+    #[arg(long, value_parser = ["podman", "docker"], default_value = "podman")]
+    engine: String,
+    /// For the first stage, which ends at the first solve
+    #[arg(long, default_value_t = 12.0, value_name = "HOURS")]
+    agent_hours: f64,
+    /// For making the solve faster
+    #[arg(long, default_value_t = 4.0, value_name = "HOURS")]
+    refine_hours: f64,
+    /// Include this submission directory for Harbor's oracle agent, to test the setup
+    #[arg(long, value_name = "SUBMISSION")]
+    solution: Option<PathBuf>,
+}
+
 fn address(text: &str) -> Result<u32, String> {
     task::parse_hex(text).and_then(|a| a.try_into().ok()).ok_or_else(|| "not an address".into())
 }
@@ -104,6 +125,12 @@ fn run() -> Result<bool> {
             let source = render::Source::load(&r.movie, r.payload.as_deref().zip(r.payload_addr))?;
             let options = render::Options { start: r.start, segment: r.segment, results: r.results, by: r.by };
             println!("{}", render::render(&Task::load(&r.task)?, source, &r.output, &options)?);
+        }
+        Command::HarborExport(e) => {
+            let options = harbor::Options {
+                engine: e.engine, agent_hours: e.agent_hours, refine_hours: e.refine_hours, solution: e.solution,
+            };
+            harbor::export(&e.task, &e.output, &options)?;
         }
     }
     Ok(true)

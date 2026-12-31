@@ -117,6 +117,8 @@ pub struct Task {
     pub max_frames: usize,
     pub solve_timeout: u64,
     pub directory: PathBuf,
+    /// The names of the game's and BIOS's files in it.
+    pub files: Vec<String>,
 }
 
 fn read_spec(directory: &Path) -> Result<(Spec, &'static System, &'static Console)> {
@@ -198,6 +200,7 @@ impl Task {
             } else {
                 read_checked("rom", &directory.join(&spec.rom.file), &spec.rom)?
             },
+            files: spec.game().chain(spec.bios()).map(|f| f.file.clone()).collect(),
             rom_sha1: spec.rom.sha1.to_lowercase(),
             more_sha1: spec.rom.files.iter().map(|f| f.sha1.to_lowercase()).collect(),
             bios, boot_firmware: spec.boot_firmware,

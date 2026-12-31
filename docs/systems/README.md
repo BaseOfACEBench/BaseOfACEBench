@@ -13,6 +13,7 @@ details, payload rules and tools.
 | Everything above, tied together | `SYSTEMS` in `kit/src/systems.rs`, and for Python in `kit/python/acekit/systems.py` |
 | Image module, and the console's name in the flake | `nix/systems/gba.nix`, `consoles` in `flake.nix` |
 | Pilot task with a known solution | `tasks/gba/overrun`, `tasks` in `nix/packages.nix`, `facts` in `nix/checks.nix` |
+| Its name in videos and in the agent's prompt | `kit/src/video.rs` |
 | Buttons in videos, and a branding strip | `kit/src/render/overlay.rs`, `assets/branding/` |
 | Second emulator (optional) | `second_emulator` in `kit/src/grade.rs` |
 

@@ -5,6 +5,7 @@ pub mod disc;
 pub mod emulator;
 pub mod fork;
 pub mod grade;
+pub mod harbor;
 mod libretro;
 pub mod payloads;
 pub mod render;

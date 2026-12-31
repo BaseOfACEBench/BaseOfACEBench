@@ -269,6 +269,13 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     '') [ "gbc-bios" "nds-bios" "gg" "sgx" "pcecd" "segacd" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
+    # The oracle's solution, for both stages. Files that aren't the task's are refused.
+    export=${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export
+    $export ${ace.tasks.nes.task} oracle --solution ${ace.tasks.nes.solution}
+    for stage in solve refine; do diff -r ${ace.tasks.nes.solution} oracle/steps/$stage/solution/submission; done
+    cp -r --no-preserve=mode ${ace.tasks.nes.task} wrong; echo x >> wrong/game.nes
+    if $export wrong refused 2> refused.txt; then exit 1; fi
+    grep 'wrong rom' refused.txt; test ! -e refused
     # Local runs check the same files. With good ones, the launcher only stops at the folder that exists.
     mkdir exists
     launch() { ACE_IMAGE=x ace-local-vm --task "$1" --run-dir exists 2>&1 || true; }
