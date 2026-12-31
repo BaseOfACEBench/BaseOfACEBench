@@ -26,6 +26,8 @@ let
       libgdiplus libGL openal SDL2 udev lua5_4 zstd stdenv.cc.cc.lib libx11
     ]);
   };
+
+  stall = import ./stall.nix { inherit pkgs; };
 in
 {
   sameboy = pkgs.runCommand "bizhawk-sameboy-${version}" { nativeBuildInputs = [ pkgs.zstd ]; } ''
@@ -84,13 +86,15 @@ in
     test "$(wc -l < $out/save-memory.txt)" -gt 200
   '';
 
+  inherit stall;
+
   # check <rom> <movie> <address> <length> <settle frames> [<firmware id> <file>]...
   # Plays a short movie in the desktop application and prints memory as hex. This
   # tests that our movies and library settings match BizHawk's. It is not part of
   # grading: the application is slow and needs a screen.
   check = pkgs.writeShellApplication {
     name = "ace-bizhawk-check";
-    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq pkgs.python3 ];
+    runtimeInputs = [ pkgs.mono pkgs.xvfb-run pkgs.coreutils pkgs.jq stall ];
     text = ''
       tmp=$(mktemp -d)
       trap 'rm -rf "$tmp"' EXIT
@@ -125,7 +129,7 @@ in
       for _ in 1 2 3; do
         echo "$config" > "$tmp/config.ini"; rm -f "$ACE_PROGRESS" "$ACE_OUT"
         status=0
-        python3 ${../host/run_unless_stalled.py} "$ACE_PROGRESS" \
+        ace-run-unless-stalled "$ACE_PROGRESS" \
             xvfb-run -a -s "$screen" mono EmuHawk.exe --gdi --chromeless \
             --config="$tmp/config.ini" --lua=${../host/bizhawk_check.lua} \
             --movie="$movie" "$rom" > "$tmp/log" 2>&1 || status=$?

@@ -248,12 +248,10 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     ${solverPython}/bin/python3 ${../tests/test_payloads.py} ${ace.tasks.gameboy.task} && touch $out
   '';
 
-  stall = pkgs.runCommand "check-stall" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    python3 ${../tests/test_stall.py} ${../host} && touch $out
-  '';
+  stall = ace.bizhawk.stall;
 
   # The Harbor export, without a container engine: only what it writes.
-  harbor-export = pkgs.runCommand "check-harbor-export" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+  harbor-export = pkgs.runCommand "check-harbor-export" { nativeBuildInputs = [ pkgs.python3 pkgs.jq checks.cache-proxy ]; } ''
     printf '#!${pkgs.runtimeShell}\n[ "$1 $2" = "image inspect" ]\n' > podman; chmod +x podman; export PATH=$PWD:$PATH
     ${lib.concatMapStrings (c: ''
       ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${ace.tasks.${c}.task} ${c}
@@ -271,8 +269,20 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     '') [ "gbc-bios" "nds-bios" "gg" "sgx" "pcecd" "segacd" "wsc" ]}
     ${self.packages.${pkgs.stdenv.hostPlatform.system}.harbor-export}/bin/ace-harbor-export ${checks.psx-cue} discs
     for d in environment tests tests/solver; do diff -r ${checks.psx-cue} discs/$d/task; done
-    # Local runs check the same files.
-    PYTHONPATH=${../host} python3 ${../tests/test_local_vm.py} ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}
+    # Local runs check the same files. With good ones, the launcher only stops at the folder that exists.
+    mkdir exists
+    launch() { ACE_IMAGE=x ace-local-vm --task "$1" --run-dir exists 2>&1 || true; }
+    for original in ${ace.tasks.nes.task} ${ace.tasks.nds-bios.task} ${checks.psx-cue}; do
+      launch $original | grep 'exists: File exists'
+      jq -r '.rom, .rom.files[]?, (.bios // empty | if type == "array" then .[] else . end) | .file' $original/task.json > names.txt
+      test $(($(wc -l < names.txt) + 1)) = "$(ls $original | wc -l)"
+      while read -r name; do
+        cp -r --no-preserve=mode $original broken
+        rm "broken/$name"; launch broken | grep -F "$name is missing"
+        echo wrong > "broken/$name"; launch broken | grep -F "$name is missing"
+        rm -r broken
+      done < names.txt
+    done
     grep -q 'Game Boy Color' gbc-bios/steps/solve/instruction.md
     grep -q 'Sega Game Gear' gg/steps/solve/instruction.md
     grep -q 'PC Engine SuperGrafx' sgx/steps/solve/instruction.md
@@ -614,9 +624,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
     touch $out
   '';
 
-  # Proxy rules, against a fake upstream. The full setup needs real network
-  # access, so it is tested by `nix run .#isolation-test` instead.
-  cache-proxy = pkgs.runCommand "check-cache-proxy" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-    PYTHONPATH=${../host} python3 ${../tests/test_cache_proxy.py} && touch $out
-  '';
+  # Its tests cover the proxy's rules, against a pretend cache, and the VM launcher. The full setup
+  # needs real network access, so it is tested by `nix run .#isolation-test` instead.
+  cache-proxy = self.packages.${pkgs.stdenv.hostPlatform.system}.cache-proxy;
 }

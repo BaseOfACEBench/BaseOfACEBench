@@ -7,19 +7,17 @@ let
   # Every package built for the pinned nixpkgs release. After updating
   # flake.lock, take the new name from https://channels.nixos.org/nixos-26.11
   release = "nixos-26.11.3221.1fbe61b5b277";
-  storePaths = pkgs.fetchurl {
+  storePaths = pkgs.runCommand "store-paths" { } "xz -d < ${pkgs.fetchurl {
     url = "https://releases.nixos.org/nixos/26.11/${release}/store-paths.xz";
     hash = "sha256-UKt7NtKCEJvRfUCAqGY5QT7b5DBEqmL//s6IFetl5HQ=";
-  };
-
-  script = name: file: pkgs.writers.writePython3Bin name { doCheck = false; } (builtins.readFile file);
+  }} > $out";
 in
 assert lib.assertMsg (lib.hasInfix ".${lib.substring 0 12 nixpkgsRev}" release)
   "nix/host.nix: the package allowlist does not match the locked nixpkgs revision";
 rec {
   inherit storePaths;
 
-  cache-proxy = script "ace-cache-proxy" ../host/cache_proxy.py;
+  cache-proxy = import ./host-tools.nix { inherit pkgs; };
 
   local-vms = lib.mapAttrs (system: image: pkgs.writeShellApplication {
     name = "ace-local-vm";
@@ -31,7 +29,7 @@ rec {
       ACE_SOCAT = lib.getExe pkgs.socat;
       ACE_STORE_PATHS = storePaths;
     };
-    text = ''exec ${lib.getExe (script "ace-local-vm-main" ../host/local_vm.py)} "$@"'';
+    text = ''exec ${lib.getExe' cache-proxy "ace-local-vm"} "$@"'';
   }) images;
 
   # The official grader: runs `solve` in a VM with no network.

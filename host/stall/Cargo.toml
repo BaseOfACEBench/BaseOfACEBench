@@ -1,0 +1,11 @@
+[package]
+name = "ace-run-unless-stalled"
+version = "0.1.0"
+edition = "2024"
+description = "Runs a command, and kills it if it stalls"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+strip = true

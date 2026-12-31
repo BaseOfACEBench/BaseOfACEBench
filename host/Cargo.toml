@@ -1,0 +1,18 @@
+[package]
+name = "ace-host"
+version = "0.1.0"
+edition = "2024"
+description = "Runs BaseOfACEBench agent VMs, and the package proxy that is their only network route"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+httparse = "1"
+libc = "0.2"
+reqwest = { version = "0.13", features = ["blocking"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+tempfile = "3"
+
+[profile.release]
+strip = true

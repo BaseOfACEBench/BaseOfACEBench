@@ -7,7 +7,7 @@ local addr = tonumber(os.getenv("ACE_ADDR"))
 local progress = assert(io.open(os.getenv("ACE_PROGRESS"), "w"))
 local reported = 0
 local function step()
-	-- For run_unless_stalled.py.
+	-- For ace-run-unless-stalled.
 	if emu.framecount() >= reported + 10 then
 		reported = emu.framecount()
 		progress:write(".")
