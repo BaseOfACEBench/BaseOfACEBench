@@ -17,6 +17,7 @@ without any. Finished solves are in [their own repo](https://github.com/BaseOfAC
 |---|---|
 | `packages.x86_64-linux.grader` | `acekit`: grades submissions in a VM, and renders videos |
 | `packages.x86_64-linux.acekit` | The same tool without the VM, as installed in agent images |
+| `packages.x86_64-linux.emulators` | What `acekit` runs games on. GitHub's checks keep a copy |
 | `packages.x86_64-linux.bizhawk-check` | Developer test: plays a short movie in the BizHawk application |
 | `packages.x86_64-linux.task-<console>-overrun` | Pilot tasks: homebrew ROMs with a planted bug |
 | `packages.x86_64-linux.agent-image-<console>` | Bootable disk image for the agent VM |
@@ -36,6 +37,9 @@ for Game Gear), `snes` or `wonderswan` (also for WonderSwan Color).
 nix flake check -L
 nix run .#grader -- grade <task directory> <submission>
 ```
+
+GitHub [runs the checks](.github/workflows/checks.yml) too: all of them for `main`, and for pull requests only those that need no
+emulator. To run all of them for another branch, start the workflow by hand.
 
 ## Documentation
 

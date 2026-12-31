@@ -237,6 +237,7 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   }
 
 // {
+  kit = ace.kit;
   harness = self.packages.${pkgs.stdenv.hostPlatform.system}.harness;
   upload = self.packages.${pkgs.stdenv.hostPlatform.system}.upload;
   bk2 = pkgs.runCommand "check-bk2" ace.env ''

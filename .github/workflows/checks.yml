@@ -1,0 +1,117 @@
+name: Checks
+
+# Pull requests get the fast part. The rest plays every test game in several emulators, and boots each VM.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHECKS: .#checks.x86_64-linux
+  # The checks that need no emulator.
+  FAST: kit harness upload cache-proxy stall
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      groups: ${{ steps.groups.outputs.groups }}
+      emulators: ${{ steps.groups.outputs.emulators }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check --no-build
+      # One job per console, and one for what belongs to none, so that new checks need no change here.
+      - id: groups
+        run: |
+          nix eval --json "$CHECKS" --apply builtins.attrNames > names.json
+          groups=$(jq -c --arg fast "$FAST" -f .github/workflows/groups.jq names.json)
+          emulators=$(basename "$(nix eval --raw .#emulators.outPath)")
+          printf 'groups=%s\nemulators=%s\n' "$groups" "$emulators" | tee -a "$GITHUB_OUTPUT"
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: max-jobs = 2
+      - run: |
+          read -ra names <<< "$FAST"
+          nix build --no-link -L --keep-going "${names[@]/#/$CHECKS.}"
+
+  # Building these takes long, and they rarely change.
+  emulators:
+    if: github.event_name != 'pull_request'
+    needs: [evaluate, rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/emulators
+          key: ${{ needs.evaluate.outputs.emulators }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: max-jobs = 2
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          nix build --no-link -L .#emulators
+          nix copy --to "file://$HOME/emulators?compression=zstd" .#emulators
+          du -sh ~/emulators
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/emulators
+          key: ${{ needs.evaluate.outputs.emulators }}
+
+  full:
+    if: github.event_name != 'pull_request'
+    needs: [evaluate, emulators]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.evaluate.outputs.groups) }}
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Make room for the VM and container images
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: max-jobs = 2
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/emulators
+          key: ${{ needs.evaluate.outputs.emulators }}
+          fail-on-cache-miss: true
+      - env:
+          NAMES: ${{ matrix.checks }}
+        run: |
+          read -ra names <<< "$NAMES"
+          nix build --no-link -L --keep-going --extra-substituters "file://$HOME/emulators?trusted=1" "${names[@]/#/$CHECKS.}"

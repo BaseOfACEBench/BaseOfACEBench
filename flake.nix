@@ -31,6 +31,8 @@
       packages.${system} = {
         inherit (ace) acekit test-original-ds-bios test-original-cd-bios;
         bizhawk-check = ace.bizhawk.check;
+        # All that `acekit` needs to run games. It takes long to build and rarely changes, so CI keeps it.
+        emulators = pkgs.writeText "emulators.json" (builtins.toJSON ace.env);
         upload = ace.uploader;
         inherit (host) cache-proxy grader;
         harbor-export = harbor.export;
