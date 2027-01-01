@@ -14,17 +14,17 @@ use anyhow::{Context, Result, ensure};
 use super::{Current, Emulator, MAX_REGISTERS, Observer, Specs, State, library, setting};
 use super::waterbox::{Host, Layout, Waterbox, active, call, load_host, quietly, read_from, write_to};
 
-/// Master clocks in a frame. BizHawk counts whole frames too.
-const FRAME_CLOCKS: u64 = 357366;
 /// Set in addresses that the SA-1 used, and in the trace.
 const SA1: u32 = 1 << 24;
 /// Set as well if its DMA did.
 const SA1_DMA: u32 = 1 << 25;
 const RESET: u32 = 1 << 24;
 
-pub static SPECS: Specs = Specs {
+// A frame's length is in master clocks. BizHawk counts whole frames too.
+static NTSC: Specs = Specs {
     width: 256, height: 224, clock: 21_477_272, fps: (21_477_272, 357366), keys: 0xFF_FFFF, power: 1 << 25,
 };
+static PAL: Specs = Specs { clock: 21_281_370, fps: (21_281_370, 4 * 341 * 312), ..NTSC };
 
 #[repr(C)]
 struct Init {
@@ -39,10 +39,12 @@ struct Init {
 }
 /// Every setting here must match bk2.rs. The fast coprocessors would skip the waits when both
 /// processors want the same memory.
-const INIT: Init = Init {
-    entropy: 0, left_port: 1, right_port: 1, hotfixes: true, fast_ppu: true, fast_dsp: false, fast_coprocessors: false,
-    region_override: 1,
-};
+fn settings(pal: bool) -> Init {
+    Init {
+        entropy: 0, left_port: 1, right_port: 1, hotfixes: true, fast_ppu: true, fast_dsp: false, fast_coprocessors: false,
+        region_override: if pal { 2 } else { 1 },
+    }
+}
 
 #[repr(C)]
 #[derive(Default)]
@@ -95,6 +97,7 @@ static WATERBOX: OnceLock<(Waterbox, Vec<u8>)> = OnceLock::new();
 pub struct Snes {
     wbx: &'static Waterbox,
     rom: Vec<u8>,
+    pal: bool,
     /// Taken only while the console is rebuilt.
     inner: Option<Box<Inner>>,
     /// What the child of a fork starts from.
@@ -174,17 +177,17 @@ extern "C" fn on_video(data: *const u16, width: i32, height: i32, pitch: i32) {
     let Some(inner) = current() else { return };
     // High-resolution modes have twice the columns, and interlaced ones twice the rows. A television
     // blurs neighbouring columns together, and games use that to mix colors.
-    let (across, down) = (width as usize / SPECS.width, height as usize / SPECS.height);
+    let (across, down) = (width as usize / NTSC.width, height as usize / NTSC.height);
     if across == 0 || down == 0 {
         return;
     }
     let channel = |c: u32, shift: u32| c >> shift & 31;
-    for y in 0..SPECS.height {
-        for x in 0..SPECS.width {
+    for y in 0..NTSC.height {
+        for x in 0..NTSC.width {
             // SAFETY: the core gives a picture of this size.
             let color = |i: usize| u32::from(unsafe { *data.add(y * down * pitch as usize + x * across + i) });
             let (first, last) = (color(0), color(across - 1));
-            inner.pixels[y * SPECS.width + x] = [10, 5, 0].into_iter().fold(0xFF, |out, shift| {
+            inner.pixels[y * NTSC.width + x] = [10, 5, 0].into_iter().fold(0xFF, |out, shift| {
                 let c = channel(first, shift) + channel(last, shift); // Red, green, blue; 0 to 62.
                 out << 8 | (c << 2 | c >> 4)
             });
@@ -230,21 +233,21 @@ fn callbacks() -> [*mut c_void; CALLBACKS] {
 
 impl Inner {
     /// Start the core as BizHawk does.
-    fn start(wbx: &'static Waterbox, file: &[u8], rom: &[u8], seen: Observer) -> Result<Box<Self>> {
+    fn start(wbx: &'static Waterbox, file: &[u8], rom: &[u8], pal: bool, seen: Observer) -> Result<Box<Self>> {
         let layout = Layout { sbrk: 12 << 20, sealed: 0, invisible: 140 << 20, plain: 4 << 20, mmap: 33 << 20 };
         let mut rest = file;
         // SAFETY: `rest` outlives the call, which reads the whole file.
         let host = call(|r| unsafe {
             (wbx.create_host)(&layout, c"bsnes.wbx".as_ptr(), read_from, (&raw mut rest).cast(), r)
         })? as Host;
-        let started = active(wbx, host, || Self::start_core(wbx, host, rom, seen));
+        let started = active(wbx, host, || Self::start_core(wbx, host, rom, pal, seen));
         if started.is_err() {
             let _ = call(|r| unsafe { (wbx.destroy_host)(host, r) });
         }
         started
     }
 
-    fn start_core(wbx: &'static Waterbox, host: Host, rom: &[u8], seen: Observer) -> Result<Box<Self>> {
+    fn start_core(wbx: &'static Waterbox, host: Host, rom: &[u8], pal: bool, seen: Observer) -> Result<Box<Self>> {
         // SAFETY: the host is active. The types match the core's interface.
         unsafe {
             let find = |name: &CStr| call(|r| (wbx.get_proc_addr)(host, name.as_ptr(), r)).unwrap_or(0) as *mut c_void;
@@ -253,17 +256,17 @@ impl Inner {
             for (i, function) in callbacks().into_iter().enumerate() {
                 thunks[i] = call(|r| (wbx.get_callback_addr)(host, function, i, r))? as *mut c_void;
             }
-            (core.init)(&INIT);
+            (core.init)(&settings(pal));
             (core.set_callbacks)(&thunks);
             (core.load_cartridge_normal)(rom.as_ptr(), rom.len() as i32);
             (core.set_layer_enables)(&[true; 12]);
             (core.set_ppu_sprite_limit_enabled)(true);
             (core.set_overscan_enabled)(false);
             (core.set_cursor_enabled)(true);
-            ensure!((core.get_region)() == 0, "this is not a North American game");
+            ensure!((core.get_region)() == u32::from(pal), "the core chose another region");
             call(|r| (wbx.seal)(host, r))?;
             Ok(Box::new(Self {
-                host, core, patch, thunks, buttons: 0, seen, pixels: vec![0; SPECS.width * SPECS.height], audio: vec![],
+                host, core, patch, thunks, buttons: 0, seen, pixels: vec![0; NTSC.width * NTSC.height], audio: vec![],
             }))
         }
     }
@@ -281,7 +284,9 @@ impl Inner {
 }
 
 impl Snes {
-    pub fn new(rom: &[u8]) -> Result<Self> {
+    /// `console` is "SNES_US" or "SNES_EU". Any game starts on either, but many then only say that it is the wrong one.
+    pub fn new(rom: &[u8], console: &str) -> Result<Self> {
+        let pal = console == "SNES_EU";
         // Copiers added 512 bytes in front. BizHawk and we want the cartridge alone.
         ensure!(rom.len() % 1024 != 512, "this ROM file has a copier header: remove its first 512 bytes");
         if WATERBOX.get().is_none() {
@@ -289,8 +294,8 @@ impl Snes {
             let _ = WATERBOX.set((load_host(&folder)?, std::fs::read(format!("{folder}/bsnes.wbx"))?));
         }
         let (wbx, file) = WATERBOX.get().context("not loaded")?;
-        let inner = quietly(|| Inner::start(wbx, file, rom, Observer::default())).context("the emulator rejected this ROM")?;
-        Ok(Self { wbx, rom: rom.to_vec(), inner: Some(inner), saved: vec![], frames: 0 })
+        let inner = quietly(|| Inner::start(wbx, file, rom, pal, Observer::default())).context("the emulator rejected this ROM")?;
+        Ok(Self { wbx, rom: rom.to_vec(), pal, inner: Some(inner), saved: vec![], frames: 0 })
     }
 
     fn inner(&self) -> &Inner {
@@ -304,7 +309,7 @@ impl Snes {
 // SAFETY, for all of the below: `host` is live, and active while the core is called.
 impl Emulator for Snes {
     fn specs(&self) -> &'static Specs {
-        &SPECS
+        if self.pal { &PAL } else { &NTSC }
     }
     fn frame(&mut self, buttons: u64) {
         let buttons = buttons as u32; // No higher bits here.
@@ -324,7 +329,7 @@ impl Emulator for Snes {
                 if buttons & RESET != 0 {
                     ((*core).reset)();
                 }
-                if buttons & SPECS.power as u32 != 0 {
+                if buttons & NTSC.power as u32 != 0 {
                     ((*core).power)();
                 }
                 ((*core).run)(false);
@@ -342,7 +347,7 @@ impl Emulator for Snes {
     }
     /// In master clocks.
     fn cycles(&self) -> u64 {
-        self.frames * FRAME_CLOCKS
+        self.frames * u64::from(self.specs().fps.1)
     }
     fn seen(&mut self) -> &mut Observer {
         &mut self.inner_mut().seen
@@ -378,7 +383,7 @@ impl Emulator for Snes {
     }
     fn load_state(&mut self, state: &State) -> Result<()> {
         self.inner().load(self.wbx, &state.data).context("could not load state")?;
-        self.frames = state.cycles / FRAME_CLOCKS;
+        self.frames = state.cycles / u64::from(self.specs().fps.1);
         self.seen().frame = state.frames;
         Ok(())
     }
@@ -398,7 +403,7 @@ impl Emulator for Snes {
         let old = *self.inner.take().context("the console is gone")?;
         call(|r| unsafe { (self.wbx.destroy_host)(old.host, r) })?;
         let (_, file) = WATERBOX.get().context("not loaded")?;
-        let mut inner = quietly(|| Inner::start(self.wbx, file, &self.rom, old.seen))?;
+        let mut inner = quietly(|| Inner::start(self.wbx, file, &self.rom, self.pal, old.seen))?;
         inner.load(self.wbx, &self.saved)?;
         inner.pixels = old.pixels;
         self.inner = Some(inner);

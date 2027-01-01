@@ -42,7 +42,7 @@ _TYPES = {
     "psx": (PlayStation, lambda rom, bios, console: PlayStation(rom, bios, console=console), payloads.mips),
     "saturn": (Saturn, lambda rom, bios, console: Saturn(rom, bios, console), payloads.sh2),
     "sms": (MasterSystem, lambda rom, bios, console: MasterSystem(rom, console), payloads.z80),
-    "snes": (Snes, lambda rom, bios, console: Snes(rom), payloads.wdc65816),
+    "snes": (Snes, lambda rom, bios, console: Snes(rom, console), payloads.wdc65816),
     "wonderswan": (WonderSwan, lambda rom, bios, console: WonderSwan(rom, console), payloads.v30mz),
 }
 SYSTEMS = {name: System(tuple(consoles), *_TYPES[name], tuple(ram), align, size)

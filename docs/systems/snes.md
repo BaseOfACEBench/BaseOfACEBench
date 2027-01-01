@@ -5,7 +5,7 @@
 | Setting | Value |
 |---|---|
 | Emulator | BizHawk 2.11.1, bsnes core (`BSNESv115+` in its menus) |
-| Console | North American (NTSC) |
+| Console | The one that `task.json` names: `SNES_US` (North American, NTSC, 60 Hz), or `SNES_EU` (European, PAL, 50 Hz) |
 | Changed settings | `FastDSP`, `FastCoprocessors` and `UseRealTime` off, `Entropy` none, unlike BizHawk's defaults |
 | Power-on RAM | Work RAM and the SA-1's internal RAM are all `$00` |
 | Save data | None at the start: cartridge RAM is all `$FF` |
@@ -13,6 +13,11 @@
 | Input rate | One set of buttons per frame for each pad, so up to 24 bits |
 
 Reset and Power are allowed as input. RAM survives Reset, but not Power.
+
+A frame is 357366 master clocks at 21.477272 MHz on `SNES_US` (60.10 fps), and 425568 at 21.28137 MHz on `SNES_EU`
+(50.01 fps). Many games check the region, and stop with a message on the wrong console.
+Pass the console to the library and to `write_movie`: `Snes(rom, "SNES_EU")`. Both take `SNES_US` in the
+examples below. The picture is always the middle 224 lines, so a European game with 239 loses a few at the top and bottom.
 
 Mesen-S, a separate emulator, plays the first movie too, and the report has the outcome as
 `second_emulator_agrees`. It doesn't change the verdict. It is `null` for movies that use

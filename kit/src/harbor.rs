@@ -28,7 +28,7 @@ pub struct Options {
 fn platform(console: &str, system: &str) -> &'static str {
     match console {
         "NES_US" => "NES",
-        "SNES_US" => "SNES",
+        "SNES_US" | "SNES_EU" => "SNES",
         "SCD_JP" | "SCD_EU" => "Mega-CD (Sega CD)",
         "TG16_CD" => "TurboGrafx-16 with a CD drive",
         _ => video::platform(system).1,

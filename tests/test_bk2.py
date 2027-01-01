@@ -282,6 +282,8 @@ for console, c in CONSOLES.items():
     elif c.platform == "SNES":
         bad |= {
             "fast coprocessors": sync(FastCoprocessors=True),
+            "other region": sync(RegionOverride=1 if console == "SNES_EU" else 2),
+            "automatic region": sync(RegionOverride=0),
             "random RAM": sync(Entropy=1),
             "one pad": sync(RightPort=0),
             "real-time clock": sync(UseRealTime=True),

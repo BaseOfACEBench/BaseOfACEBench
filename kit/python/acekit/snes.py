@@ -12,7 +12,9 @@ Hit = hit_type(REGISTERS)
 
 
 class Snes(Emulator):
-    """Watches and traces cover both processors of a cartridge with an SA-1.
+    """`console` is "SNES_US" or "SNES_EU". Any game starts on either, but many then only say that it is the wrong one.
+
+    Watches and traces cover both processors of a cartridge with an SA-1.
 
     Each byte of RAM has one name, whichever processor uses it and through whichever address:
     work RAM is $7E0000-$7FFFFF, the SA-1's internal RAM $003000-$0037FF, and cartridge RAM
@@ -23,10 +25,12 @@ class Snes(Emulator):
     can already be past the instruction.
     """
 
-    WIDTH, HEIGHT, CLOCK = 256, 224, 21477272
+    WIDTH, HEIGHT, CLOCK = 256, 224, 21477272  # A European console differs: see below.
     FPS = Fraction(21477272, 357366)
     KEYS, POWER = 0xFFFFFF, 1 << 25
     REGISTERS, HIT = REGISTERS, Hit
 
-    def __init__(self, rom, trace=False):
-        super().__init__("SNES_US", rom, None, trace)
+    def __init__(self, rom, console="SNES_US", trace=False):
+        if console == "SNES_EU":
+            self.CLOCK, self.FPS = 21281370, Fraction(21281370, 425568)
+        super().__init__(console, rom, None, trace)

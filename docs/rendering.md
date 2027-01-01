@@ -61,7 +61,7 @@ nix run .#grader -- render <task> movie.bk2 out.mp4
 - **Long movies:** `--start FRAME` skips ahead before recording. The timer still
   counts from power-on. The payload is only looked for after that frame.
 - **Frame rate:** the console's real rate, not 60: 59.73 fps for Game Boy and Game Boy
-  Advance, 59.92 for Genesis, Sega CD, Master System and Game Gear (49.70 for a European Master System or Sega CD), 59.83 for DS, 59.94 for PlayStation (50.00 for a European one), 75.47 for WonderSwan, 59.83 for PC Engine, 60.25 for Neo Geo Pocket Color, 59.88 for Saturn (49.96 for a European one), 60.00 for Nintendo 64 (50.00 for a European one). Each
+  Advance, 59.92 for Genesis, Sega CD, Master System and Game Gear (49.70 for a European Master System or Sega CD), 59.83 for DS, 59.94 for PlayStation (50.00 for a European one), 75.47 for WonderSwan, 59.83 for PC Engine, 60.25 for Neo Geo Pocket Color, 59.88 for Saturn (49.96 for a European one), 60.00 for Nintendo 64 (50.00 for a European one), 60.10 for SNES (50.01 for a European one). Each
   input frame is one video frame, except that a PlayStation without interlacing runs slightly slower (59.83 fps),
   so about one frame in 500 is shown twice. A PC Engine game can run slightly faster (60.05 fps), and then about
   one frame in 260 isn't shown. A Neo Geo Pocket Color game runs slightly slower (59.95 fps), so about one frame in 200 is

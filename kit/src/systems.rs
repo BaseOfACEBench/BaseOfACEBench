@@ -74,7 +74,7 @@ pub static SYSTEMS: [System; 13] = [
         expect: payloads::expect_z80, ram: &[(0x8000, 0xC000), (0xC000, 0xE000)], align: 1, payload_size: 64,
     },
     System {
-        name: "snes", consoles: &["SNES_US"], payload: payloads::wdc65816, expect: payloads::expect_wdc65816,
+        name: "snes", consoles: &["SNES_US", "SNES_EU"], payload: payloads::wdc65816, expect: payloads::expect_wdc65816,
         ram: &[(0x7E_0000, 0x80_0000), (0x00_3000, 0x00_3800), (0x40_0000, 0x44_0000)], align: 1, payload_size: 64,
     },
     // Work RAM, of which the first WonderSwan has a quarter (see Task::has_ram), and the cartridge's.
@@ -98,7 +98,7 @@ pub fn open(console: &str, rom: &[u8], bios: Option<Bios>) -> Result<Box<dyn Emu
         "N64_US" | "N64_JP" | "N64_EU" => Box::new(Nintendo64::new(rom, console)?),
         "NTR" => Box::new(NintendoDs::new(rom, bios)?),
         "PSX_US" | "PSX_JP" | "PSX_EU" => Box::new(PlayStation::new(console, rom, bios.context("this console needs a BIOS")?.files)?),
-        "SNES_US" => Box::new(Snes::new(rom)?),
+        "SNES_US" | "SNES_EU" => Box::new(Snes::new(rom, console)?),
         "TG16" | "PCE" | "SGX" => Box::new(pce::cartridge(rom, console)?),
         "TG16_CD" | "PCE_CD" => Box::new(pce::cd(rom, bios.context("this console needs a BIOS")?.files)?),
         "NES_US" => Box::new(Nes::new(rom)?),

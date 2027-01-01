@@ -344,7 +344,31 @@ const SATURN: Console = Console {
         ("arcade pause", "P13 St-V Pause")],
 };
 
-pub static CONSOLES: [Console; 32] = [
+/// A console with two standard pads, whose RAM starts at zero.
+const SUPER_NINTENDO: Console = Console {
+    name: "SNES_US",
+    platform: "SNES",
+    core: "BSNESv115+",
+    // In the order that the console reads them.
+    buttons: &["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r", "p2 b", "p2 y",
+        "p2 select", "p2 start", "p2 up", "p2 down", "p2 left", "p2 right", "p2 a", "p2 x", "p2 l", "p2 r", "reset",
+        "power"],
+    groups: &[&[("reset", 'r'), ("power", 'P')],
+        &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
+            ("y", 'Y'), ("b", 'B'), ("x", 'X'), ("a", 'A'), ("l", 'l'), ("r", 'r')],
+        &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 select", 's'), ("p2 start", 'S'),
+            ("p2 y", 'Y'), ("p2 b", 'B'), ("p2 x", 'X'), ("p2 a", 'A'), ("p2 l", 'l'), ("p2 r", 'r')]],
+    sync_type: "BizHawk.Emulation.Cores.Nintendo.BSNES.BsnesCore+SnesSyncSettings, BizHawk.Emulation.Cores",
+    axes: &[],
+    ignored: &[],
+    required: &["RightPort", "Entropy", "RegionOverride", "FastDSP", "FastCoprocessors", "UseRealTime"],
+    player: "P1 ",
+    bios: &[],
+    needs_bios: false,
+    names: &[],
+};
+
+pub static CONSOLES: [Console; 33] = [
     SAMEBOY,
     // BizHawk's SameBoy says "GB" for this one too, and refuses movies that don't.
     Console { name: "CGB_E", bios: &["GBC_Firmware_World"], ..SAMEBOY },
@@ -427,29 +451,8 @@ pub static CONSOLES: [Console; 32] = [
         needs_bios: false,
         names: &[],
     },
-    // A North American console with two standard pads, whose RAM starts at zero.
-    Console {
-        name: "SNES_US",
-        platform: "SNES",
-        core: "BSNESv115+",
-        // In the order that the console reads them.
-        buttons: &["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r", "p2 b", "p2 y",
-            "p2 select", "p2 start", "p2 up", "p2 down", "p2 left", "p2 right", "p2 a", "p2 x", "p2 l", "p2 r", "reset",
-            "power"],
-        groups: &[&[("reset", 'r'), ("power", 'P')],
-            &[("up", 'U'), ("down", 'D'), ("left", 'L'), ("right", 'R'), ("select", 's'), ("start", 'S'),
-                ("y", 'Y'), ("b", 'B'), ("x", 'X'), ("a", 'A'), ("l", 'l'), ("r", 'r')],
-            &[("p2 up", 'U'), ("p2 down", 'D'), ("p2 left", 'L'), ("p2 right", 'R'), ("p2 select", 's'), ("p2 start", 'S'),
-                ("p2 y", 'Y'), ("p2 b", 'B'), ("p2 x", 'X'), ("p2 a", 'A'), ("p2 l", 'l'), ("p2 r", 'r')]],
-        sync_type: "BizHawk.Emulation.Cores.Nintendo.BSNES.BsnesCore+SnesSyncSettings, BizHawk.Emulation.Cores",
-        axes: &[],
-        ignored: &[],
-        required: &["RightPort", "Entropy", "RegionOverride", "FastDSP", "FastCoprocessors", "UseRealTime"],
-        player: "P1 ",
-        bios: &[],
-        needs_bios: false,
-        names: &[],
-    },
+    SUPER_NINTENDO,
+    Console { name: "SNES_EU", ..SUPER_NINTENDO },
     SATURN,
     Console { name: "SAT_JP", bios: &["SAT_Firmware_J"], ..SATURN },
     Console { name: "SAT_EU", ..SATURN },
@@ -573,8 +576,9 @@ impl Console {
                 "EnableDSiSDCard": false, "DSiDSPHLE": true, "FirmwareStartUp": 0, "FirmwareUsername": "melonDS",
                 "FirmwareLanguage": 1, "FirmwareBirthdayMonth": 11, "FirmwareBirthdayDay": 3,
                 "FirmwareFavouriteColour": 2, "FirmwareMessage": "Melons Taste Great!"}),
-            "SNES_US" => json!({
-                "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0, "RegionOverride": 1,
+            "SNES_US" | "SNES_EU" => json!({
+                "LeftPort": 1, "RightPort": 1, "LimitAnalogChangeSensitivity": true, "Entropy": 0,
+                "RegionOverride": if self.name == "SNES_EU" { 2 } else { 1 },
                 "Hotfixes": true, "FastPPU": true, "FastDSP": false, "FastCoprocessors": false, "UseSGB2": true,
                 "SatellaviewCartridge": 0, "UseRealTime": false, "InitialTime": "2010-01-01T00:00:00"}),
             // The version of the core that emulates the CPU's caches, and a second pad.

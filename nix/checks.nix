@@ -614,6 +614,38 @@ perConsole "overrun" (c: t: pkgs.runCommand "check-${c}-overrun"
   snes-library = pkgs.runCommand "check-snes-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_snes.py} ${ace.tasks.snes.task} ${checks.snes-overrun}/movie0.bk2 && touch $out
   '';
+  # Random input on both pads, with Reset and Power. Memory must end up the same as in BizHawk. A console of 60 Hz and
+  # one of 50.
+  snes-consoles = pkgs.runCommand "check-snes-consoles" (ace.env // { nativeBuildInputs = [ ace.bizhawk.check ]; }) ''
+    ${ace.python}/bin/python3 ${../tests/snes_timer.py} timer.sfc
+    play() {
+      ${solverPython}/bin/python3 ${../tests/snes_consoles.py} "$1" "$2" "$3" "$4" movie.bk2 "$5"
+      ace-bizhawk-check "$1" movie.bk2 "$3" "$4" 120 > bizhawk.txt
+      cmp "$5" bizhawk.txt
+    }
+    for c in SNES_US SNES_EU; do
+      play ${ace.tasks.snes.task}/game.sfc $c 0x400000 0x2000 game.txt
+      play timer.sfc $c 0x7E0000 0x20 $c.txt
+    done
+    if cmp SNES_US.txt SNES_EU.txt; then echo "the region makes no difference" >&2; exit 1; fi
+    touch $out
+  '';
+  # The test game as a European one. Mesen-S goes by the country in its header.
+  snes-europe = pkgs.runCommand "check-snes-europe"
+    (ace.env // { nativeBuildInputs = [ ace.renderer pkgs.jq ]; ACEKIT_DISPOSABLE = "1"; })
+    ''
+      cp -r --no-preserve=mode ${ace.tasks.snes.task} task
+      printf '\002' | dd of=task/game.sfc bs=1 seek=$((0x7FD9)) conv=notrunc
+      jq --arg sha1 "$(sha1sum < task/game.sfc | cut -c1-40)" '.console = "SNES_EU" | .rom.sha1 = $sha1' \
+        ${ace.tasks.snes.task}/task.json > task/task.json
+      cp -r --no-preserve=mode ${ace.tasks.snes.solution} solution; chmod +x solution/solve
+      sed -i "s#/task/#$PWD/task/#; s#SNES_US#SNES_EU#; s#/usr/bin/env python3#${solverPython}/bin/python3#" solution/solve
+      acekit grade task solution --save results | tee report.json
+      jq -e '.solved and .second_emulator_agrees' report.json
+      acekit render task results solve.mp4 --start 300
+      jq -e '.result_correct' solve.json
+      touch $out
+    '';
   genesis-library = pkgs.runCommand "check-genesis-library" ace.env ''
     ${solverPython}/bin/python3 ${../tests/test_genesis.py} ${ace.tasks.genesis.task} \
       ${checks.genesis-overrun}/movie0.bk2 && touch $out
